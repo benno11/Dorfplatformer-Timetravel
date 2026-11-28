@@ -1,4 +1,5 @@
 #include "GameSandbox.h"
+#include "LinuxAudioRuntime.h"
 #include "SandboxUpdates.h"
 #include "ProcessEnvironment.h"
 #include "EditionPolicy.h"
@@ -192,6 +193,15 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     for(auto p:{"/dev/null","/dev/zero","/dev/urandom","/dev/random","/dev/dri","/dev/snd","/dev/shm"})allow(p,read|write);
     const auto home=std::getenv("HOME");
     if(home) { allow(std::filesystem::path(home)/".config/pulse",read); allow(std::filesystem::path(home)/".config/pipewire",read); }
+    // PulseAudio validates its runtime directory even when connecting to an
+    // existing server. Prepare it before confinement and expose only this
+    // private directory, never the user's entire session runtime tree.
+    int pulseRuntime=LinuxAudioRuntime::openPulseDirectory();
+    if(pulseRuntime>=0) {
+        LandlockPath rule{read,pulseRuntime};
+        if(syscall(__NR_landlock_add_rule,fd,1,&rule,0))ok=false;
+        close(pulseRuntime);
+    }
     if(const auto auth=std::getenv("XAUTHORITY"))allow(auth,read);
     else if(home)allow(std::filesystem::path(home)/".Xauthority",read);
     // Do not whitelist arbitrary LD_LIBRARY_PATH directories. Installed builds
