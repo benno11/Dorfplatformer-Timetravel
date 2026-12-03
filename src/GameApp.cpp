@@ -2253,7 +2253,7 @@ int RunGameApp(int argc, char** argv) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Limited process protection",
             "Local IPC restrictions could not be enabled. Native mods are disabled.", nullptr);
     }
-    if (GameSandbox::nativeModsAllowed()) nativeMods.start();
+    if (GameSandbox::nativeModsAllowed() && !AndroidRetirement::active()) nativeMods.start();
     bool debuggerAttachedDebugOverride = false;
     bool effectiveDevToolsEnabled = allowDevTools;
     auto refreshDebuggerDebugOverride = [&]() {

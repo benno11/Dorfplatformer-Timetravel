@@ -4,6 +4,6 @@ center
 title "Android Support"
 text "Android support ends on 01/01/2027 (January 1, 2027)." wrap
 text "From that date, continuing requires disabling the Editor and all online features." wrap
-text "Campaign play remains available offline." wrap
+text "Mods are disabled from January 1. A February warning precedes a quit-only end-of-support screen on March 1, 2027." wrap
 snap center bottom
 button "Close" back

@@ -7,6 +7,12 @@ int main(){
     require(!reached(2026,12,31),"No retirement before January 1, 2027");
     require(reached(2027,1,1),"Retire at the beginning of January 1, 2027");
     require(reached(2027,1,2)&&reached(2027,2,1)&&reached(2028,1,1),"Retirement continues after the cutoff");
+    require(stage(2026,12,31)==0 && stage(2027,1,1)==1,"January starts offline retirement");
+    require(stage(2027,2,1)==2 && stage(2027,2,28)==2,"February displays the final warning");
+    require(stage(2027,3,1)==3 && stage(2028,1,1)==3,"March and later are quit-only");
+    require(!menuAllowedWhen(true,"settingsmods"),"Mod management is unavailable in every retirement stage");
+    for(auto command:{"mod_scan","mod_toggle","mod_import","mod_action","mod_restart"})
+        require(!commandAllowedWhen(true,command,""),"Retired Android builds cannot invoke mod commands");
     for(auto menu:{"mainedit","onlinelevels","locallevels","settingsaccount","settingsupdater","editorresize"}){
         require(!menuAllowedWhen(true,menu),"Retired build must not open editor or online menus");
         require(menuAllowedWhen(false,menu),"Unretired platforms retain menus");

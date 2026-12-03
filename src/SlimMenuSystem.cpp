@@ -363,6 +363,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
+    if (var == "android_final_warning") return AndroidRetirement::currentStage()==2?"true":"false";
     if (var == "platform_android") return toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown")=="android" ? "true":"false";
     if (var == "platform_ios") return PLATFORMER_IOS ? "true" : "false";
     auto it = runtime.vars.find(var);
@@ -1984,7 +1985,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderClipRect(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     // The exit control stays in the screen corner, outside scrolling content.
-    if(!(AndroidRetirement::required() && menu.name=="androidretirement"))renderMenuExit(runtime, ctx, selected == buttonIndex);
+    if(!(AndroidRetirement::gateLocked(menu.name)))renderMenuExit(runtime, ctx, selected == buttonIndex);
 }
 
 void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContext& ctx, int selected,
@@ -2096,7 +2097,8 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     if (item.type == MenuItem::Type::Slider) return SlimMenuExit::Continue;
     const std::string command = item.command;
     const std::string arg = expandVars(item.arg, runtime, ctx);
-    if(AndroidRetirement::required() && currentMenu=="androidretirement" &&
+    if(AndroidRetirement::ended() && currentMenu=="androidended" && command!="quit")return SlimMenuExit::Continue;
+    if(AndroidRetirement::gateLocked(currentMenu) &&
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg)) return SlimMenuExit::Continue;
@@ -3120,7 +3122,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     }
                     if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
                         if (e.key.repeat) continue;
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::required() && currentMenu=="androidretirement")) return SlimMenuExit::Back;
+                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
                         continue;
                     }
                     if (MenuItem* item = buttonAt(menu, selected); item && audioSliderValue(*item, ctx)) {
@@ -3160,7 +3162,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && runtime.waitingBind.empty()) {
                     const auto button = e.gbutton.button;
                     if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::required() && currentMenu=="androidretirement")) return SlimMenuExit::Back;
+                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
                         continue;
                     }
                     const bool left = button == SDL_GAMEPAD_BUTTON_DPAD_LEFT;
@@ -3183,7 +3185,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID &&
                     pointer(e.button.x, e.button.y, false, x, y)) {
                     if (overExit(x, y)) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::required() && currentMenu=="androidretirement")) return SlimMenuExit::Back;
+                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
                         continue;
                     }
                     auto track = menuScrollTrack(layout);
@@ -3226,7 +3228,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     e.tfinger.fingerID == exitFinger) {
                     exitTouchActive = false;
                     if (e.type == SDL_EVENT_FINGER_UP && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
-                        overExit(x, y) && !menuNetworkBusy(runtime) && !(AndroidRetirement::required() && currentMenu=="androidretirement")) return SlimMenuExit::Back;
+                        overExit(x, y) && !menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
                     continue;
                 }
                 if (e.type == SDL_EVENT_FINGER_DOWN && !touchActive && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
@@ -3259,7 +3261,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (activate >= 0) {
                     selected = activate;
                     if (activate == exitIndex) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::required() && currentMenu=="androidretirement")) return SlimMenuExit::Back;
+                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
                         continue;
                     }
                     if (MenuItem* item = buttonAt(menu, selected)) {

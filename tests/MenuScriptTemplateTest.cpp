@@ -66,6 +66,13 @@ int main() {
     const auto retirement=parse(read("assets/menus/androidretirement.menu"));
     assert(std::count_if(retirement.begin(),retirement.end(),[](const Line& line){return line.parts.size()>2 && line.parts[0]=="button" && line.parts[2]=="android_retirement_continue";})==1);
     assert(std::none_of(retirement.begin(),retirement.end(),[](const Line& line){return line.parts[0]=="dialog" || (line.parts.size()>2 && line.parts[0]=="button" && line.parts[2]=="back");}));
+    const auto finalScreen=parse(read("assets/menus/androidended.menu"));
+    for(const auto& line:finalScreen)if(line.parts[0]=="button")assert(line.parts[2]=="quit");
+    assert(std::count_if(finalScreen.begin(),finalScreen.end(),[](const Line& line){return line.parts[0]=="button";})==1);
+    for(bool february:{false,true}){
+        const auto warning=expand(retirement,{},[&](const std::string& flag){return flag=="android_final_warning"&&february;});
+        assert(std::count_if(warning.begin(),warning.end(),[](const Line& line){return line.parts.size()>1 && line.parts[1].find("Final warning:")==0;})==(february?1:0));
+    }
     // Every shipped menu parses and expands under both feature states.
     size_t count=0;
     for(const auto& file:std::filesystem::directory_iterator("assets/menus")) {

@@ -1,4 +1,5 @@
 #include "NativeMods.h"
+#include "AndroidRetirement.h"
 #include "SandboxPointers.h"
 #include "EditionPolicy.h"
 #include <SDL3/SDL.h>
@@ -127,7 +128,7 @@ struct Loader::Impl {
                 x >= self.level->width_tiles || y >= self.level->height_tiles || id < 0 || id > 65535) return 0;
             self.tiles->set(x, y, id); return 1;
         };
-        if (Edition::lite) return;
+        if (Edition::lite || AndroidRetirement::active()) return;
         try { fs::create_directories(fs::u8path(root)); std::ifstream in(prefsPath); if (in) { in >> prefs; if (!prefs.is_object()) prefs = Json::object(); } }
         catch (const std::exception& e) { SDL_Log("MOD config: %s", e.what()); }
     }
@@ -237,7 +238,7 @@ struct Loader::Impl {
 Loader::Loader(const std::string& saveRoot) : impl(std::make_unique<Impl>(saveRoot)) {}
 Loader::~Loader() { shutdown(); }
 void Loader::start() {
-    if (impl->started || Edition::lite) return;
+    if (impl->started || Edition::lite || AndroidRetirement::active()) return;
 #if defined(PLATFORMER_IOS) && PLATFORMER_IOS
     return;
 #endif
@@ -255,10 +256,11 @@ void Loader::shutdown() {
     }
     impl->loadOrder.clear();
 }
-void Loader::rescan() { impl->discover(); }
+void Loader::rescan() { if(!AndroidRetirement::active())impl->discover(); }
 const std::string& Loader::folder() const { return impl->root; }
 std::vector<Info> Loader::list() const { std::vector<Info> result; for (const auto& e : impl->entries) result.push_back(e->info); return result; }
 bool Loader::toggle(const std::string& id, std::string& status) {
+    if(AndroidRetirement::active()){status="Mods are disabled on retired Android builds.";return false;}
     for (auto& entry : impl->entries) if (entry->info.id == id && validId(id) && fs::u8path(entry->directory).filename().u8string() == id) {
         auto& e = *entry;
         try {
@@ -282,6 +284,7 @@ bool Loader::toggle(const std::string& id, std::string& status) {
 }
 void Loader::tick(double seconds, DFPlayerState& player, const DFLevelState& level, uint64_t generation,
                   DFRunState* run, const TileAccess* tiles) {
+    if(AndroidRetirement::active()){shutdown();return;}
     impl->player = &player; impl->level = &level; impl->run = run; impl->tiles = tiles;
     const bool newLevel = impl->generation != generation; impl->generation = generation;
     for (auto* e : impl->loadOrder) if (e->info.loaded) {
@@ -293,7 +296,7 @@ void Loader::tick(double seconds, DFPlayerState& player, const DFLevelState& lev
     impl->player = nullptr; impl->level = nullptr; impl->run = nullptr; impl->tiles = nullptr;
 }
 void Loader::editMenu(Menu& menu) {
-    if (Edition::lite) return;
+    if (Edition::lite || AndroidRetirement::active()) return;
     impl->menu = &menu;
     DFMenuAPI api{}; api.struct_size = sizeof(api); api.context = impl.get(); api.menu_id = menu.id.c_str();
     api.count = [](void* c) -> uint32_t { auto* self = static_cast<Impl*>(c); return self->menu ? static_cast<uint32_t>(self->menu->items.size()) : 0; };
@@ -351,7 +354,7 @@ void Loader::editMenu(Menu& menu) {
     impl->editing = nullptr; impl->menu = nullptr;
 }
 void Loader::menuAction(const std::string& menu, const std::string& action) {
-    const auto separator = action.find(':'); if (separator == std::string::npos || Edition::lite) return;
+    const auto separator = action.find(':'); if (separator == std::string::npos || Edition::lite || AndroidRetirement::active()) return;
     for (auto* entry : impl->loadOrder) if (entry->info.loaded && entry->info.id == action.substr(0, separator)) {
         try { SandboxPointers::api().mod_menu_action(entry->callbackHandle.get(), menu.c_str(), action.substr(separator + 1).c_str()); }
         catch (...) { entry->info.loaded = false; entry->info.status = "Disabled after menu action exception"; }

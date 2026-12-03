@@ -597,7 +597,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     while(AndroidRetirement::required() && running){
         retirementGateShown=true;
         ctx.menuSession=CreateSlimMenuSession();
-        runScriptMenu("androidretirement");
+        runScriptMenu(AndroidRetirement::ended()?"androidended":"androidretirement");
     }
     if(retirementGateShown)ctx.menuSession=CreateSlimMenuSession();
     if(!running){cleanupMenuAssets();return FrontendAction::Quit;}

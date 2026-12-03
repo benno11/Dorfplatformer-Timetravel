@@ -638,11 +638,15 @@ The title screen's Android-only bottom-right information icon opens
 `androidnotice.menu`. The settings hub exposes the same notice when
 `platform_android` is true. Both Full and Lite builds support the notice.
 
-Android support ends on **January 1, 2027 (01/01/2027)**, using the device's
-local calendar date. From that date `androidretirement.menu` opens as a mandatory
-full-screen startup menu on each new app process. Continue disables the Editor
-button and online features; Back/Exit cannot bypass the screen. Quit exits the
-app. Confirmation is not saved across startups. Campaign play and the actual
-Full/Lite branding are preserved. Network requests (including Java fallbacks
-and telemetry) are blocked independently of the visible menus. Other platforms
-are unaffected.
+Android retirement follows the device's local calendar date:
+
+- **January 1, 2027:** every startup requires confirmation to disable the Editor,
+  online features, and mods. Offline campaign play remains available and the
+  actual Full/Lite branding is preserved.
+- **February 1, 2027:** the startup notice also warns that Android play ends in March.
+- **March 1, 2027:** every startup shows `androidended.menu`, with Quit as its only
+  action. Back/Exit cannot bypass it. There is no automatic restart or hidden delay.
+
+Confirmation is process-local and never suppresses future startup notices.
+Network transport and native mod loading/callbacks enforce restrictions
+independently of menu visibility. Other platforms are unaffected.
