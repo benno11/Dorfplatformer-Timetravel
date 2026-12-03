@@ -21,7 +21,7 @@ class ButtonAnimations {
     std::unordered_map<int, State> states;
 public:
     void clear() { states.clear(); }
-    void activate(int id) { states[id].activated = SDL_GetTicksNS(); SoundEvents::emit(SoundEvents::Event::Click); }
+    void activate(int id) { states[id].activated = SDL_GetTicksNS(); }
 
     SDL_Rect drawRect(int id, SDL_Rect rect, bool focused, SDL_Window* window,
                       int baseW, int baseH, float scale = 1.0f, bool enabled = true) {
@@ -58,8 +58,6 @@ public:
         state.ticks = now;
         const bool pressed = enabled && (touching || (hover && (buttons & SDL_BUTTON_LMASK)) ||
             (state.activated && now - state.activated < 100000000));
-        if (pressed && !state.pressed && (!state.activated || now-state.activated > 150000000))
-            SoundEvents::emit(SoundEvents::Event::Click);
         state.pressed = pressed;
         AudioSystem::pumpEventSfx();
         state.focus += ((enabled && (focused || hover) ? 1.0f : 0.0f) - state.focus) * (1 - std::exp(-18 * dt));
