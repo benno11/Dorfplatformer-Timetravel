@@ -4,7 +4,6 @@
 #include <atomic>
 #include <ctime>
 #include <cstdlib>
-#include <SDL.h>
 
 #if defined(__ANDROID__)
 #include <jni.h>
