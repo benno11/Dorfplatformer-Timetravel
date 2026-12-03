@@ -1,9 +1,8 @@
-#pragma once
-
 #include "GameApp.h"
+#pragma once
 #include <atomic>
 #include <ctime>
-#include <SDL.h>
+#include <string>
 
 #if defined(__ANDROID__)
 #include <jni.h>
