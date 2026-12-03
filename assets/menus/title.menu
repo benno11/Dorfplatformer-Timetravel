@@ -6,3 +6,4 @@ set button_size 112
 set button_gap 44
 set button_center_y 266
 set canvas_center_x 480
+control android_info "Android support information" menu androidnotice

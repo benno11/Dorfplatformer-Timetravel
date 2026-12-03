@@ -1,0 +1,9 @@
+dialog 640 360
+cut 8 8
+center
+title "Android Support"
+text "The Android version is discontinued." wrap
+text "This Android build is no longer actively maintained." wrap
+text "You can continue playing the installed version." wrap
+snap center bottom
+button "Close" back

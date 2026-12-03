@@ -20,7 +20,7 @@ inline constexpr const char* storageName = lite ? "DorfplatformerTimetravelLite"
 inline bool menuAllowed(const std::string& menu) {
     if (!lite) return true;
     if (menu.rfind("achievement:", 0) == 0) return achievementAvailable(menu.substr(12));
-    for (const auto* allowed : {"mainsetting", "mainplay", "saveplay", "worldselect", "savesettings", "savedelete",
+    for (const auto* allowed : {"mainsetting", "androidnotice", "mainplay", "saveplay", "worldselect", "savesettings", "savedelete",
         "settingsgeneral", "settingsdisplay", "settingsaudio", "settingscontrols", "settingsdebug",
         "settingsabout", "settingsaboutrevision", "settingsupdater", "achievements", "settingslogging", "gamelog"})
         if (menu == allowed) return true;
@@ -28,7 +28,7 @@ inline bool menuAllowed(const std::string& menu) {
 }
 inline bool commandAllowed(const std::string& command, const std::string& arg) {
     if (!lite || command.empty()) return true;
-    if (command == "menu") return menuAllowed(arg);
+    if (command == "menu" || command == "popup") return menuAllowed(arg);
     if (command == "toggle") {
         for (const auto* setting : {"fullscreen", "vsync_enabled", "camera_clamp_x", "power_management_enabled",
             "low_power_mode_enabled", "native_text_resolution_enabled", "water_effects_enabled", "menu_music_enabled",

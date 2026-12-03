@@ -1,5 +1,6 @@
 cut 8 8
 title "Updater"
+include settingssidebar
 snap center top
 text "Current Version: ${client_version} (${client_version_id})"
 text "Sandbox Version: ${about_sandbox_version}"

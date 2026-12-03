@@ -310,6 +310,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     auto mainMenuButtonCount = [&]() -> int {
         return levelSelectEnabled ? 3 : 2;
     };
+#if defined(__ANDROID__)
+    auto androidInfoRect = [&]() {
+        const int size=std::max(44,(int)std::lround(48*uiButtonScale()));
+        const int pad=std::max(12,uiEdgePadding);
+        return SDL_Rect{ctx.baseScreenW-pad-size,ctx.baseScreenH-pad-size,size,size};
+    };
+#endif
     auto quitModalRect = [&]() -> SDL_Rect {
         const float s = uiButtonScale();
         SDL_Rect base{ctx.baseScreenW / 2 - (int)quitMenu.number("width") / 2, ctx.baseScreenH / 2 - (int)quitMenu.number("height") / 2, (int)quitMenu.number("width"), (int)quitMenu.number("height")};
@@ -678,6 +685,16 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
                 }
                 continue;
             }
+#if defined(__ANDROID__)
+            if(clicked) {
+                const auto info=androidInfoRect();
+                if(SDL_PointInRect(&point,&info)) {
+                    buttonAnimations.activate(20);
+                    if(runScriptMenu(titleMenu.control("android_info").target))return FrontendAction::StartGame;
+                    continue;
+                }
+            }
+#endif
             const int count = mainMenuButtonCount();
             if (direction) menuSel = (std::clamp(menuSel, 0, count - 1) + direction + count) % count;
             if (back) { closeMenuOpen = true; closeMenuSel = 0; blockMenuInput(); continue; }
@@ -933,6 +950,26 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
                 DrawGameText(ctx.ren, closeBtn.x + (closeBtn.w - MeasureTextWidth(2, quitMenu.control("close").label)) / 2, closeBtn.y + (closeBtn.h - labelLineH) / 2, 2, quitMenu.control("close").label);
             }
         }
+#if defined(__ANDROID__)
+        if(!closeMenuOpen) {
+            auto info=buttonAnimations.drawRect(20,androidInfoRect(),false,ctx.win,
+                ctx.baseScreenW,ctx.baseScreenH,1.0f);
+            SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(ctx.ren,26,38,50,220);
+            const SDL_FRect background{(float)info.x,(float)info.y,(float)info.w,(float)info.h};
+            SDL_RenderFillRect(ctx.ren,&background);
+            SDL_SetRenderDrawColor(ctx.ren,255,255,255,255);
+            const float cx=info.x+info.w/2.0f,cy=info.y+info.h/2.0f,r=info.w*0.36f;
+            for(int segment=0;segment<32;++segment){
+                const float a=segment*6.2831853f/32,b=(segment+1)*6.2831853f/32;
+                SDL_RenderLine(ctx.ren,cx+std::cos(a)*r,cy+std::sin(a)*r,cx+std::cos(b)*r,cy+std::sin(b)*r);
+            }
+            SDL_FRect dot{cx-info.w*0.035f,cy-info.h*0.23f,info.w*0.07f,info.h*0.07f};
+            SDL_FRect stem{dot.x,cy-info.h*0.07f,dot.w,info.h*0.3f};
+            SDL_RenderFillRect(ctx.ren,&dot);SDL_RenderFillRect(ctx.ren,&stem);
+            SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
+        }
+#endif
         if (defaultShowFpsCounter) {
             const std::string fpsText = std::string("FPS: ") + std::to_string(menuFps);
             const int fpsScale = std::max(2, (int)std::lround(2.0f * fpsBadgeScale()));

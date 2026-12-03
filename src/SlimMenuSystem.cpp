@@ -89,6 +89,7 @@ struct SlimMenu {
     std::string title;
     std::vector<MenuItem> items;
     int cutTop = 0, cutBottom = 0;
+    int dialogWidth = 0, dialogHeight = 0;
     float scale = 1.0f;
     SlimMenuLayout::Align horizontal = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align vertical = SlimMenuLayout::Align::Center;
@@ -132,6 +133,7 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 }
 
 struct SlimRuntime {
+    SDL_Texture* dialogBackdrop=nullptr;
     ButtonAnimations buttonAnimations;
     AccountMenu::Form accountForm;
     SDL_Window* accountInputWindow = nullptr;
@@ -180,6 +182,7 @@ struct SlimRuntime {
     SlimRuntime(const SlimRuntime&) = delete;
     SlimRuntime& operator=(const SlimRuntime&) = delete;
     ~SlimRuntime() {
+        if(dialogBackdrop)SDL_DestroyTexture(dialogBackdrop);
         if (accountInputWindow) SDL_StopTextInput(accountInputWindow);
         if (menuTexture && ownsMenuTexture) SDL_DestroyTexture(menuTexture);
         if (difficultyTexture) SDL_DestroyTexture(difficultyTexture);
@@ -359,6 +362,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
+    if (var == "platform_android") return toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown")=="android" ? "true":"false";
     if (var == "platform_ios") return PLATFORMER_IOS ? "true" : "false";
     auto it = runtime.vars.find(var);
     if (it != runtime.vars.end()) return it->second;
@@ -407,7 +411,7 @@ bool varIsTruthy(const std::string& name, const SlimRuntime& runtime, const Slim
 
 std::string expandVars(std::string text, const SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (text.find("${") == std::string::npos) return text;
-    for (const char* name : {"gameplay_fps_cap", "render_fps_cap", "platform", "platform_ios", "account_email", "account_password", "about_game_name", "about_sandbox_version", "clipboard_status", "game_log_enabled", "save_logcat_to_file"})
+    for (const char* name : {"gameplay_fps_cap", "render_fps_cap", "platform", "platform_ios", "platform_android", "account_email", "account_password", "about_game_name", "about_sandbox_version", "clipboard_status", "game_log_enabled", "save_logcat_to_file"})
         text = replaceAll(text, "${" + std::string(name) + "}", contextVarValue(name, runtime, ctx));
     for (const char* var : {"world_select_unlocked", "hardmode_unlocked", "hardmode_complete", "hardmode_furthest_level", "hardmode_save_exists"}) {
         const std::string placeholder = "${" + std::string(var) + "}";
@@ -582,6 +586,11 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
     const std::string& text = source->second;
     auto lines = MenuScript::parse(text);
     try {
+        lines = MenuScript::include(lines,[&](const std::string& fragment){
+            auto cached=runtime.scriptSources.find(fragment);
+            if(cached==runtime.scriptSources.end())cached=runtime.scriptSources.emplace(fragment,ReadTextFile(menuPath(fragment))).first;
+            return cached->second;
+        });
         lines = MenuScript::expand(lines, runtime.menuRows,
             [&](const std::string& key) { return varIsTruthy(key, runtime, ctx); });
     } catch (const std::exception& error) {
@@ -595,13 +604,17 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
         if (op == "title" && parts.size() >= 2) {
             menu.title = expandVars(parts[1], runtime, ctx);
             ++i;
+        } else if (op == "dialog" && parts.size() >= 3) {
+            menu.dialogWidth=std::max(1,std::atoi(parts[1].c_str()));
+            menu.dialogHeight=std::max(1,std::atoi(parts[2].c_str()));
+            ++i;
         } else if (op == "text" && parts.size() >= 2) {
             MenuItem item = style;
             item.type = MenuItem::Type::Text;
             item.label = parts[1];
             if (parts.size() >= 3) item.command = parts[2];
             if (item.command == "wrap") {
-                const int maxWidth = std::max(1, (int)(ctx.baseScreenW / menu.scale) - 100);
+                const int maxWidth = std::max(1, (int)((menu.dialogWidth>0?std::min(ctx.baseScreenW,menu.dialogWidth):ctx.baseScreenW) / menu.scale) - 100);
                 std::istringstream paragraphs(expandVars(item.label, runtime, ctx));
                 std::string paragraph;
                 while (std::getline(paragraphs, paragraph)) while (!paragraph.empty()) {
@@ -1577,7 +1590,7 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
         items.push_back({button ? buttonWidth : MeasureTextWidth(2, item.command == "literal_log" ? item.label : expandVars(item.label, runtime, ctx)),
                          item.type == MenuItem::Type::Slider ? 80 : (button ? 54 : 24), item.horizontal, item.vertical, item.docked});
     }
-    return SlimMenuLayout::build(ctx.baseScreenW, ctx.baseScreenH, menu.scale, menu.horizontal, menu.vertical, items, menu.cutTop, menu.cutBottom);
+    return SlimMenuLayout::build(ctx.baseScreenW, ctx.baseScreenH, menu.scale, menu.horizontal, menu.vertical, items, menu.cutTop, menu.cutBottom,menu.dialogWidth,menu.dialogHeight);
 }
 
 size_t buttonItemIndex(const SlimMenu& menu, int button) {
@@ -1754,6 +1767,12 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     SDL_SetRenderDrawColor(ctx.ren, 20, 26, 34, 255);
     SDL_RenderClear(ctx.ren);
+    if(menu.dialogWidth>0 && runtime.dialogBackdrop){
+        SDL_RenderTexture(ctx.ren,runtime.dialogBackdrop,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
+        SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(ctx.ren,0,0,0,140);SDL_RenderFillRect(ctx.ren,(const SDL_FRect*)nullptr);
+        SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
+    }
 
     runtime.scrollY = std::clamp(runtime.scrollY, 0.0f, (float)layout.maxScroll);
     SDL_SetRenderScale(ctx.ren, layout.scale, layout.scale);
@@ -2137,7 +2156,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
-    if (command == "account_open" || command == "account_logout" || command == "account_repair" || command == "back" || command == "quit" || command == "menu")
+    if (command == "account_open" || command == "account_logout" || command == "account_repair" || command == "back" || command == "quit" || command == "menu" || command == "popup")
         stopAccountInput(runtime);
     if (command == "update_channel") {
         if(ctx.selectUpdateChannel && !readUpdaterState(ctx).busy()) {
@@ -2223,6 +2242,13 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     if (command == "quit") {
         if (ctx.running) *ctx.running = false;
         return SlimMenuExit::Quit;
+    }
+    if(command=="popup") {
+        if(menuNetworkBusy(runtime) || arg.empty())return SlimMenuExit::Continue;
+        auto popup=ctx;popup.session=CreateSlimMenuSession();
+        const auto result=RunSlimMenu(popup,arg);
+        runtime.vars["__reload_menu"]="1";
+        return result==SlimMenuExit::Back?SlimMenuExit::Continue:result;
     }
     if (command == "menu") {
         if (!arg.empty()) currentMenu = arg;
@@ -2653,6 +2679,13 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         }
         runtime.buttonAnimations.clear();
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
+        if(menu.dialogWidth>0 && !runtime.dialogBackdrop){
+            SDL_Texture* previous=SDL_GetRenderTarget(ctx.ren);
+            SDL_SetRenderTarget(ctx.ren,ctx.gameTarget);
+            SDL_Surface* snapshot=SDL_RenderReadPixels(ctx.ren,nullptr);
+            SDL_SetRenderTarget(ctx.ren,previous);
+            if(snapshot){runtime.dialogBackdrop=SDL_CreateTextureFromSurface(ctx.ren,snapshot);SDL_DestroySurface(snapshot);}
+        }
         // Generated and scripted menus share the fixed Back footer convention.
         for (auto& item : menu.items) if (item.type == MenuItem::Type::Button && item.label == "Back" && !item.docked) {
             item.docked = true; item.horizontal = SlimMenuLayout::Align::Start;

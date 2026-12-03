@@ -192,6 +192,13 @@ int main() {
         }
         require(DifficultySelector::navigate(10, 1, 0) == 11, "Cannot navigate to Cancel");
         require(DifficultySelector::navigate(11, -1, 0) == 10, "Cannot navigate back to Apply");
+        const auto sidebarLayout=build(960,540,1,Align::Center,Align::Center,
+            {{250,54,Align::Start,Align::Center,true},{400,54}});
+        require(sidebarLayout.columns[1].w>sidebarLayout.columns[0].w*1.5,
+            "A single sidebar must leave the unused right zone to central settings content");
+        const auto dialog=build(960,540,1,Align::Center,Align::Center,{{300,54}},8,8,640,360);
+        require(dialog.panel.w==640 && dialog.panel.h==360 && dialog.panel.x==160 && dialog.panel.y==90,
+            "Scripted dialogs must be centered at their requested size");
         std::cout << "Slim menu layout tests passed\n";
         return 0;
     } catch (const std::exception& error) {

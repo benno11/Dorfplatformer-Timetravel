@@ -47,11 +47,27 @@ int main() {
     assert(achievementButtons.size() == 2);
     assert(achievementButtons[0].parts[1] == "Earned title" && achievementButtons[0].parts[3] == "Earned title");
     assert(achievementButtons[1].parts[1] == "Missing requirement (0/1)" && achievementButtons[1].parts[3] == "Missing requirement (0/1)");
+    auto loader=[](const std::string& name){return read("assets/menus/"+name+".menu");};
+    const auto sidebar=include(parse("include settingssidebar"),loader);
+    assert(!sidebar.empty() && sidebar.front().parts[0]=="snap");
+    assert(std::count_if(sidebar.begin(),sidebar.end(),[](const Line& line){return line.parts[0]=="button";})==5);
+    bool badInclude=false;
+    try{include(parse("include ../outside"),loader);}catch(const std::runtime_error&){badInclude=true;}
+    assert(badInclude);
+    bool cycle=false;
+    try{include(parse("include loop"),[](const std::string&){return "include loop";});}catch(const std::runtime_error&){cycle=true;}
+    assert(cycle);
+    const auto settings=include(parse(read("assets/menus/mainsetting.menu")),loader);
+    for(bool android:{false,true}){
+        auto expanded=expand(settings,tables,[&](const std::string& key){return key=="platform_android"&&android;});
+        assert(std::count_if(expanded.begin(),expanded.end(),[](const Line& line){return line.parts.size()>3 && line.parts[2]=="popup" && line.parts[3]=="androidnotice";})==(android?1:0));
+    }
+    assert(read("assets/menus/mainplay.menu").find("WARNING:")==std::string::npos);
     // Every shipped menu parses and expands under both feature states.
     size_t count=0;
     for(const auto& file:std::filesystem::directory_iterator("assets/menus")) {
         if(file.path().extension()!=".menu")continue;
-        const auto program=parse(read(file.path())); assert(!program.empty());
+        const auto program=include(parse(read(file.path())),loader); assert(!program.empty());
         for(bool value:{false,true}) expand(program,tables,[&](const std::string&){return value;});
         ++count;
     }

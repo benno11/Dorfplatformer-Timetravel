@@ -53,17 +53,17 @@ struct Layout {
 };
 
 inline Layout build(int screenW, int screenH, float scale, Align horizontal, Align vertical,
-                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0) {
+                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0) {
     Layout result;
     result.scale = std::isfinite(scale) ? std::clamp(scale, 0.25f, 4.0f) : 1.0f;
     const float s = result.scale;
-    const int availableW = std::max(1, screenW - 32);
-    const int availableH = std::max(1, screenH - 24);
+    const int availableW = std::max(1, panelWidth>0?std::min(screenW-32,panelWidth):screenW-32);
+    const int availableH = std::max(1, panelHeight>0?std::min(screenH-24,panelHeight):screenH-24);
     const int physicalW = std::max(1, (int)std::lround(availableW * std::min(s, 1.0f)));
     const int physicalH = std::max(1, (int)std::lround(availableH * std::min(s, 1.0f)));
     result.panel = {
-        (int)std::lround((16 + offset(availableW - physicalW, horizontal)) / s),
-        (int)std::lround((12 + offset(availableH - physicalH, vertical)) / s),
+        (int)std::lround((16 + offset(screenW - 32 - physicalW, horizontal)) / s),
+        (int)std::lround((12 + offset(screenH - 24 - physicalH, vertical)) / s),
         std::max(1, (int)std::lround(physicalW / s)),
         std::max(1, (int)std::lround(physicalH / s))
     };
@@ -90,8 +90,13 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     for (int column = 0; column < 3; ++column) {
         zones[column] = originalBody;
         if (hasSideZones) {
-            zones[column].x += originalBody.w * column / 3;
-            zones[column].w = std::max(1, originalBody.w * (column + 1) / 3 - originalBody.w * column / 3);
+            const bool left=std::any_of(items.begin(),items.end(),[](const Item& item){return item.horizontal==Align::Start;});
+            const bool right=std::any_of(items.begin(),items.end(),[](const Item& item){return item.horizontal==Align::End;});
+            const int leftWidth=left?originalBody.w/3:0;
+            const int rightWidth=right?originalBody.w-originalBody.w*2/3:0;
+            const int edges[]={0,leftWidth,originalBody.w-rightWidth,originalBody.w};
+            zones[column].x += edges[column];
+            zones[column].w = std::max(1,edges[column+1]-edges[column]);
         }
         auto viewport = zones[column];
         const int top = std::min(dockHeights[column] + (dockCounts[column] ? gap : 0), viewport.h - 1);

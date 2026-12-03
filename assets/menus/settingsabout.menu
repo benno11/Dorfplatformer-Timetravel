@@ -2,6 +2,7 @@ cut 8 8
 center
 # DF Slim Menu: about (press any information row to copy its value)
 title "About"
+include settingssidebar
 button "Game: ${about_game_name}" copy "${about_game_name}"
 button "Version: ${about_version}" copy "${about_version}"
 button "Sandbox Version: ${about_sandbox_version}" copy "${about_sandbox_version}"

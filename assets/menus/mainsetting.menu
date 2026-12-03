@@ -1,17 +1,17 @@
 cut 8 8
 center
-# DF Slim Menu: settings hub
 title "Settings"
-button "General" menu settingsgeneral
-button "Display" menu settingsdisplay
-button "Audio" menu settingsaudio
+include settingssidebar
+text "Choose a category in the sidebar."
 if debugger_attached skip 1
 button "Debug" menu settingsdebug
 button "Achievements" menu achievements
-button "About" menu settingsabout
 when platform_ios
 otherwise
 button "Updater" menu settingsupdater
+endwhen
+when platform_android
+button "Android support information" popup androidnotice
 endwhen
 snap center bottom
 button "Back" back

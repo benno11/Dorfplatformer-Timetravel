@@ -2,6 +2,7 @@ cut 8 8
 center
 # DF Slim Menu: about (press any information row to copy its value)
 title "About"
+include settingssidebar
 button "Version ID: ${about_version_id}" copy "${about_version_id}"
 button "SDL: ${about_sdl_version}" copy "${about_sdl_version}"
 button "Build: ${about_build_uuid}" copy "${about_build_uuid}"

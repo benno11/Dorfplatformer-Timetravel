@@ -622,3 +622,18 @@ otherwise
 button "Updater" menu settingsupdater
 endwhen
 ```
+
+## Shared settings sidebar and dialogs
+
+`include settingssidebar` loads a shared menu fragment before template expansion.
+Fragment names may contain letters, numbers, underscores, and hyphens; includes
+stay in `assets/menus` and recursive include cycles are rejected. The settings
+hub and category pages use this fragment for their left navigation. A single
+side zone leaves the rest of the width available to the center content.
+
+`dialog 640 360` gives a menu a centered dialog panel, constrained to the screen.
+`button "Information" popup androidnotice` opens a nested menu over a dimmed
+snapshot; Close, Escape, controller Back, or Android Back return to the opener.
+The title screen's Android-only bottom-right information icon opens
+`androidnotice.menu`. The settings hub exposes the same notice when
+`platform_android` is true. Both Full and Lite builds support the notice.

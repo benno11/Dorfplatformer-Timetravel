@@ -45,6 +45,26 @@ inline std::vector<Line> parse(const std::string& text) {
     return result;
 }
 
+// Shared script fragments keep navigation in .menu files. Names stay inside
+// the menu directory and recursion is bounded to reject include cycles.
+inline std::vector<Line> include(const std::vector<Line>& source,
+        const std::function<std::string(const std::string&)>& load, int depth=0) {
+    if(depth>8)throw std::runtime_error("MenuScript include depth exceeded");
+    std::vector<Line> result;
+    for(const auto& line:source){
+        if(line.parts[0]!="include"){result.push_back(line);continue;}
+        if(line.parts.size()!=2 || line.parts[1].empty() ||
+            !std::all_of(line.parts[1].begin(),line.parts[1].end(),[](unsigned char c){return std::isalnum(c)||c=='_'||c=='-';}))
+            throw std::runtime_error("Invalid MenuScript include name");
+        const auto text=load(line.parts[1]);
+        if(text.empty())throw std::runtime_error("Missing MenuScript include: "+line.parts[1]);
+        auto fragment=include(parse(text),load,depth+1);
+        result.insert(result.end(),fragment.begin(),fragment.end());
+        if(result.size()>20000)throw std::runtime_error("MenuScript include row limit exceeded");
+    }
+    return result;
+}
+
 // Static presentation for animated menus. The .menu owns labels, destinations,
 // sprites and measurements; C++ retains the animation and game action handlers.
 struct Control { std::string label, action, target, sprite; };

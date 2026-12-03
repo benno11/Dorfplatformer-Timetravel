@@ -1,0 +1,7 @@
+snap left center
+button "Settings" menu mainsetting
+button "General" menu settingsgeneral
+button "Display" menu settingsdisplay
+button "Audio" menu settingsaudio
+button "About" menu settingsabout
+center
