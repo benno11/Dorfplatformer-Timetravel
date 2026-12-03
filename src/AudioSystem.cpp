@@ -381,10 +381,23 @@ struct AudioSystem::Impl {
 #endif
 };
 
+static bool SDLCALL queuePhysicalClick(void*, SDL_Event* e) {
+    if ((e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT &&
+         e->button.which != SDL_TOUCH_MOUSEID) ||
+        (e->type == SDL_EVENT_FINGER_DOWN && e->tfinger.touchID != SDL_MOUSE_TOUCHID))
+        SoundEvents::queueClick();
+    return true;
+}
+
 AudioSystem::~AudioSystem() { shutdown(); }
 
 bool AudioSystem::initialize() {
-    eventAudio = this;
+    if (eventAudio != this) {
+        if (eventAudio) SDL_RemoveEventWatch(queuePhysicalClick, nullptr);
+        SoundEvents::takeClicks();
+        SDL_AddEventWatch(queuePhysicalClick, nullptr);
+        eventAudio = this;
+    }
     if (!impl_) impl_ = new Impl();
     if (impl_->shuttingDown) return false;
     if (impl_->ready) return true;
@@ -461,7 +474,7 @@ bool AudioSystem::initialize() {
 }
 
 void AudioSystem::shutdown() {
-    if (eventAudio == this) { eventAudio = nullptr; SoundEvents::take(); }
+    if (eventAudio == this) { SDL_RemoveEventWatch(queuePhysicalClick, nullptr); eventAudio = nullptr; SoundEvents::take(); SoundEvents::takeClicks(); }
     if (!impl_) return;
     if (impl_->shuttingDown) return;
     impl_->shuttingDown = true;
@@ -905,21 +918,17 @@ void AudioSystem::pumpEventSfx() {
     if (!audio->gameplayAssetsReady()) return;
     audio->finishGameplayAssetLoading();
     const unsigned events = SoundEvents::take();
-    static Uint64 lastClick = 0;
+    const unsigned clicks = SoundEvents::takeClicks();
     for (unsigned i=0; i<SoundEvents::paths.size(); ++i) {
-        if (!(events & (1u<<i))) continue;
-        // A pointer press and the resulting activation may be reported in
-        // consecutive UI frames. Play that click once.
-        if (i == static_cast<unsigned>(SoundEvents::Event::Click)) {
-            const auto now=SDL_GetTicksNS();
-            if (lastClick && now-lastClick < 75000000) continue;
-            lastClick=now;
-        }
+        const unsigned count = i == static_cast<unsigned>(SoundEvents::Event::Click)
+            ? clicks : ((events & (1u<<i)) ? 1u : 0u);
+        for (unsigned n=0; n<count; ++n) {
 #if defined(__ANDROID__)
-        if (audio->impl_->usingJavaBackend) { AndroidAudioBridge::playEventSfx(static_cast<int>(i)); continue; }
+            if (audio->impl_->usingJavaBackend) { AndroidAudioBridge::playEventSfx(static_cast<int>(i)); continue; }
 #endif
 #if AUDIO_HAS_SDL3_MIXER
-        if (audio->impl_->eventSfx[i]) Mix_PlayChannelCompat(-1, audio->impl_->eventSfx[i], 0);
+            if (audio->impl_->eventSfx[i]) Mix_PlayChannelCompat(-1, audio->impl_->eventSfx[i], 0);
 #endif
+        }
     }
 }
