@@ -10,5 +10,8 @@ inline constexpr std::array<const char*,6> paths{{
 // Workers enqueue notifications only; playback is drained on the SDL main thread.
 inline std::atomic<unsigned>& pending(){static std::atomic<unsigned> value{0};return value;}
 inline void emit(Event event){pending().fetch_or(1u<<static_cast<unsigned>(event),std::memory_order_relaxed);}
+inline std::atomic<unsigned>& pendingClicks(){static std::atomic<unsigned> value{0};return value;}
+inline void queueClick(){pendingClicks().fetch_add(1,std::memory_order_relaxed);}
+inline unsigned takeClicks(){return pendingClicks().exchange(0,std::memory_order_relaxed);}
 inline unsigned take(){return pending().exchange(0,std::memory_order_relaxed);}
 }
