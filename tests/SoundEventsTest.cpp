@@ -17,6 +17,9 @@ int main(){
     using namespace SoundEvents;
     for(auto path:paths) if(!std::filesystem::is_regular_file(path)) throw std::runtime_error(path);
     take();
+    takeClicks();
+    queueClick(); queueClick(); queueClick();
+    if(takeClicks()!=3 || takeClicks()!=0) throw std::runtime_error("Rapid physical clicks must not coalesce");
     std::vector<std::thread> workers;
     for(unsigned i=0;i<paths.size();++i)workers.emplace_back([i]{for(int j=0;j<1000;++j)emit(static_cast<Event>(i));});
     for(auto& worker:workers)worker.join();
