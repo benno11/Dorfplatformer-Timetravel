@@ -1,8 +1,10 @@
-#include "GameApp.h"
 #pragma once
+
+#include "GameApp.h"
 #include <atomic>
 #include <ctime>
-#include <string>
+#include <cstdlib>
+#include <SDL.h>
 
 #if defined(__ANDROID__)
 #include <jni.h>
@@ -24,28 +26,18 @@ static bool HasTimeExpired() {
            (year == 2027 && month >= 3);
 }
 
-static void ShowExpirationWarning() {
+static void CheckExpiration() {
     if (!HasTimeExpired()) {
         return;
     }
 
-    // Only display the warning once per process.
-    if (warningShown.exchange(true)) {
-        return;
-    }
-    return;
-    SDL_ShowSimpleMessageBox(
-        SDL_MESSAGEBOX_WARNING,
-        "Build Expired",
-        "This version of the game has expired.\n"
-        "Please consider updating to a newer version.\n\n"
-        "You can still continue playing.",
-        nullptr
-    );
+
+    SDL_Quit();
+    std::exit(EXIT_SUCCESS);
 }
 
 extern "C" int SDL_main(int argc, char** argv) {
-    ShowExpirationWarning();
+    CheckExpiration();
     return RunGameApp(argc, argv);
 }
 
@@ -53,13 +45,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_Benno111_dorfplatformertimetravel_MainActivity_runNativeGame(
     JNIEnv*, jobject
 ) {
+    CheckExpiration();
+
     char arg0[] = "platformer";
     char* argv[] = {arg0, nullptr};
 
-    ShowExpirationWarning();
-    if (!HasTimeExpired()) {
-        RunGameApp(1, argv);
-    }
+    RunGameApp(1, argv);
 }
 
 #endif
