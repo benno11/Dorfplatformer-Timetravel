@@ -1,7 +1,17 @@
 #include "GameApp.h"
+#pragma once
+#include <atomic>
+#include <ctime>
+#include <string>
 
 #if defined(__ANDROID__)
 #include <jni.h>
+
+
+//#pragma once
+//#include <atomic>
+//#include <ctime>
+//#include <string>
 
 //date.tm_year+1900,date.tm_mon+1,date.tm_mday
 
