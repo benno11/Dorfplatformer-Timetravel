@@ -14,6 +14,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/achievementrequirements.menu"
   "assets/menus/achievements.menu"
   "assets/menus/androidnotice.menu"
+  "assets/menus/androidretirement.menu"
   "assets/menus/settingssidebar.menu"
   "assets/menus/characterattributes.menu"
   "assets/menus/charactercreator.menu"

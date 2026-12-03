@@ -78,6 +78,7 @@
 #include "LevelSelect.h"
 #include "AssetPath.h"
 #include "NetworkTransport.h"
+#include "AndroidRetirement.h"
 #include "NetworkTls.h"
 #include "TouchPauseButton.h"
 #include "LevelManager.h"
@@ -2317,7 +2318,7 @@ int RunGameApp(int argc, char** argv) {
     };
     auto sendDiscordTelemetry = [&](const std::string& event, const nlohmann::json& details) {
         try {
-        if (!telemetryEnabled()) return;
+        if (AndroidRetirement::active() || !telemetryEnabled()) return;
         if (telemetryWebhookUrl.empty()) return;
 #if defined(HAVE_CURL) && HAVE_CURL
         nlohmann::json embed;
@@ -2337,6 +2338,7 @@ int RunGameApp(int argc, char** argv) {
         const std::string body = payload.dump();
         // Own the payload and URL; no game state or SDL renderer on the worker.
         (void)SubmitNetworkOperation([url = telemetryWebhookUrl, body] {
+            if(AndroidRetirement::active())return;
             CURL* curl = curl_easy_init();
             if (!curl) return;
             struct curl_slist* headers = nullptr;

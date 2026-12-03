@@ -1,0 +1,9 @@
+cut 8 8
+center
+title "Android Support Has Ended"
+text "Android support ended on 01/01/2027 (January 1, 2027)." wrap
+text "To continue playing, the Editor button and all online features must be disabled." wrap
+text "Campaign play remains available offline. This does not change your game edition or branding." wrap
+text "This notice appears on every startup." wrap
+button "Disable Editor and Online Features & Continue" android_retirement_continue
+button "Quit" quit

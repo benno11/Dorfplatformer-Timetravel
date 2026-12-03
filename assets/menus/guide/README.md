@@ -637,3 +637,12 @@ snapshot; Close, Escape, controller Back, or Android Back return to the opener.
 The title screen's Android-only bottom-right information icon opens
 `androidnotice.menu`. The settings hub exposes the same notice when
 `platform_android` is true. Both Full and Lite builds support the notice.
+
+Android support ends on **January 1, 2027 (01/01/2027)**, using the device's
+local calendar date. From that date `androidretirement.menu` opens as a mandatory
+full-screen startup menu on each new app process. Continue disables the Editor
+button and online features; Back/Exit cannot bypass the screen. Quit exits the
+app. Confirmation is not saved across startups. Campaign play and the actual
+Full/Lite branding are preserved. Network requests (including Java fallbacks
+and telemetry) are blocked independently of the visible menus. Other platforms
+are unaffected.

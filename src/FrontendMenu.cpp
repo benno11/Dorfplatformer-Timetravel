@@ -3,6 +3,7 @@
 #include "EditionPolicy.h"
 #include "BuildInfo.h"
 #include "FrontendMenu.h"
+#include "AndroidRetirement.h"
 #include "MenuScriptTemplate.h"
 
 #include <SDL3/SDL.h>
@@ -42,7 +43,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     int& uiEdgePadding = ctx.uiEdgePadding ? *ctx.uiEdgePadding : uiEdgePaddingLocal;
     bool levelSelectEnabledLocal = true;
     bool& levelSelectEnabled = ctx.levelSelectEnabled ? *ctx.levelSelectEnabled : levelSelectEnabledLocal;
-    if (Edition::lite) levelSelectEnabled = false;
+    if (Edition::lite || AndroidRetirement::active()) levelSelectEnabled = false;
     std::string networkServerUrlLocal, networkAuthTokenLocal, networkUsernameLocal;
     std::string& levelServerUrl = ctx.levelServerUrl ? *ctx.levelServerUrl : networkServerUrlLocal;
     std::string& levelServerAuthToken = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : networkAuthTokenLocal;
@@ -296,7 +297,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     const auto quitMenu = MenuScript::view(ReadTextFile("assets/menus/quitconfirm.menu"));
     const char* titleControls[] = {"settings", "play", "editor"};
     auto mainMenuBtnRect = [&](int idx) -> SDL_Rect {
-        const int count = levelSelectEnabled ? 3 : 2;
+        const int count = levelSelectEnabled && !AndroidRetirement::active() ? 3 : 2;
         const float canvas = menuCanvasScale();
         const float s = mainMenuScale();
         const int btnW = std::max(56, (int)std::lround(titleMenu.number("button_size") * canvas * s));
@@ -308,7 +309,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
         return SDL_Rect{centerX - btnW / 2, centerY - btnH / 2, btnW, btnH};
     };
     auto mainMenuButtonCount = [&]() -> int {
-        return levelSelectEnabled ? 3 : 2;
+        return levelSelectEnabled && !AndroidRetirement::active() ? 3 : 2;
     };
 #if defined(__ANDROID__)
     auto androidInfoRect = [&]() {
@@ -480,6 +481,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
         }
     };
     auto runScriptMenu = [&](const std::string& menuName) -> bool {
+        if(!AndroidRetirement::menuAllowed(menuName))return false;
         if (!ctx.menuSession) ctx.menuSession = CreateSlimMenuSession();
         SlimMenuContext slim{};
         slim.mods = ctx.mods;
@@ -591,6 +593,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     auto mainMenuLabelForIndex = [&](int index) -> std::string {
         return index >= 0 && index < 3 ? titleMenu.control(titleControls[index]).label : std::string();
     };
+    bool retirementGateShown=false;
+    while(AndroidRetirement::required() && running){
+        retirementGateShown=true;
+        ctx.menuSession=CreateSlimMenuSession();
+        runScriptMenu("androidretirement");
+    }
+    if(retirementGateShown)ctx.menuSession=CreateSlimMenuSession();
+    if(!running){cleanupMenuAssets();return FrontendAction::Quit;}
+    if(AndroidRetirement::active())levelSelectEnabled=false;
     if (settingsOnly) {
         ctx.menuSession = CreateSlimMenuSession();
         const auto pauseView = MenuScript::view(ReadTextFile("assets/menus/pause.menu"));
@@ -611,6 +622,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     int fpsFramesSinceSample = 0;
     int menuFps = 0;
     while (running) {
+        if(AndroidRetirement::active())levelSelectEnabled=false;
         const Uint64 frameStartNs=SDL_GetTicksNS();
         const Uint64 frameTicks = SDL_GetTicks();
         ++fpsFramesSinceSample;
@@ -778,7 +790,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
             SDL_Texture* playLogoTex = nullptr;
             SDL_Texture* settingsLogoTex = nullptr;
             SDL_Texture* editorLogoTex = nullptr;
-            const char* mainLogoFrameName = levelSelectEnabled ? "Main_logo" : "lite_logo";
+            const char* mainLogoFrameName = Edition::lite ? "lite_logo" : "Main_logo";
             const Frame* mainLogo = getMenuFrame(mainLogoFrameName, mainLogoTex);
             const Frame* btnSprite = getMenuFrame("btn_sprite", btnSpriteTex);
             bool btnSpriteIsGeneric = false;
@@ -879,7 +891,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
                 }
             }
             if (!mainLogoTex || !mainLogo) {
-                const std::string title = levelSelectEnabled ? "Dorfplatformer Timetravel" : "Dorfplatformer Timetravel Lite";
+                const std::string title = Edition::lite ? "Dorfplatformer Timetravel Lite" : "Dorfplatformer Timetravel";
                 const int titleY = (int)std::lround(menuCanvasOriginY() + 84.0f * menuCanvasScale());
                 DrawGameText(ctx.ren, ctx.baseScreenW / 2 - MeasureTextWidth(3, title) / 2, titleY, 3, title);
             }

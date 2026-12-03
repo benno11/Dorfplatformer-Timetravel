@@ -1,5 +1,6 @@
 #include "IosAppSleep.h"
 #include "NetworkTransport.h"
+#include "AndroidRetirement.h"
 #include "NetworkTls.h"
 #include "SoundEvents.h"
 #include "AudioSystem.h"
@@ -142,6 +143,7 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
 
 #if defined(HAVE_CURL) && HAVE_CURL
 CURLcode PerformNetworkRequest(CURL* curl) {
+    if(AndroidRetirement::active())return CURLE_ABORTED_BY_CALLBACK;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     const auto result = RunNetworkOperation([curl, cancelled] {
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -194,6 +196,7 @@ struct JavaNetworkArgs {
 
 jobject PerformJavaNetworkObject(JNIEnv* env, jclass cls, jmethodID method,
                                  std::initializer_list<jstring> strings, jint timeout) {
+    if(AndroidRetirement::active())return nullptr;
     JavaNetworkArgs inputs(env, cls, strings, timeout);
     if (env->ExceptionCheck()) return nullptr;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
@@ -236,6 +239,7 @@ jobject PerformJavaNetworkObject(JNIEnv* env, jclass cls, jmethodID method,
 
 jint PerformJavaNetworkInt(JNIEnv* env, jclass cls, jmethodID method,
                           std::initializer_list<jstring> strings, jint timeout) {
+    if(AndroidRetirement::active())return -1;
     JavaNetworkArgs inputs(env, cls, strings, timeout);
     if (env->ExceptionCheck()) return -1;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);

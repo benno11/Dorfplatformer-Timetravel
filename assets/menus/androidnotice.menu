@@ -2,8 +2,8 @@ dialog 640 360
 cut 8 8
 center
 title "Android Support"
-text "The Android version is discontinued." wrap
-text "This Android build is no longer actively maintained." wrap
-text "You can continue playing the installed version." wrap
+text "Android support ends on 01/01/2027 (January 1, 2027)." wrap
+text "From that date, continuing requires disabling the Editor and all online features." wrap
+text "Campaign play remains available offline." wrap
 snap center bottom
 button "Close" back

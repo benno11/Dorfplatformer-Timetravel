@@ -63,6 +63,9 @@ int main() {
         assert(std::count_if(expanded.begin(),expanded.end(),[](const Line& line){return line.parts.size()>3 && line.parts[2]=="popup" && line.parts[3]=="androidnotice";})==(android?1:0));
     }
     assert(read("assets/menus/mainplay.menu").find("WARNING:")==std::string::npos);
+    const auto retirement=parse(read("assets/menus/androidretirement.menu"));
+    assert(std::count_if(retirement.begin(),retirement.end(),[](const Line& line){return line.parts.size()>2 && line.parts[0]=="button" && line.parts[2]=="android_retirement_continue";})==1);
+    assert(std::none_of(retirement.begin(),retirement.end(),[](const Line& line){return line.parts[0]=="dialog" || (line.parts.size()>2 && line.parts[0]=="button" && line.parts[2]=="back");}));
     // Every shipped menu parses and expands under both feature states.
     size_t count=0;
     for(const auto& file:std::filesystem::directory_iterator("assets/menus")) {
