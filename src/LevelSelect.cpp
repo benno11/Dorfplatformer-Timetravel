@@ -1113,7 +1113,6 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                 editorFingerActive = fingerPainting = false;
                 paused = true;
                 pauseSel = 0;
-                SoundEvents::emit(SoundEvents::Event::Click);
                 continue;
             }
             canvas.mouseEvent(e);
