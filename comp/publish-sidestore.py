@@ -21,14 +21,14 @@ def api(path):
 def boundary(now):
     return ANCHOR + dt.timedelta(weeks=max(0, (now - ANCHOR).days // 7))
 
-def select_runs(runs, jobs, cutoff):
+def select_runs(runs, jobs, cutoff, package_available=None):
     successful = []
     for run in sorted(runs, key=lambda r: r['run_number'], reverse=True):
         if (run['event'] not in ('push', 'workflow_dispatch') or
             run['head_repository']['full_name'].lower() != REPO.lower() or run['run_number'] < 417):
             continue
         device = [j for j in jobs(run) if j['name'] == 'iOS Package (iphoneos)' and j['conclusion'] == 'success']
-        if device:
+        if device and (package_available is None or package_available(run)):
             successful.append({**run, 'ios_completed_at': device[-1]['completed_at']})
     if not successful:
         raise ValueError('No successful supported iOS device build is available')
@@ -37,12 +37,26 @@ def select_runs(runs, jobs, cutoff):
     return successful[0], max(eligible, key=lambda r: r['run_number']) if eligible else successful[-1]
 
 def release_info(tag):
-    result = subprocess.run(['gh', 'release', 'view', tag, '--repo', REPO, '--json', 'isDraft,assets'], capture_output=True, text=True)
+    result = subprocess.run(['gh', 'release', 'view', tag, '--repo', REPO, '--json', 'isDraft,assets,targetCommitish'], capture_output=True, text=True)
     if result.returncode:
         if 'release not found' in result.stderr.lower() or 'not found' in result.stderr.lower():
             return None
         raise RuntimeError(result.stderr)
     return json.loads(result.stdout)
+
+def release_has_ipa(run):
+    tag = run.get('source_release', f"draft-main-{run['run_number']}")
+    info = release_info(tag)
+    if not info:
+        return False
+    target = info.get('targetCommitish', '')
+    # An explicit commit target must agree with the successful workflow.
+    if len(target) == 40 and all(c in '0123456789abcdef' for c in target.lower()):
+        if target.lower() != run['head_sha'].lower():
+            return False
+    names = {a['name'] for a in info['assets']}
+    return {'platformer-ios-device.ipa', 'platformer-ios-device-manifest.json'} <= names
+
 
 def manual_selection(manifest, runs, cutoff):
     if manifest.get('pin_mode') != 'manual' or manifest.get('snapshot_date') != str(cutoff.date()):
@@ -51,9 +65,13 @@ def manual_selection(manifest, runs, cutoff):
     if manifest.get('source_release') != f'draft-main-{build}':
         raise ValueError('Invalid manual iOS prerelease source')
     run = next((r for r in runs if r['run_number'] == build and r['head_sha'] == manifest['commit']), None)
-    if run is None:
+    if run is not None:
+        return run
+    matches = [r for r in runs if r['head_sha'] == manifest['commit']]
+    if not matches:
         raise ValueError('Manual iOS prerelease workflow run was not found')
-    return run
+    run = max(matches, key=lambda r: r['run_number'])
+    return {**run, 'build_id': build, 'source_release': manifest['source_release']}
 
 def read_manual_selection(runs, cutoff):
     tag = 'prerelease-ios-arm64-full'
@@ -65,11 +83,12 @@ def read_manual_selection(runs, cutoff):
         return manual_selection(json.loads((Path(directory) / 'update-manifest.json').read_text()), runs, cutoff)
 
 def publish_ipa(run, module, output, channel):
-    build = run['run_number']
+    build = run.get('build_id', run['run_number'])
+    source_tag = run.get('source_release', f'draft-main-{build}')
     tag = f'sidestore-build-{build}'
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        gh('release', 'download', f'draft-main-{build}', '--repo', REPO,
+        gh('release', 'download', source_tag, '--repo', REPO,
            '--pattern', 'platformer-ios-device.ipa', '--pattern', 'platformer-ios-device-manifest.json', '--dir', directory)
         ipa = root / 'platformer-ios-device.ipa'
         source = module.generate(ipa, f'https://github.com/{REPO}/releases/download/{tag}/platformer.ipa',
@@ -105,14 +124,19 @@ def main():
     # Paginate so weeks with many builds cannot hide the weekly candidate.
     pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{REPO}/actions/workflows/android-build.yml/runs?branch=main&per_page=100'))
     runs = [run for page in pages for run in page['workflow_runs'] if run['run_number'] >= 417]
-    nightly, candidate = select_runs(runs, lambda r: api(f"actions/runs/{r['id']}/jobs?per_page=100")['jobs'], cutoff)
+    jobs = lambda r: api(f"actions/runs/{r['id']}/jobs?per_page=100")['jobs']
+    manual = read_manual_selection(runs, cutoff)
+    if manual is not None:
+        # A manually pinned release can be renamed and use an overridden build ID.
+        # Preserve its real workflow identity while selecting the actual IPA.
+        verified, _ = select_runs([manual], jobs, cutoff, package_available=release_has_ipa)
+        runs = [verified if r['id'] == verified['id'] else r for r in runs]
+    nightly, candidate = select_runs(runs, jobs, cutoff, package_available=release_has_ipa)
     spec = importlib.util.spec_from_file_location('sidestore', Path(__file__).with_name('sidestore-source.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     output = Path(args.output)
     publish_ipa(nightly, module, output / 'nightly', 'nightly')
-    manual = read_manual_selection(runs, cutoff)
     if manual is not None:
-        verified, _ = select_runs([manual], lambda r: api(f"actions/runs/{r['id']}/jobs?per_page=100")['jobs'], cutoff)
         publish_ipa(verified, module, output / 'prerelease', 'prerelease')
         module.landing(output, ['prerelease', 'nightly'])
         return

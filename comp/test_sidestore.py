@@ -81,3 +81,40 @@ class ManualPrerelease(unittest.TestCase):
         self.assertIsNone(publisher.manual_selection({**pin, 'snapshot_date':'2026-11-10'}, [run], cutoff))
         with self.assertRaises(ValueError):
             publisher.manual_selection(pin, [{**run, 'head_sha':'other'}], cutoff)
+
+
+class ReleaseSelectionRegression(unittest.TestCase):
+    def test_manual_pin_supports_overridden_build_id(self):
+        import datetime as dt
+        cutoff = dt.datetime(2026, 12, 8, tzinfo=dt.timezone.utc)
+        pin = dict(pin_mode='manual', snapshot_date='2026-12-08', version_id=498,
+                   source_release='draft-main-498', commit='rc1')
+        old = dict(id=1, run_number=498, head_sha='old')
+        actual = dict(id=2, run_number=504, head_sha='rc1')
+        self.assertEqual(publisher.manual_selection(pin, [old, actual], cutoff),
+                         {**actual, 'build_id': 498, 'source_release': 'draft-main-498'})
+
+    def test_skips_successful_job_without_release_assets(self):
+        import datetime as dt
+        cutoff = dt.datetime(2026, 12, 8, tzinfo=dt.timezone.utc)
+        def run(n):
+            return dict(id=n, run_number=n, event='push', head_repository={'full_name': publisher.REPO})
+        def jobs(r):
+            return [dict(name='iOS Package (iphoneos)', conclusion='success', completed_at='2026-12-07T00:00:00Z')]
+        nightly, weekly = publisher.select_runs([run(504), run(497)], jobs, cutoff,
+                                                package_available=lambda r: r['run_number'] == 497)
+        self.assertEqual(nightly['run_number'], 497)
+        self.assertEqual(weekly['run_number'], 497)
+
+    def test_release_assets_must_exist_and_match_commit(self):
+        from unittest.mock import patch
+        run = dict(run_number=504, build_id=498, source_release='draft-main-498', head_sha='a'*40)
+        assets = [dict(name='platformer-ios-device.ipa'), dict(name='platformer-ios-device-manifest.json')]
+        with patch.object(publisher, 'release_info', return_value=None):
+            self.assertFalse(publisher.release_has_ipa(run))
+        with patch.object(publisher, 'release_info', return_value=dict(assets=assets[:1], targetCommitish='a'*40)):
+            self.assertFalse(publisher.release_has_ipa(run))
+        with patch.object(publisher, 'release_info', return_value=dict(assets=assets, targetCommitish='b'*40)):
+            self.assertFalse(publisher.release_has_ipa(run))
+        with patch.object(publisher, 'release_info', return_value=dict(assets=assets, targetCommitish='a'*40)):
+            self.assertTrue(publisher.release_has_ipa(run))
