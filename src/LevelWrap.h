@@ -1,24 +1,21 @@
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 #include "LevelLoader.h"
 #include "Player.h"
 
 inline bool LevelHasWrapTrigger(const std::vector<int>& objectIds, int triggerId) {
-    for (int id : objectIds) {
-        if (id == triggerId) return true;
-    }
-    return false;
+    return std::find(objectIds.begin(), objectIds.end(), triggerId) != objectIds.end();
 }
 
 inline bool LevelHasWrapControlTrigger(const std::vector<int>& objectIds,
                                        int enableTriggerId,
                                        int disableTriggerId) {
-    for (int id : objectIds) {
-        if (id == enableTriggerId || id == disableTriggerId) return true;
-    }
-    return false;
+    return std::any_of(objectIds.begin(), objectIds.end(), [&](int id) {
+        return id == enableTriggerId || id == disableTriggerId;
+    });
 }
 
 inline bool PlayerTouchesLevelWrapTrigger(const Player& player,

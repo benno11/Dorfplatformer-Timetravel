@@ -322,45 +322,35 @@ int RunGameApp(int argc, char** argv) {
         const char* videoDriver; // nullptr means keep current env
         Uint32 flags;
     };
-    auto hasVideoDriver = [](const char* name) -> bool {
-        const int n = SDL_GetNumVideoDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetVideoDriver(i);
-            if (d && std::strcmp(d, name) == 0) return true;
+    auto hasDriver = [](const char* name, int count, auto getDriver) {
+        for (int i = 0; i < count; ++i) {
+            const char* driver = getDriver(i);
+            if (driver && std::strcmp(driver, name) == 0) return true;
         }
         return false;
     };
-    auto hasAudioDriver = [](const char* name) -> bool {
-        const int n = SDL_GetNumAudioDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetAudioDriver(i);
-            if (d && std::strcmp(d, name) == 0) return true;
-        }
-        return false;
-    };
-    auto listVideoDrivers = []() -> std::string {
+    auto listDrivers = [](int count, auto getDriver) -> std::string {
         std::string out;
-        const int n = SDL_GetNumVideoDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetVideoDriver(i);
-            if (!d) continue;
+        for (int i = 0; i < count; ++i) {
+            const char* driver = getDriver(i);
+            if (!driver) continue;
             if (!out.empty()) out += ", ";
-            out += d;
+            out += driver;
         }
         if (out.empty()) out = "<none>";
         return out;
     };
-    auto listAudioDrivers = []() -> std::string {
-        std::string out;
-        const int n = SDL_GetNumAudioDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetAudioDriver(i);
-            if (!d) continue;
-            if (!out.empty()) out += ", ";
-            out += d;
-        }
-        if (out.empty()) out = "<none>";
-        return out;
+    auto hasVideoDriver = [&](const char* name) {
+        return hasDriver(name, SDL_GetNumVideoDrivers(), SDL_GetVideoDriver);
+    };
+    auto hasAudioDriver = [&](const char* name) {
+        return hasDriver(name, SDL_GetNumAudioDrivers(), SDL_GetAudioDriver);
+    };
+    auto listVideoDrivers = [&]() {
+        return listDrivers(SDL_GetNumVideoDrivers(), SDL_GetVideoDriver);
+    };
+    auto listAudioDrivers = [&]() {
+        return listDrivers(SDL_GetNumAudioDrivers(), SDL_GetAudioDriver);
     };
     auto listConnectedGamepads = []() -> std::string {
         int count = 0;
