@@ -21,7 +21,9 @@ services:
     restart: unless-stopped
     command: ["python", "server/maintenance_server.py", "sync"]
     volumes:
-      - game-data:/data:ro
+      # The trusted exporter opens the primary DB in read-only/query-only mode.
+      # SQLite WAL may need to create shared-memory sidecar files in this directory.
+      - game-data:/data
       - backup-data:/backup
   backup:
     build:

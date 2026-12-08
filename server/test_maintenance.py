@@ -30,10 +30,13 @@ class MaintenanceTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             def request(method, path, body=None):
-                with http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5) as conn:
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                try:
                     conn.request(method, path, body)
                     response = conn.getresponse()
                     return response.status, response.read()
+                finally:
+                    conn.close()
             try:
                 self.assertEqual(request("GET", "/")[0], 503)
                 self.assertIn(b"maintenance", request("GET", "/")[1])
