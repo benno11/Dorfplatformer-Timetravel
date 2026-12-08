@@ -144,6 +144,10 @@ public class MainActivity extends SDLActivity {
     }
 
     public static String httpGet(String url, int timeoutMs) {
+        return httpGetAuthenticated(url, "", timeoutMs);
+    }
+
+    public static String httpGetAuthenticated(String url, String token, int timeoutMs) {
         HttpURLConnection conn = null;
         try {
             URL u = new URL(url);
@@ -151,7 +155,9 @@ public class MainActivity extends SDLActivity {
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(Math.max(1000, timeoutMs));
             conn.setReadTimeout(Math.max(1000, timeoutMs));
-            conn.setInstanceFollowRedirects(true);
+            boolean authenticated = token != null && !token.isEmpty();
+            conn.setInstanceFollowRedirects(!authenticated);
+            if (authenticated) conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("User-Agent", "DF-New/" + BuildConfig.VERSION_NAME + " (build/" + BuildConfig.VERSION_CODE + ")");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {

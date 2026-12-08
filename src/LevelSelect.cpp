@@ -210,7 +210,7 @@ void drawChromeButton(SDL_Renderer* ren, const SDL_Rect& rect, bool active) {
 
 std::string localLevelsFolderPath();
 std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const std::string& initialName,
-    const std::string& title = "", const std::string& fieldLabel = "", bool password = false);
+    const std::string& title = "", const std::string& fieldLabel = "", bool password = false, SDL_Texture* background = nullptr);
 struct GrowLevelPromptResult {
     bool accepted = false;
     int width = 30;
@@ -1868,9 +1868,9 @@ std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const s
     return RunLocalLevelRenamePrompt(win, ren, "", title, "Password: ", true);
 }
 
-std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery) {
+std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery, SDL_Texture* background) {
     CancelNativeTextOverlay(ren);
-    return RunLocalLevelRenamePrompt(win, ren, initialQuery, "Search Online Levels", "Search: ");
+    return RunLocalLevelRenamePrompt(win, ren, initialQuery, "Search Online Levels", "Search: ", false, background);
 }
 
 std::string RenameLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status) {
@@ -1928,7 +1928,7 @@ bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::stri
 namespace {
 
 std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const std::string& initialName,
-    const std::string& requestedTitle, const std::string& requestedLabel, bool password) {
+    const std::string& requestedTitle, const std::string& requestedLabel, bool password, SDL_Texture* background) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorinput.menu"));
     const auto title = requestedTitle.empty() ? menuScript.title : requestedTitle;
     const auto fieldLabel = requestedLabel.empty() ? menuScript.text("field") : requestedLabel;
@@ -1961,6 +1961,30 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
             SDL_StopTextInput(win);
         }
     };
+    // Downsample the underlying menu into a small texture, then upscale
+    // with linear sampling. No CPU readback or full-resolution blur passes.
+    SDL_Texture* blurred = nullptr;
+    if (background) {
+        float width = 0, height = 0;
+        if (SDL_GetTextureSize(background, &width, &height)) {
+            blurred = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
+                std::max(1, static_cast<int>(width / 24)), std::max(1, static_cast<int>(height / 24)));
+            if (blurred) {
+                auto* previous = SDL_GetRenderTarget(ren);
+                if (SDL_SetRenderTarget(ren, blurred)) {
+                    SDL_SetRenderLogicalPresentation(ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+                    SDL_SetRenderViewport(ren, nullptr);
+                    SDL_SetRenderClipRect(ren, nullptr);
+                    SDL_SetRenderScale(ren, 1.0f, 1.0f);
+                    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+                    SDL_RenderClear(ren);
+                    SDL_RenderTexture(ren, background, nullptr, nullptr);
+                    SDL_SetRenderTarget(ren, previous);
+                    SDL_SetTextureScaleMode(blurred, SDL_SCALEMODE_LINEAR);
+                } else { SDL_DestroyTexture(blurred); blurred = nullptr; }
+            }
+        }
+    }
     setTextInput(true);
     while (running) {
         int winW = 0, winH = 0;
@@ -2037,6 +2061,14 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         }
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
+        if (blurred) {
+            SDL_RenderTexture(ren, blurred, nullptr, nullptr);
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(ren, 0, 0, 0, 112);
+            const SDL_Rect dim{0, 0, winW, winH};
+            SDL_RenderFillRect(ren, &dim);
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+        }
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         skin.draw(ren, panel, false, true);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
@@ -2063,6 +2095,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_Delay(16);
     }
     setTextInput(false);
+    if (blurred) SDL_DestroyTexture(blurred);
     if (accepted) return name;
     if (password && !name.empty()) crypto_wipe(name.data(), name.size());
     return {};

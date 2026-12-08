@@ -9,6 +9,10 @@ static std::string read(const std::filesystem::path& path) {
     std::ifstream in(path); assert(in); return {std::istreambuf_iterator<char>(in), {}};
 }
 int main() {
+    const auto lookup = [](const std::string& key) { return key == "known" ? std::string("value") : std::string{}; };
+    assert(resolveVariables("a${missing}b${known}${empty}", lookup) == "abvalue");
+    assert(resolveVariables("${missing}", lookup).empty());
+    assert(resolveVariables("${data}", [](const std::string&) { return "${untrusted}"; }) == "${untrusted}");
     const auto windowsPath = parse(R"(control file "File" open "" "C:\mods\file.png")");
     assert(windowsPath[0].parts.size() == 6 && windowsPath[0].parts[4].empty());
     assert(windowsPath[0].parts[5] == R"(C:\mods\file.png)");

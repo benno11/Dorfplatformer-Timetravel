@@ -311,7 +311,7 @@ std::string boolSettingValue(const std::string& name, const SlimMenuContext& ctx
     return *value ? "ON" : "OFF";
 }
 
-std::string fallbackText(const std::string& value, const std::string& fallback = "unknown") {
+std::string fallbackText(const std::string& value, const std::string& fallback = "") {
     return value.empty() ? fallback : value;
 }
 
@@ -418,133 +418,11 @@ bool varIsTruthy(const std::string& name, const SlimRuntime& runtime, const Slim
 }
 
 std::string expandVars(std::string text, const SlimRuntime& runtime, const SlimMenuContext& ctx) {
-    if (text.find("${") == std::string::npos) return text;
-    for (const char* name : {"gameplay_fps_cap", "render_fps_cap", "platform", "platform_ios", "platform_android", "account_email", "account_password", "about_game_name", "about_sandbox_version", "clipboard_status", "game_log_enabled", "save_logcat_to_file"})
-        text = replaceAll(text, "${" + std::string(name) + "}", contextVarValue(name, runtime, ctx));
-    for (const char* var : {"world_select_unlocked", "hardmode_unlocked", "hardmode_complete", "hardmode_furthest_level", "hardmode_save_exists"}) {
-        const std::string placeholder = "${" + std::string(var) + "}";
-        if (text.find(placeholder) != std::string::npos)
-            text = replaceAll(text, placeholder, contextVarValue(var, runtime, ctx));
-    }
-    if (text.find("${username}") != std::string::npos)
-        text = replaceAll(text, "${username}", contextVarValue("username", runtime, ctx));
-    if (text.find("${api}") != std::string::npos)
-        text = replaceAll(text, "${api}", contextVarValue("api", runtime, ctx));
-    if (text.find("${debugger_attached}") != std::string::npos)
-        text = replaceAll(text, "${debugger_attached}", contextVarValue("debugger_attached", runtime, ctx));
-    if (text.find("${account_status}") != std::string::npos)
-        text = replaceAll(text, "${account_status}", contextVarValue("account_status", runtime, ctx));
-    if (text.find("${account_manager_url}") != std::string::npos)
-        text = replaceAll(text, "${account_manager_url}", contextVarValue("account_manager_url", runtime, ctx));
-    if (text.find("${menu_music_enabled}") != std::string::npos)
-        text = replaceAll(text, "${menu_music_enabled}", contextVarValue("menu_music_enabled", runtime, ctx));
-    if (text.find("${mute_all_audio}") != std::string::npos)
-        text = replaceAll(text, "${mute_all_audio}", contextVarValue("mute_all_audio", runtime, ctx));
-    if (text.find("${level_select_enabled}") != std::string::npos)
-        text = replaceAll(text, "${level_select_enabled}", contextVarValue("level_select_enabled", runtime, ctx));
-    if (text.find("${fullscreen}") != std::string::npos)
-        text = replaceAll(text, "${fullscreen}", contextVarValue("fullscreen", runtime, ctx));
-    if (text.find("${vsync_enabled}") != std::string::npos)
-        text = replaceAll(text, "${vsync_enabled}", contextVarValue("vsync_enabled", runtime, ctx));
-    if (text.find("${camera_clamp_x}") != std::string::npos)
-        text = replaceAll(text, "${camera_clamp_x}", contextVarValue("camera_clamp_x", runtime, ctx));
-    if (text.find("${native_text_resolution_enabled}") != std::string::npos)
-        text = replaceAll(text, "${native_text_resolution_enabled}", contextVarValue("native_text_resolution_enabled", runtime, ctx));
-    if (text.find("${water_effects_enabled}") != std::string::npos)
-        text = replaceAll(text, "${water_effects_enabled}", contextVarValue("water_effects_enabled", runtime, ctx));
-    if (text.find("${show_fps_counter}") != std::string::npos)
-        text = replaceAll(text, "${show_fps_counter}", contextVarValue("show_fps_counter", runtime, ctx));
-    if (text.find("${show_detailed_debugger}") != std::string::npos)
-        text = replaceAll(text, "${show_detailed_debugger}", contextVarValue("show_detailed_debugger", runtime, ctx));
-    if (text.find("${show_hitboxes}") != std::string::npos)
-        text = replaceAll(text, "${show_hitboxes}", contextVarValue("show_hitboxes", runtime, ctx));
-    if (text.find("${show_player_hitbox}") != std::string::npos)
-        text = replaceAll(text, "${show_player_hitbox}", contextVarValue("show_player_hitbox", runtime, ctx));
-    if (text.find("${show_debug_view}") != std::string::npos)
-        text = replaceAll(text, "${show_debug_view}", contextVarValue("show_debug_view", runtime, ctx));
-    if (text.find("${hide_unknown_object_types}") != std::string::npos)
-        text = replaceAll(text, "${hide_unknown_object_types}", contextVarValue("hide_unknown_object_types", runtime, ctx));
-    if (text.find("${power_management_enabled}") != std::string::npos)
-        text = replaceAll(text, "${power_management_enabled}", contextVarValue("power_management_enabled", runtime, ctx));
-    if (text.find("${low_power_mode_enabled}") != std::string::npos)
-        text = replaceAll(text, "${low_power_mode_enabled}", contextVarValue("low_power_mode_enabled", runtime, ctx));
-    if (text.find("${show_experimental_features}") != std::string::npos)
-        text = replaceAll(text, "${show_experimental_features}", contextVarValue("show_experimental_features", runtime, ctx));
-    if (text.find("${send_anonymous_metrics}") != std::string::npos)
-        text = replaceAll(text, "${send_anonymous_metrics}", contextVarValue("send_anonymous_metrics", runtime, ctx));
-    if (text.find("${move_left}") != std::string::npos)
-        text = replaceAll(text, "${move_left}", contextVarValue("move_left", runtime, ctx));
-    if (text.find("${move_right}") != std::string::npos)
-        text = replaceAll(text, "${move_right}", contextVarValue("move_right", runtime, ctx));
-    text = replaceAll(text, "${slide}", contextVarValue("slide", runtime, ctx));
-    if (text.find("${move_down}") != std::string::npos)
-        text = replaceAll(text, "${move_down}", contextVarValue("move_down", runtime, ctx));
-    if (text.find("${jump}") != std::string::npos)
-        text = replaceAll(text, "${jump}", contextVarValue("jump", runtime, ctx));
-    if (text.find("${pause}") != std::string::npos)
-        text = replaceAll(text, "${pause}", contextVarValue("pause", runtime, ctx));
-    if (text.find("${music_volume}") != std::string::npos)
-        text = replaceAll(text, "${music_volume}", contextVarValue("music_volume", runtime, ctx));
-    if (text.find("${sfx_volume}") != std::string::npos)
-        text = replaceAll(text, "${sfx_volume}", contextVarValue("sfx_volume", runtime, ctx));
-    if (text.find("${ui_scale_percent}") != std::string::npos)
-        text = replaceAll(text, "${ui_scale_percent}", contextVarValue("ui_scale_percent", runtime, ctx));
-    if (text.find("${ui_edge_padding}") != std::string::npos)
-        text = replaceAll(text, "${ui_edge_padding}", contextVarValue("ui_edge_padding", runtime, ctx));
-    if (text.find("${active_save_slot}") != std::string::npos)
-        text = replaceAll(text, "${active_save_slot}", contextVarValue("active_save_slot", runtime, ctx));
-    if (text.find("${save_slot_1_status}") != std::string::npos)
-        text = replaceAll(text, "${save_slot_1_status}", contextVarValue("save_slot_1_status", runtime, ctx));
-    if (text.find("${save_slot_2_status}") != std::string::npos)
-        text = replaceAll(text, "${save_slot_2_status}", contextVarValue("save_slot_2_status", runtime, ctx));
-    if (text.find("${save_slot_3_status}") != std::string::npos)
-        text = replaceAll(text, "${save_slot_3_status}", contextVarValue("save_slot_3_status", runtime, ctx));
-    if (text.find("${save_slot_1_exists}") != std::string::npos)
-        text = replaceAll(text, "${save_slot_1_exists}", contextVarValue("save_slot_1_exists", runtime, ctx));
-    if (text.find("${save_slot_2_exists}") != std::string::npos)
-        text = replaceAll(text, "${save_slot_2_exists}", contextVarValue("save_slot_2_exists", runtime, ctx));
-    if (text.find("${save_slot_3_exists}") != std::string::npos)
-        text = replaceAll(text, "${save_slot_3_exists}", contextVarValue("save_slot_3_exists", runtime, ctx));
-    if (text.find("${about_version}") != std::string::npos)
-        text = replaceAll(text, "${about_version}", contextVarValue("about_version", runtime, ctx));
-    if (text.find("${about_version_id}") != std::string::npos)
-        text = replaceAll(text, "${about_version_id}", contextVarValue("about_version_id", runtime, ctx));
-    if (text.find("${about_build_uuid}") != std::string::npos)
-        text = replaceAll(text, "${about_build_uuid}", contextVarValue("about_build_uuid", runtime, ctx));
-    if (text.find("${about_build_time}") != std::string::npos)
-        text = replaceAll(text, "${about_build_time}", contextVarValue("about_build_time", runtime, ctx));
-    if (text.find("${about_build_timezone}") != std::string::npos)
-        text = replaceAll(text, "${about_build_timezone}", contextVarValue("about_build_timezone", runtime, ctx));
-    if (text.find("${about_sdl_version}") != std::string::npos)
-        text = replaceAll(text, "${about_sdl_version}", contextVarValue("about_sdl_version", runtime, ctx));
-    if (text.find("${about_sdl_revision}") != std::string::npos)
-        text = replaceAll(text, "${about_sdl_revision}", contextVarValue("about_sdl_revision", runtime, ctx));
-    if (text.find("${about_platform}") != std::string::npos)
-        text = replaceAll(text, "${about_platform}", contextVarValue("about_platform", runtime, ctx));
-    if (text.find("${about_renderer}") != std::string::npos)
-        text = replaceAll(text, "${about_renderer}", contextVarValue("about_renderer", runtime, ctx));
-    if (text.find("${about_window_size}") != std::string::npos)
-        text = replaceAll(text, "${about_window_size}", contextVarValue("about_window_size", runtime, ctx));
-    if (text.find("${about_base_size}") != std::string::npos)
-        text = replaceAll(text, "${about_base_size}", contextVarValue("about_base_size", runtime, ctx));
-    if (text.find("${about_ui_scale}") != std::string::npos)
-        text = replaceAll(text, "${about_ui_scale}", contextVarValue("about_ui_scale", runtime, ctx));
-    if (text.find("${about_ui_edge_padding}") != std::string::npos)
-        text = replaceAll(text, "${about_ui_edge_padding}", contextVarValue("about_ui_edge_padding", runtime, ctx));
-    if (text.find("${about_video_driver}") != std::string::npos)
-        text = replaceAll(text, "${about_video_driver}", contextVarValue("about_video_driver", runtime, ctx));
-    if (text.find("${about_audio_driver}") != std::string::npos)
-        text = replaceAll(text, "${about_audio_driver}", contextVarValue("about_audio_driver", runtime, ctx));
-    if (text.find("${about_cpu_cores}") != std::string::npos)
-        text = replaceAll(text, "${about_cpu_cores}", contextVarValue("about_cpu_cores", runtime, ctx));
-    if (text.find("${about_system_ram}") != std::string::npos)
-        text = replaceAll(text, "${about_system_ram}", contextVarValue("about_system_ram", runtime, ctx));
-    if (text.find("${about_updater_status}") != std::string::npos)
-        text = replaceAll(text, "${about_updater_status}", contextVarValue("about_updater_status", runtime, ctx));
-    for (const auto& [key, value] : runtime.vars) {
-        text = replaceAll(text, "${" + key + "}", value);
-    }
-    return text;
+    return MenuScript::resolveVariables(text, [&](const std::string& name) {
+        const auto value = contextVarValue(name, runtime, ctx);
+        const auto lower = toLowerAscii(trim(value));
+        return (lower == "unknown" || lower == "null") ? std::string{} : value;
+    });
 }
 
 std::string menuPath(const std::string& name) {
@@ -1736,8 +1614,6 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         SDL_SetRenderDrawColor(ctx.ren, 34, 49, 65, 255);
         SDL_RenderFillRect(ctx.ren, &layout.panel);
     }
-    SDL_SetRenderDrawColor(ctx.ren, 175, 205, 230, 255);
-    SDL_RenderRect(ctx.ren, &layout.panel);
     auto centered = [&](const std::string& text, int y, int scale) {
         while (scale > 1 && MeasureTextWidth(scale, text) > layout.panel.w - 24) --scale;
         DrawGameText(ctx.ren, layout.panel.x + (layout.panel.w - MeasureTextWidth(scale, text)) / 2, y, scale, text);
@@ -1753,18 +1629,11 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
             SDL_SetRenderDrawColor(ctx.ren, chosen ? 65 : 48, chosen ? 135 : 73, chosen ? 170 : 98, 255);
             SDL_RenderFillRect(ctx.ren, &rect);
         }
-        SDL_SetRenderDrawColor(ctx.ren, focused ? 255 : 130, focused ? 240 : 165, focused ? 165 : 195, 255);
-        SDL_RenderRect(ctx.ren, &rect);
         if (i <= 9) {
             const int size = std::max(1, std::min(rect.w - 8, rect.h - 8));
             const SDL_Rect badge{i == 0 ? rect.x + 8 : rect.x + (rect.w - size) / 2,
                 rect.y + (rect.h - size) / 2, size, size};
             if (drawDifficultyBadge(runtime, ctx.ren, badge, i == 0 ? "?" : std::to_string(i), chosen)) {
-                if (chosen) {
-                    SDL_SetRenderDrawColor(ctx.ren, 100, 225, 255, 255);
-                    const SDL_Rect outline{badge.x - 2, badge.y - 2, badge.w + 4, badge.h + 4};
-                    SDL_RenderRect(ctx.ren, &outline);
-                }
                 if (i == 0) {
                     const int scale = MeasureTextWidth(2, runtime.difficultyMenu.control("unrated").label) < rect.w - size - 24 ? 2 : 1;
                     DrawGameText(ctx.ren, rect.x + size + 16, rect.y + (rect.h - scale * 10) / 2, scale, runtime.difficultyMenu.control("unrated").label);
@@ -2312,7 +2181,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     }
     if (command == "level_search" || command == "level_search_clear" || command == "level_creator") {
         if (command == "level_search") {
-            const auto query = PromptLevelSearchForMenu(ctx.win, ctx.ren, runtime.vars["online_level_query"]);
+            const auto query = PromptLevelSearchForMenu(ctx.win, ctx.ren, runtime.vars["online_level_query"], ctx.gameTarget);
             if (query.empty()) return SlimMenuExit::Continue;
             runtime.vars["online_level_query"] = query;
         } else if (command == "level_search_clear") {
@@ -2331,8 +2200,20 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     }
     if (command == "creator_profile") {
         if (!arg.empty() && ctx.levelServerUrl && !ctx.levelServerUrl->empty()) {
-            const std::string url = makeApiUrl(ctx, "/discover?author=" + urlEncodePathSegment(arg));
-            if (!SDL_OpenURL(url.c_str())) runtime.vars["level_detail_status"] = "Could not open creator profile.";
+            const bool own = currentMenu == "settingsaccount";
+            runtime.vars["profile_back"] = currentMenu;
+            runtime.vars["profile_username"] = arg;
+            runtime.vars["profile_status"].clear();
+            for (const char* key : {"level_count", "downloads", "likes", "dislikes"}) runtime.vars[std::string("profile_") + key].clear();
+            try {
+                const auto url = makeApiUrl(ctx, own ? "/api/profile" : "/api/profiles/" + urlEncodePathSegment(arg));
+                const auto profile = nlohmann::json::parse(ReadTextFile(url));
+                runtime.vars["profile_username"] = profile.at("username").get<std::string>();
+                for (const char* key : {"level_count", "downloads", "likes", "dislikes"})
+                    runtime.vars[std::string("profile_") + key] = std::to_string(profile.at(key).get<int64_t>());
+            } catch (...) { runtime.vars["profile_status"] = "Could not load profile. Try again."; }
+            currentMenu = "creatorprofile";
+            runtime.vars["__reload_menu"] = "1";
         }
         return SlimMenuExit::Continue;
     }

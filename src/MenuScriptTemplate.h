@@ -24,6 +24,23 @@ inline std::string substitute(std::string value, const Row& fields) {
     }
     return value;
 }
+// Resolve the final context placeholders once. Unknown names render as empty
+// strings; replacement data is never scanned as new placeholders.
+inline std::string resolveVariables(const std::string& input,
+        const std::function<std::string(const std::string&)>& lookup) {
+    std::string result;
+    size_t cursor = 0;
+    while (cursor < input.size()) {
+        const auto start = input.find("${", cursor);
+        if (start == std::string::npos) { result += input.substr(cursor); break; }
+        result += input.substr(cursor, start - cursor);
+        const auto end = input.find('}', start + 2);
+        if (end == std::string::npos) { result += input.substr(start); break; }
+        result += lookup(input.substr(start + 2, end - start - 2));
+        cursor = end + 1;
+    }
+    return result;
+}
 inline std::vector<Line> parse(const std::string& text) {
     std::vector<Line> result;
     std::istringstream input(text); std::string source; int number = 0;

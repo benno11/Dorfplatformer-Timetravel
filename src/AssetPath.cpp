@@ -11,6 +11,8 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <mutex>
+#include <regex>
 #include <thread>
 #include <vector>
 #if defined(__ANDROID__)
@@ -22,6 +24,7 @@
 #endif
 
 namespace {
+std::mutex g_levelServerMutex;
 std::string g_levelServerUrl;
 std::string g_levelServerAuthToken;
 std::string g_levelServerAccountUsername;
@@ -33,6 +36,17 @@ bool isHttpUrl(const std::string& path) {
     std::transform(path.begin(), path.begin() + prefix.size(), prefix.begin(),
                    [](unsigned char c) { return (char)std::tolower(c); });
     return prefix.rfind("http://", 0) == 0 || prefix.rfind("https://", 0) == 0;
+}
+
+// Never send the account credential to arbitrary assets, other origins or redirects.
+std::string downloadCredential(const std::string& url) {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
+    auto base = g_levelServerUrl;
+    while (!base.empty() && base.back() == '/') base.pop_back();
+    if (base.empty() || !isHttpUrl(base) || url.rfind(base + "/", 0) != 0) return {};
+    const auto path = url.substr(base.size());
+    static const std::regex allowed(R"(^(/levels/[A-Za-z0-9_-]{1,160}/data\.json|/downloads/[a-f0-9]{32}|/api/profile)$)");
+    return std::regex_match(path, allowed) ? g_levelServerAuthToken : std::string{};
 }
 
 bool shouldLogAssetPath(const std::string& path) {
@@ -65,7 +79,7 @@ std::string resolveFromBasePath(const std::string& path) {
 }
 
 #if defined(__ANDROID__)
-std::string androidHttpGetViaJava(const std::string& url, int timeoutMs) {
+std::string androidHttpGetViaJava(const std::string& url, int timeoutMs, const std::string& token = {}) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     if (!env) return {};
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
@@ -75,7 +89,8 @@ std::string androidHttpGetViaJava(const std::string& url, int timeoutMs) {
         env->DeleteLocalRef(activity);
         return {};
     }
-    jmethodID mid = env->GetStaticMethodID(cls, "httpGet", "(Ljava/lang/String;I)Ljava/lang/String;");
+    jmethodID mid = token.empty() ? env->GetStaticMethodID(cls, "httpGet", "(Ljava/lang/String;I)Ljava/lang/String;") :
+        env->GetStaticMethodID(cls, "httpGetAuthenticated", "(Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/String;");
     if (!mid) {
         if (env->ExceptionCheck()) {
             env->ExceptionDescribe();
@@ -92,7 +107,11 @@ std::string androidHttpGetViaJava(const std::string& url, int timeoutMs) {
         env->DeleteLocalRef(activity);
         return {};
     }
-    jstring jout = static_cast<jstring>(PerformJavaNetworkObject(env, cls, mid, {jurl}, (jint)timeoutMs));
+    jstring jtoken = token.empty() ? nullptr : env->NewStringUTF(token.c_str());
+    jstring jout = nullptr;
+    if (token.empty()) jout = static_cast<jstring>(PerformJavaNetworkObject(env, cls, mid, {jurl}, (jint)timeoutMs));
+    else if (jtoken) jout = static_cast<jstring>(PerformJavaNetworkObject(env, cls, mid, {jurl, jtoken}, (jint)timeoutMs));
+    if (jtoken) env->DeleteLocalRef(jtoken);
     if (env->ExceptionCheck()) {
         env->ExceptionDescribe();
         env->ExceptionClear();
@@ -160,6 +179,7 @@ std::string ResolveAssetPath(const std::string& path) {
 static std::string readTextContent(const std::string& path, bool updateManifest) {
     const std::string resolved = ResolveAssetPath(path);
     if (Edition::lite && isHttpUrl(resolved) && !updateManifest) return {};
+    const auto token = updateManifest ? std::string{} : downloadCredential(resolved);
 #if defined(HAVE_CURL) && HAVE_CURL
     if (isHttpUrl(resolved)) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -171,7 +191,13 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         }
         std::string body;
         curl_easy_setopt(curl, CURLOPT_URL, resolved.c_str());
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, token.empty() ? 1L : 0L);
+        struct curl_slist* authHeaders = nullptr;
+        if (!token.empty()) {
+            authHeaders = curl_slist_append(nullptr, ("Authorization: Bearer " + token).c_str());
+            if (!authHeaders) { curl_easy_cleanup(curl); return {}; }
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, authHeaders);
+        }
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
         curl_easy_setopt(curl, CURLOPT_USERAGENT, PLATFORMER_CLIENT_USER_AGENT);
@@ -192,6 +218,7 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         double totalSecs = 0.0;
         curl_easy_getinfo(curl, CURLINFO_TOTAL_TIME, &totalSecs);
         curl_easy_cleanup(curl);
+        if (authHeaders) curl_slist_free_all(authHeaders);
         const auto t1 = std::chrono::steady_clock::now();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         if (rc == CURLE_ABORTED_BY_CALLBACK) return {};
@@ -199,7 +226,7 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
             SDL_Log("NET: fail GET %s code=%ld curl=%d elapsed_ms=%lld curl_total=%.3fs",
                     resolved.c_str(), code, (int)rc, (long long)ms, totalSecs);
 #if defined(__ANDROID__)
-            const std::string fallback = androidHttpGetViaJava(resolved, 10000);
+            const std::string fallback = androidHttpGetViaJava(resolved, 10000, token);
             if (!fallback.empty()) {
                 SDL_Log("NET: Java fallback GET ok %s bytes=%d", resolved.c_str(), (int)fallback.size());
                 return fallback;
@@ -219,7 +246,7 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         // (including the slim menu's server requests) on the Java networking
         // bridge, just like the legacy mobile UI's account requests.
         SDL_Log("NET: using Java GET because curl support is disabled: %s", resolved.c_str());
-        const std::string body = androidHttpGetViaJava(resolved, 10000);
+        const std::string body = androidHttpGetViaJava(resolved, 10000, token);
         if (!body.empty()) {
             SDL_Log("NET: Java GET ok %s bytes=%d", resolved.c_str(), (int)body.size());
             return body;
@@ -368,26 +395,32 @@ std::string GetAppSaveRootPath() {
 }
 
 void SetLevelServerUrl(const std::string& url) {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
     g_levelServerUrl = url;
 }
 
 std::string GetLevelServerUrl() {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
     return g_levelServerUrl;
 }
 
 void SetLevelServerAuthToken(const std::string& token) {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
     g_levelServerAuthToken = token;
 }
 
 std::string GetLevelServerAuthToken() {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
     return g_levelServerAuthToken;
 }
 
 void SetLevelServerAccountUsername(const std::string& username) {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
     g_levelServerAccountUsername = username;
 }
 
 std::string GetLevelServerAccountUsername() {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
     return g_levelServerAccountUsername;
 }
 
