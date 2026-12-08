@@ -24,7 +24,7 @@ inline std::string encode(const nlohmann::json& document) {
     std::string result;
     result.push_back(static_cast<char>(version));
     const int world = std::clamp(document.value("resume_world", 1), 0, 7);
-    const int level = std::clamp(document.value("resume_level", 1), 1, world == 0 ? 20 : 12);
+    const int level = std::clamp(document.value("resume_level", 1), 1, world == 0 ? 20 : (world == 7 ? 4 : 12));
     const bool hardmode = world == 0;
     const int storedWorld = hardmode ? (level - 1) / 10 + 1 : world;
     const int storedLevel = hardmode ? (level - 1) % 10 + 1 : (level - 1) / 4 + 1;

@@ -2619,6 +2619,8 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.achievements = &achievements;
     frontendCtx.campaignCoinCatalog = &campaignCoinCatalog;
     MigrateLegacyGameProgression(activeSaveSlotIndex);
+    if (!UpgradeGameSaveSlots())
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "SAVE: one or more slots could not be upgraded; original files retained");
     GameProgression progression = LoadGameProgression(activeSaveSlotIndex);
     const auto localBackupPath = std::filesystem::path(appSaveRootPath) / "backups" / "game.dfbackup";
     frontendCtx.localBackupPath = localBackupPath.u8string();
@@ -2644,8 +2646,10 @@ int RunGameApp(int argc, char** argv) {
         if (!LocalSaveBackup::restore(slots, secretSave, current, archive, Edition::storageName, error)) return error;
         (void)loadPrivateData();
         pendingAchievementSave.saved();
+        const bool upgraded = UpgradeGameSaveSlots();
         progression = LoadGameProgression(activeSaveSlotIndex);
         IosQuickResume::Store(appSaveRootPath, Edition::storageName).clear();
+        if (!upgraded) return "Backup restored; some legacy slots could not be converted. Their original files were retained.";
         return "Backup restored. All three slots and protected achievements restored.";
     };
     frontendCtx.progression = &progression;

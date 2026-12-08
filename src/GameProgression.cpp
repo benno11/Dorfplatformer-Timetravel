@@ -62,6 +62,20 @@ json readDocument(const std::filesystem::path& path) {
                 }
             }
         }
+        // Older JSON saves could store the Hardmode restart in a separate object.
+        if (!document->contains("resume_world") && document->contains("hardmode_run") &&
+            (*document)["hardmode_run"].is_object()) {
+            const auto& run = (*document)["hardmode_run"];
+            const int level = HardmodeLevelFromPath(run.value("level_path", std::string()));
+            if (level > 0) {
+                (*document)["resume_world"] = 0;
+                (*document)["resume_level"] = level;
+            } else if (run.value("resume_world", 1) == 0 &&
+                       run.value("resume_level", 0) >= 1 && run.value("resume_level", 0) <= kHardmodeLevelCount) {
+                (*document)["resume_world"] = 0;
+                (*document)["resume_level"] = run["resume_level"];
+            }
+        }
         return *document;
     } catch (...) { return json::object(); }
 }
@@ -96,6 +110,7 @@ bool writeDocument(int slotIndex, const json& document) {
     }
     std::string encoded;
     try { encoded = SaveFormat::encode(document); } catch (...) { return false; }
+    if (!SaveFormat::decode(encoded)) return false;
     const auto tmp = std::filesystem::path(path.string() + ".tmp");
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
@@ -202,6 +217,35 @@ bool ClearHardmodeSnapshot(int slotIndex) {
     }
     return writeDocument(slotIndex, document);
 }
+bool UpgradeGameSaveSlots() {
+    bool allValid = true;
+    for (int slot = 0; slot < 3; ++slot) {
+        const auto path = std::filesystem::path(GameSaveSlotPath(slot));
+        try {
+            std::error_code ec;
+            const bool exists = std::filesystem::exists(path, ec);
+            if (ec) { allValid = false; continue; }
+            if (!exists) continue;
+            std::ifstream in(path, std::ios::binary);
+            if (!in) { allValid = false; continue; }
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (in.bad()) { allValid = false; continue; }
+            in.close();
+            if (!SaveFormat::decode(bytes)) { allValid = false; continue; }
+            if (bytes.size() == SaveFormat::headerSize &&
+                static_cast<unsigned char>(bytes[0]) == SaveFormat::version) continue;
+            const auto document = readDocument(path);
+            // Do not turn unrecognized legacy documents into a default new game.
+            const bool hasResume = document.contains("resume_world") && document.contains("resume_level");
+            const bool hasProgress = document.contains("progression") && document["progression"].is_object();
+            if ((!hasResume && !hasProgress) ||
+                (document.contains("level_path") && !hasResume) ||
+                (document.contains("hardmode_run") && !hasResume) ||
+                !writeDocument(slot, document)) allValid = false;
+        } catch (...) { allValid = false; }
+    }
+    return allValid;
+}
 void MigrateLegacyGameProgression(int slotIndex) {
     if (Edition::lite) return;
     const auto root = std::filesystem::path(GetAppSaveRootPath());
@@ -211,8 +255,15 @@ void MigrateLegacyGameProgression(int slotIndex) {
     const auto oldRun = readDocument(legacyRun);
     if (oldProgression.empty() && oldRun.empty()) return;
     auto document = readDocument(GameSaveSlotPath(slotIndex));
-    if (!document.contains("progression") && !oldProgression.empty())
-        document["progression"] = progressionJson(readProgression(oldProgression));
+    if (!oldProgression.empty()) {
+        auto existing = readProgression(document.value("progression", json::object()));
+        const auto legacy = readProgression(oldProgression);
+        existing.worldSelectUnlocked = existing.worldSelectUnlocked || legacy.worldSelectUnlocked;
+        existing.hardmodeUnlocked = existing.hardmodeUnlocked || legacy.hardmodeUnlocked;
+        existing.hardmodeComplete = existing.hardmodeComplete || legacy.hardmodeComplete;
+        existing.hardmodeFurthestLevel = std::max(existing.hardmodeFurthestLevel, legacy.hardmodeFurthestLevel);
+        document["progression"] = progressionJson(existing);
+    }
     if (!document.contains("resume_world") && oldRun.contains("resume_world")) {
         document["resume_world"] = oldRun["resume_world"];
         document["resume_level"] = oldRun["resume_level"];

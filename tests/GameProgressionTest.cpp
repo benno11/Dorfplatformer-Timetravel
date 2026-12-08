@@ -148,8 +148,36 @@ int main() {
                 "Conversion preserves unlocks, buttons and area restart point");
             fs::remove(GameSaveSlotPath(2));
         }
+        // Startup migration must process all slots, not just the selected one.
+        { std::ofstream out(GameSaveSlotPath(1)); out << nlohmann::json{
+            {"hardmode_run", {{"level_path", HardmodeLevelPath(13)}}},
+            {"progression", {{"hardmode_unlocked", true}}}}; }
+        { std::ofstream out(GameSaveSlotPath(2)); out << nlohmann::json{
+            {"level_path", "assets/levels/level_050.txt"},
+            {"active_button_world_areas", {11, 52}},
+            {"progression", {{"world_select_unlocked", true}}}}; }
+        require(UpgradeGameSaveSlots(), "Startup converts all existing legacy slots");
+        require(fs::file_size(GameSaveSlotPath(1)) == 4 && fs::file_size(GameSaveSlotPath(2)) == 4,
+            "Inactive legacy slots converted to v3");
+        require(HasGameSnapshot(1, true) && LoadGameSnapshot(1, true)["level_path"] == HardmodeLevelPath(13),
+            "Nested legacy Hardmode restart survives conversion");
+        require(LoadGameProgression(1).hardmodeUnlocked && LoadGameButtonStates(2) == std::vector<int>({11, 52}) &&
+            LoadGameSnapshot(2)["resume_level"] == 11, "Migration preserves unlocks, buttons and area");
+        const auto stamp = fs::last_write_time(GameSaveSlotPath(1));
+        require(UpgradeGameSaveSlots() && fs::last_write_time(GameSaveSlotPath(1)) == stamp,
+            "Current slots are not rewritten on subsequent migration");
+        fs::remove(GameSaveSlotPath(1)); fs::remove(GameSaveSlotPath(2));
+        require(UpgradeGameSaveSlots() && !fs::exists(GameSaveSlotPath(1)) && !fs::exists(GameSaveSlotPath(2)),
+            "Migration never creates empty slots");
+        const std::string unknownJson = R"({"unrecognized":true})";
+        { std::ofstream out(GameSaveSlotPath(2)); out << unknownJson; }
+        require(!UpgradeGameSaveSlots(), "Unrecognized legacy JSON must not be reset");
+        { std::ifstream in(GameSaveSlotPath(2)); require(std::string(std::istreambuf_iterator<char>(in), {}) == unknownJson,
+            "Unrecognized JSON preserved"); }
+        fs::remove(GameSaveSlotPath(2));
         auto future = SaveFormat::encode(campaign); future[0] = 4;
         { std::ofstream out(GameSaveSlotPath(2), std::ios::binary); out.write(future.data(), future.size()); }
+        require(!UpgradeGameSaveSlots(), "Startup must reject future saves");
         require(!SaveGameProgression(progression, 2) && !SaveGameSnapshot(2, false, campaign), "Never overwrite future saves");
         { std::ifstream in(GameSaveSlotPath(2), std::ios::binary);
           require(std::string(std::istreambuf_iterator<char>(in), {}) == future, "Rejected writes preserve original bytes"); }

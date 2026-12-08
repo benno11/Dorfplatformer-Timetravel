@@ -50,6 +50,14 @@ jobs:
           python3 -m unittest discover -s comp -p test_repair_level_objects.py
           python3 comp/repair-level-objects.py --fix
 
+      - name: Validate save format and migration before packaging
+        shell: bash
+        run: |
+          g++ -std=c++17 -Isrc -Ithird_party tests/SaveFormatTest.cpp -o /tmp/save_format_test
+          /tmp/save_format_test
+          g++ -std=c++17 -Isrc -Ithird_party tests/GameProgressionTest.cpp src/GameProgression.cpp -o /tmp/game_progression_test
+          /tmp/game_progression_test
+
       - name: Test build ID selection
         shell: bash
         run: python3 -m unittest discover -s comp -p test_set_build_id.py
