@@ -14,6 +14,7 @@ struct LevelEntry {
 };
 
 std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialPath, bool* playRequested = nullptr);
+std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const std::string& title);
 std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery);
 std::string RenameLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status);
 bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status);

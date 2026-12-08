@@ -546,6 +546,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
         slim.updateDynamicResolution = ctx.updateDynamicResolution;
         slim.saveClientSettings = ctx.saveClientSettings;
         slim.restartGame = ctx.restartGame;
+        slim.localBackupPath = ctx.localBackupPath;
+        slim.localBackup = ctx.localBackup;
         slim.gameLogEnabled = ctx.gameLogEnabled; slim.saveLogcatToFile = ctx.saveLogcatToFile;
         slim.applyLoggingSettings = ctx.applyLoggingSettings;
         slim.getLogLines = ctx.getLogLines; slim.getLogPath = ctx.getLogPath; slim.getLogcatStatus = ctx.getLogcatStatus;

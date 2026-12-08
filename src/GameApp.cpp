@@ -105,6 +105,7 @@
 #include "BackgroundCamera.h"
 #include "CrashReporter.h"
 #include "SecretSave.h"
+#include "LocalSaveBackup.h"
 #include "GameSandbox.h"
 #include "SandboxUpdates.h"
 #include "SandboxPointers.h"
@@ -2578,6 +2579,34 @@ int RunGameApp(int argc, char** argv) {
     FrontendMenuContext frontendCtx{};
     frontendCtx.mods = &nativeMods;
     frontendCtx.restartGame = [&]() { saveClientSettings(); restartRequested = true; running = false; };
+    const auto localBackupPath = std::filesystem::path(appSaveRootPath) / "backups" / "game.dfbackup";
+    frontendCtx.localBackupPath = localBackupPath.u8string();
+    frontendCtx.localBackup = [&](bool restore, const std::string& password) -> std::string {
+        if (!privateDataInitialized) return "Protected save unavailable. Unlock the device and retry.";
+        const LocalSaveBackup::Slots slots{GameSaveSlotPath(0), GameSaveSlotPath(1), GameSaveSlotPath(2)};
+        LocalSaveBackup::Json archive, current;
+        if (!restore) {
+            if (!savePrivateData() || secretSave.load(current) != SecretData::Store::Result::Loaded)
+                return "Could not authenticate protected save; backup cancelled.";
+            if (!LocalSaveBackup::capture(slots, current, Edition::storageName, archive) ||
+                !LocalSaveBackup::write(localBackupPath, archive, password))
+                return "Backup failed. Previous backup preserved.";
+            return "Encrypted backup saved to backups/game.dfbackup.";
+        }
+        if (!LocalSaveBackup::read(localBackupPath, password, archive))
+            return "Could not decrypt backup. Check password and file.";
+        if (!LocalSaveBackup::valid(archive, Edition::storageName))
+            return "Invalid backup or wrong game edition.";
+        if (secretSave.load(current) != SecretData::Store::Result::Loaded)
+            return "Current protected save unavailable; no slots changed.";
+        std::string error;
+        if (!LocalSaveBackup::restore(slots, secretSave, current, archive, Edition::storageName, error)) return error;
+        (void)loadPrivateData();
+        pendingAchievementSave.saved();
+        progression = LoadGameProgression(activeSaveSlotIndex);
+        IosQuickResume::Store(appSaveRootPath, Edition::storageName).clear();
+        return "Backup restored. All three slots and protected achievements restored.";
+    };
     frontendCtx.gameLogEnabled = &enableGameLog;
     frontendCtx.saveLogcatToFile = &saveLogcatToFile;
     frontendCtx.applyLoggingSettings = applyLoggingSettings;

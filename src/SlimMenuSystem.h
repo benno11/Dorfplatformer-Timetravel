@@ -87,6 +87,8 @@ struct SlimMenuContext {
     std::function<void()> updateDynamicResolution;
     std::function<void()> saveClientSettings;
     std::function<void()> restartGame;
+    std::string localBackupPath;
+    std::function<std::string(bool, const std::string&)> localBackup;
     bool* gameLogEnabled = nullptr;
     bool* saveLogcatToFile = nullptr;
     std::function<void()> applyLoggingSettings;

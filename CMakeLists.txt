@@ -193,6 +193,7 @@ set(PLATFORMER_GAME_SOURCES
   src/SandboxPointers.cpp
   src/GameSandbox.cpp
   src/SecretSave.cpp
+  src/LocalSaveBackup.cpp
   src/DeviceSecretKey.cpp
   src/AndroidEntrypoints.cpp
   src/TileMap.cpp

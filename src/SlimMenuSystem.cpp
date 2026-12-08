@@ -42,6 +42,7 @@
 #include "NetworkTransport.h"
 #include "GameSupport.h"
 #include "LevelSelect.h"
+#include "monocypher.h"
 #include "LevelManager.h"
 #include "GameProgression.h"
 #include "UiScale.h"
@@ -2563,6 +2564,44 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         if (ctx.progression) *ctx.progression = LoadGameProgression(slot);
         runtime.vars["last_save_action"] = "Selected slot " + std::to_string(slot + 1) + ".";
         if (ctx.saveClientSettings) ctx.saveClientSettings();
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "save_backup" || command == "save_restore") {
+        if (!ctx.localBackup) return SlimMenuExit::Continue;
+        const bool restore = command == "save_restore";
+        const SDL_MessageBoxButtonData buttons[] = {
+            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+            {0, 1, restore ? "Restore" : "Create backup"}
+        };
+        SDL_MessageBoxData dialog{};
+        dialog.flags = SDL_MESSAGEBOX_WARNING;
+        dialog.window = ctx.win;
+        dialog.title = restore ? "Restore all saves?" : "Create encrypted backup?";
+        dialog.message = restore ? "This replaces all three save slots and protected achievements. Current online login is kept." :
+            "This replaces the previous local backup, if one exists. Keep a separate copy of older backups.";
+        dialog.numbuttons = 2; dialog.buttons = buttons;
+        int choice = 0;
+        if (!SDL_ShowMessageBox(&dialog, &choice) || choice != 1) return SlimMenuExit::Continue;
+        auto password = PromptSaveBackupPassword(ctx.win, ctx.ren, restore ? "Backup Password" : "Set Backup Password");
+        struct PasswordWiper { std::string& value; ~PasswordWiper() { if (!value.empty()) crypto_wipe(value.data(), value.size()); } } wipe{password};
+        if (password.empty()) return SlimMenuExit::Continue;
+        if (password.size() < 12) runtime.vars["last_save_action"] = "Password must be at least 12 bytes.";
+        else {
+            bool confirmed = true;
+            if (!restore) {
+                auto confirmation = PromptSaveBackupPassword(ctx.win, ctx.ren, "Confirm Backup Password");
+                PasswordWiper wipeConfirmation{confirmation};
+                confirmed = password == confirmation;
+            }
+            runtime.vars["last_save_action"] = confirmed ? ctx.localBackup(restore, password) : "Passwords do not match.";
+        }
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "backup_path") {
+        runtime.vars["last_save_action"] = SDL_SetClipboardText(ctx.localBackupPath.c_str()) ?
+            "Backup file path copied." : "Could not copy path.";
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
