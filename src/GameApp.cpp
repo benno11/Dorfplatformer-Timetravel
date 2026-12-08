@@ -115,6 +115,7 @@
 #include "UiScale.h"
 #include "World3PatternBackground.h"
 #include "BuildInfo.h"
+#include "ExperimentPolicy.h"
 #include "UpdateManifest.h"
 
 namespace {
@@ -1864,7 +1865,7 @@ int RunGameApp(int argc, char** argv) {
         settings["gameplay"] = {
             {"power_management", powerManagementEnabled},
             {"low_power_mode", lowPowerModeEnabled},
-            {"show_experimental_features", showExperimentalFeatures},
+            {"show_experimental_features", ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures)},
             {"level_select_enabled", levelSelectEnabled},
             {"debug_mode_enabled", debugModeEnabled},
             {"fast_travel_delay", fastTravelChangeDelay},
@@ -1900,7 +1901,7 @@ int RunGameApp(int argc, char** argv) {
         j["hide_unknown_object_types"] = defaultHideUnknownObjectTypes;
         j["power_management"] = powerManagementEnabled;
         j["low_power_mode"] = lowPowerModeEnabled;
-        j["show_experimental_features"] = showExperimentalFeatures;
+        j["show_experimental_features"] = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures);
         j["level_select_enabled"] = levelSelectEnabled;
         j["debug_mode_enabled"] = debugModeEnabled;
         j["menu_music_enabled"] = menuMusicEnabled;
@@ -2056,7 +2057,7 @@ int RunGameApp(int argc, char** argv) {
                     if (g.contains("power_management") && g["power_management"].is_boolean()) powerManagementEnabled = g["power_management"].get<bool>();
                     if (g.contains("low_power_mode") && g["low_power_mode"].is_boolean()) lowPowerModeEnabled = g["low_power_mode"].get<bool>();
                     if (g.contains("show_experimental_features") && g["show_experimental_features"].is_boolean()) {
-                        showExperimentalFeatures = g["show_experimental_features"].get<bool>();
+                        showExperimentalFeatures = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, g["show_experimental_features"].get<bool>());
                     }
                     if (g.contains("level_select_enabled") && g["level_select_enabled"].is_boolean()) {
                         levelSelectEnabled = g["level_select_enabled"].get<bool>();
@@ -2115,7 +2116,7 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("power_management") && j["power_management"].is_boolean()) powerManagementEnabled = j["power_management"].get<bool>();
             if (j.contains("low_power_mode") && j["low_power_mode"].is_boolean()) lowPowerModeEnabled = j["low_power_mode"].get<bool>();
             if (j.contains("show_experimental_features") && j["show_experimental_features"].is_boolean()) {
-                showExperimentalFeatures = j["show_experimental_features"].get<bool>();
+                showExperimentalFeatures = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, j["show_experimental_features"].get<bool>());
             }
             if (j.contains("level_select_enabled") && j["level_select_enabled"].is_boolean()) {
                 levelSelectEnabled = j["level_select_enabled"].get<bool>();
@@ -2216,6 +2217,8 @@ int RunGameApp(int argc, char** argv) {
         levelServerAccountUsername.clear();
         saveClientSettings();
     }
+    // The compiled release identity, not editable client settings, controls experiments.
+    if (!ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) showExperimentalFeatures = false;
     if (Edition::lite) {
         levelSelectEnabled = false;
         showExperimentalFeatures = false;
@@ -4748,7 +4751,7 @@ int RunGameApp(int argc, char** argv) {
                 debugFreeCamera.active=false;
                 exclusionCamera.reset();
             }
-            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, showExperimentalFeatures);
+            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures));
             if (updateDue && !paused) spikeImpact.remaining = std::max(0.0f, spikeImpact.remaining - dt);
             if (updateDue && !paused) {
                 for (auto it = bumperImpacts.begin(); it != bumperImpacts.end();) {
@@ -7546,7 +7549,7 @@ int RunGameApp(int argc, char** argv) {
         RENDER_ONLY:
         if (paused || !mainWindowFocused) hairMouse.release(characterParts);
         if (updateDue && !paused) {
-            if (showExperimentalFeatures && characterAppearance.enabled) {
+            if (ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled) {
                 const bool hairSliding = player.slideTime > 0.0f;
                 const float hairHeight = hairSliding ? std::max(1.0f, std::round(player.h * 0.65f)) : (float)player.h;
                 const CharacterCreator::HairPhysics::Box hairPlayer{player.x, player.y + player.h - hairHeight, (float)player.w, hairHeight};
@@ -8405,7 +8408,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
 
-            const bool useCustomCharacter = showExperimentalFeatures && characterAppearance.enabled;
+            const bool useCustomCharacter = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled;
             if (useCustomCharacter || (playerTex && renderFramePtr)) {
                 Uint8 playerAlpha = 255;
                 if (!deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f)) {

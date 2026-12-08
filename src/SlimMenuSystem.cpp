@@ -7,6 +7,7 @@
 #include "NativeMods.h"
 #include "Achievements.h"
 #include "BuildInfo.h"
+#include "ExperimentPolicy.h"
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
@@ -275,7 +276,7 @@ bool* boolSettingPtr(const std::string& var, SlimMenuContext& ctx) {
     if (var == "hide_unknown_object_types") return ctx.defaultHideUnknownObjectTypes;
     if (var == "power_management_enabled") return ctx.powerManagementEnabled;
     if (var == "low_power_mode_enabled") return ctx.lowPowerModeEnabled;
-    if (var == "show_experimental_features") return ctx.showExperimentalFeatures;
+    if (var == "show_experimental_features") return ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? ctx.showExperimentalFeatures : nullptr;
     if (var == "menu_music_enabled") return ctx.menuMusicEnabled;
     if (var == "mute_all_audio") return ctx.muteAllAudio;
     if (var == "level_select_enabled") return ctx.levelSelectEnabled;
@@ -362,6 +363,8 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
         return value ? "true" : "false";
     }
     const std::string var = normalizeVarName(name);
+    if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
+    if (var == "show_experimental_features" && !ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) return "OFF";
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
@@ -579,6 +582,7 @@ UpdaterMenu::State readUpdaterState(const SlimMenuContext& ctx) {
 
 SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (!Edition::menuAllowed(name) || !AndroidRetirement::menuAllowed(name)) return loadMenu("mainsetting", runtime, ctx);
+    if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, name)) return loadMenu("settingsextrasx", runtime, ctx);
     prepareMenuData(name, runtime, ctx);
     SlimMenu menu;
     menu.name = name;
@@ -2047,7 +2051,7 @@ int buttonCount(const SlimMenu& menu) {
 
 bool toggleBool(const std::string& name, SlimMenuContext& ctx) {
     const std::string var = normalizeVarName(name);
-    if (!Edition::commandAllowed("toggle", var)) return false;
+    if (!Edition::commandAllowed("toggle", var) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, "toggle", var)) return false;
     bool* target = boolSettingPtr(var, ctx);
     if (!target) return false;
     const bool next = !*target;
@@ -2120,7 +2124,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     if(AndroidRetirement::gateLocked(currentMenu) &&
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
-    if (!Edition::commandAllowed(command, arg)) return SlimMenuExit::Continue;
+    if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
     if (command.rfind("mod_", 0) == 0 && ctx.mods) {
         if (command == "mod_action") {
             ctx.mods->menuAction(currentMenu, arg); runtime.vars["__reload_menu"] = "1";
@@ -2688,6 +2692,8 @@ std::string PendingSlimMenu(const std::shared_ptr<SlimMenuSession>& session) {
 }
 
 SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
+    if (!ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) && ctx.showExperimentalFeatures)
+        *ctx.showExperimentalFeatures = false;
     if (Edition::lite) {
         if (ctx.showExperimentalFeatures) *ctx.showExperimentalFeatures = false;
         if (ctx.levelSelectEnabled) *ctx.levelSelectEnabled = false;
@@ -2731,6 +2737,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         ctx.session->menu.clear();
     }
     while (ctx.running && *ctx.running) {
+        if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, currentMenu)) currentMenu = "settingsextrasx";
         if (currentMenu != "settingsaccount") {
             stopAccountInput(runtime);
             runtime.accountForm.password.clear();
@@ -2767,7 +2774,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             }
         }
         menu.items.erase(std::remove_if(menu.items.begin(),menu.items.end(),[](const MenuItem& item){
-            return !AndroidRetirement::commandAllowed(item.command,item.arg);
+            return !AndroidRetirement::commandAllowed(item.command,item.arg) ||
+                !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION,item.command,item.arg);
         }),menu.items.end());
         if (Edition::lite) {
             menu.items.erase(std::remove_if(menu.items.begin(), menu.items.end(), [](const MenuItem& item) {
