@@ -6,4 +6,4 @@ include settingssidebar
 text "${clipboard_status}"
 button "SDL Revision: ${about_sdl_revision}" copy "${about_sdl_revision}"
 snap left bottom
-button "Back" menu settingsabout
+button "Back" menu settingsaboutadvanced

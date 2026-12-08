@@ -19,4 +19,4 @@ endfor
 
 
 snap center bottom
-button "Back" back
+button "Back" menu mainsetting

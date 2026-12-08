@@ -2949,6 +2949,18 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 it = runtime.pendingGets.erase(it);
             }
+            // All dismissal inputs follow the visible Back button's destination.
+            // Root menus and modal dialogs still close back to their caller.
+            auto navigateBack = [&]() -> SlimMenuExit {
+                if (menuNetworkBusy(runtime) || AndroidRetirement::gateLocked(currentMenu))
+                    return SlimMenuExit::Continue;
+                for (auto it = menu.items.rbegin(); it != menu.items.rend(); ++it) {
+                    if (it->type != MenuItem::Type::Button || it->label != "Back") continue;
+                    if (it->command == "menu" || it->command == "back")
+                        return execute(*it, runtime, ctx, currentMenu);
+                }
+                return SlimMenuExit::Back;
+            };
             const int exitIndex = buttonCount(menu);
             const int count = exitIndex + 1;
             selected = std::clamp(selected, 0, count - 1);
@@ -3176,7 +3188,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     }
                     if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
                         if (e.key.repeat) continue;
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     if (MenuItem* item = buttonAt(menu, selected); item && audioSliderValue(*item, ctx)) {
@@ -3216,7 +3230,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && runtime.waitingBind.empty()) {
                     const auto button = e.gbutton.button;
                     if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     const bool left = button == SDL_GAMEPAD_BUTTON_DPAD_LEFT;
@@ -3239,7 +3255,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID &&
                     pointer(e.button.x, e.button.y, false, x, y)) {
                     if (overExit(x, y)) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     auto track = menuScrollTrack(layout);
@@ -3281,8 +3299,11 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (exitTouchActive && (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) &&
                     e.tfinger.fingerID == exitFinger) {
                     exitTouchActive = false;
-                    if (e.type == SDL_EVENT_FINGER_UP && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
-                        overExit(x, y) && !menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                    if (e.type == SDL_EVENT_FINGER_UP && pointer(e.tfinger.x, e.tfinger.y, true, x, y) && overExit(x, y)) {
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
+                    }
                     continue;
                 }
                 if (e.type == SDL_EVENT_FINGER_DOWN && !touchActive && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
@@ -3315,7 +3336,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (activate >= 0) {
                     selected = activate;
                     if (activate == exitIndex) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     if (MenuItem* item = buttonAt(menu, selected)) {
@@ -3328,7 +3351,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                             restoreArgument = item->arg;
                             restoreLabel = item->label;
                         }
-                        const SlimMenuExit exit = execute(*item, runtime, ctx, currentMenu);
+                        const SlimMenuExit exit = item->label == "Back" && (item->command == "menu" || item->command == "back") ?
+                            navigateBack() : execute(*item, runtime, ctx, currentMenu);
                         if (item->command == "account_login") {
                             selected = varIsTruthy("account_signed_in", runtime, ctx) ? 0 : 2;
                             inputBlockUntilTicks = SDL_GetTicks() + 250;
