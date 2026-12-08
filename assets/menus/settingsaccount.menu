@@ -11,6 +11,9 @@ button "Email: ${account_email}" account_edit email
 button "Password: ${account_password}" account_edit password
 button "Sign In" account_login
 button "Open Account Manager" account_open
+when account_signed_in
+button "My Creator Profile" creator_profile "${username}"
+endwhen
 button "Update Server" server_update
 if account_signed_in skip 1
 button "Log Out" account_logout

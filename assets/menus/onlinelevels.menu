@@ -4,6 +4,9 @@ snap center top
 title "Online Levels"
 text "Filter: ${level_filter_label}  Page ${level_page_number}/${level_page_count}"
 text "${online_level_status}"
+text "Search: ${online_search_label}  Creator: ${online_author_label}"
+button "Search Levels" level_search
+button "Clear Search" level_search_clear
 snap center center
 
 foreach levels

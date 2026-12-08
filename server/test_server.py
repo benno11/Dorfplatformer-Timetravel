@@ -56,6 +56,36 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200, result)
         return result
 
+    def test_creator_profiles_and_paginated_search(self):
+        creator = self.register("Creator")
+        other = self.register("Other")
+        self.register("Unpublished")
+        for token, level_id, name, version in (
+                (creator["idToken"], "creator-cave", "Crystal Cave", "1"),
+                (creator["idToken"], "creator-new", "Crystal_%", "2"),
+                (other["idToken"], "other-cave", "Dark Cave", "1")):
+            self.assertEqual(self.request("PUT", "/levels/" + level_id + ".json",
+                {"name": name, "data": "level", "api_version_id": version}, token)[0], 200)
+        self.assertEqual(self.request("GET", "/levels/creator-cave/data.json")[0], 200)
+        self.assertEqual(self.request("PUT", "/levels/creator-cave/vote", {"vote": "like"}, other["idToken"])[0], 200)
+        status, profile = self.request("GET", "/api/profiles/creator")
+        self.assertEqual(status, 200)
+        self.assertEqual(profile, {"username": "Creator", "level_count": 2, "downloads": 1, "likes": 1, "dislikes": 0})
+        self.assertEqual(self.request("GET", "/api/profiles/Unpublished")[0], 404)
+        status, result = self.request("GET", "/levels.json?metadata=true&q=CaVe&page_size=1")
+        self.assertEqual(status, 200)
+        self.assertEqual((result["total"], result["page_count"]), (2, 2))
+        self.assertNotIn("data", next(iter(result["levels"].values())))
+        result = self.request("GET", "/api/discover?q=crystal&author=CREATOR")[1]
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(self.request("GET", "/api/discover?q=%25")[1]["total"], 1)
+        self.assertEqual(self.request("GET", "/levels.json?metadata=true&author=creator")[1]["total"], 1)
+        self.assertEqual(self.request("GET", "/api/discover?author=creator&filter=unrated")[1]["total"], 2)
+        for query in ("q=a&q=b", "author=bad%20name", "q=" + "a" * 161):
+            self.assertEqual(self.request("GET", "/api/discover?" + query)[0], 400)
+        self.assertEqual(self.request("GET", "/api/discover?q=%27%20OR%201%3D1")[1]["total"], 0)
+        self.assertEqual(self.request("PUT", "/api/discover", {})[0], 405)
+
     def test_register_login_lookup_logout(self):
         account = self.register()
         token = account["idToken"]

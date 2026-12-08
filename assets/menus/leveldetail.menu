@@ -13,6 +13,11 @@ when detail_online
 text "${detail_difficulty}" difficulty_badge
 snap center top
 text "Downloads: ${detail_downloads}  Likes: +${detail_likes} / -${detail_dislikes}"
+when detail_has_owner
+text "Creator: ${detail_owner}"
+button "Creator Profile" creator_profile "${detail_owner}"
+button "More by Creator" level_creator "${detail_owner}"
+endwhen
 otherwise
 snap center top
 text "Verified: ${detail_verified}"

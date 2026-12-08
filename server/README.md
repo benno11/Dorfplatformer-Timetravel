@@ -368,3 +368,10 @@ When deploying only the `server` directory, include its `web` subdirectory
 (`index.html`, `account-manager.js`, and `theme.css`) and restart the server.
 Full repository checkouts use `pages` first; `server/web` is the bundled fallback.
 After editing those three files in `pages`, copy them to `server/web` as well.
+
+### Level discovery and creator profiles
+
+- `GET /levels.json?metadata=true&q=crystal&author=creator&page=0&page_size=10&filter=all` searches level names, IDs and creator usernames with case-insensitive ASCII substring matching. The optional author is an exact case-insensitive username. Existing game-build compatibility and difficulty filters still apply. Search is literal (not a wildcard expression), limited to 160 characters, and paginated before level data is fetched.
+- `GET /api/discover` supports the same filters and always returns paginated metadata (no level data), across published build versions for web browsing.
+- `GET /api/profiles/<username>` returns only public creator username, published level count, downloads, likes and dislikes; accounts with no published levels return 404. Statistics are derived from existing server-owned records. No email, tokens or private account data are returned.
+- `/discover` provides a browser interface. The game Online Levels menu supports search, clearing search, viewing creator profiles in the browser, and browsing more levels by the same creator.

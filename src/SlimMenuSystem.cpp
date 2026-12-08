@@ -104,6 +104,7 @@ struct SlimLevelEntry {
     int likes = 0;
     int dislikes = 0;
     std::string displayName;
+    std::string owner;
 };
 
 struct OnlineLevelPage {
@@ -974,11 +975,13 @@ std::vector<SlimLevelEntry> loadLocalSlimLevels() {
     return out;
 }
 
-OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const std::string& filter) {
+OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const std::string& filter,
+                                    const std::string& query, const std::string& author) {
     OnlineLevelPage result;
     if (!ctx.levelServerUrl || ctx.levelServerUrl->empty()) return result;
     const std::string rootText = ReadTextFile(makeApiUrl(ctx, "/levels.json?metadata=true&page=" +
-        std::to_string(page) + "&page_size=10&filter=" + filter));
+        std::to_string(page) + "&page_size=10&filter=" + filter +
+        "&q=" + urlEncodePathSegment(query) + "&author=" + urlEncodePathSegment(author)));
     const auto response = nlohmann::json::parse(rootText);
     const auto& j = response.at("levels");
     if (!j.is_object()) throw std::runtime_error("Invalid level page response");
@@ -1013,6 +1016,9 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const
         if (it.value().is_object() && it.value().contains("name") && it.value()["name"].is_string()) {
             out.back().displayName = it.value()["name"].get<std::string>();
         }
+        if (it.value().is_object() && it.value().contains("owner") && it.value()["owner"].is_string()) {
+            out.back().owner = it.value()["owner"].get<std::string>();
+        }
     }
     std::sort(out.begin(), out.end(), [](const SlimLevelEntry& a, const SlimLevelEntry& b) { return a.label < b.label; });
     return result;
@@ -1021,9 +1027,13 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const
 std::string onlinePageKey(const SlimRuntime& runtime, const SlimMenuContext& ctx) {
     const auto page = runtime.vars.find("online_level_page");
     const auto filter = runtime.vars.find("online_level_filter");
+    const auto query = runtime.vars.find("online_level_query");
+    const auto author = runtime.vars.find("online_level_author");
     return (ctx.levelServerUrl ? *ctx.levelServerUrl : std::string()) + "\n" +
         (page == runtime.vars.end() ? "0" : page->second) + "\n" +
-        (filter == runtime.vars.end() ? "all" : filter->second);
+        (filter == runtime.vars.end() ? "all" : filter->second) + "\n" +
+        (query == runtime.vars.end() ? "" : query->second) + "\n" +
+        (author == runtime.vars.end() ? "" : author->second);
 }
 
 const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& runtime, const SlimMenuContext& ctx) {
@@ -1042,10 +1052,12 @@ const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& ru
             const std::string filter = runtime.vars.count("online_level_filter") ? runtime.vars["online_level_filter"] : "all";
             runtime.pendingOnlineLevelsKey = key;
             runtime.vars["online_level_status"].clear();
-            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, filter]() mutable {
+            const std::string query = runtime.vars["online_level_query"];
+            const std::string author = runtime.vars["online_level_author"];
+            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, filter, query, author]() mutable {
                 SlimMenuContext snapshot;
                 snapshot.levelServerUrl = &base;
-                return loadOnlineSlimLevels(snapshot, page, filter);
+                return loadOnlineSlimLevels(snapshot, page, filter, query, author);
             });
         }
         return runtime.onlineLevels;
@@ -1542,10 +1554,13 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         const auto levels=filteredGeneratedLevels(source,runtime,ctx);
         flag("account_is_mod", source=="online" && currentAccountIsMod(runtime,ctx));
         flag("detail_online",source=="online"); flag("detail_available",index>=0&&index<(int)levels.size());
+        flag("detail_has_owner",false);
         v["detail_back"]=source=="online"?"onlinelevels":"locallevels";
         if(index>=0&&index<(int)levels.size()) {
             const auto& level=levels[index];
             v["detail_label"]=level.displayName.empty()?level.label:level.displayName; v["detail_path"]=level.path;
+            v["detail_owner"]=level.owner;
+            flag("detail_has_owner", source=="online" && !level.owner.empty());
             v["detail_difficulty"]=level.difficulty>0?std::to_string(level.difficulty):"?";
             v["detail_downloads"]=std::to_string(level.downloads);v["detail_likes"]=std::to_string(level.likes);
             v["detail_dislikes"]=std::to_string(level.dislikes);
@@ -1565,12 +1580,14 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         v[pageVar]=std::to_string(page);v["level_prefix"]=prefix;v["level_filter_label"]=levelFilterLabel(v[filterVar]);
         v["level_page_number"]=std::to_string(page+1);v["level_page_count"]=std::to_string(pages);
         v["level_total"]=std::to_string(runtime.onlineTotal);
+        v["online_search_label"] = v["online_level_query"].empty() ? "All" : v["online_level_query"];
+        v["online_author_label"] = v["online_level_author"].empty() ? "All" : v["online_level_author"];
         flag("levels_online",online);flag("levels_empty",filtered.empty());
         flag("levels_loading",online&&runtime.onlineLevelsRequest.valid());flag("levels_loaded",online&&runtime.onlineLevelsLoaded);
         const int start=online?0:page*10,end=std::min((int)filtered.size(),start+10);
         for(int i=start;i<end;++i) {
             const auto& level=filtered[i];
-            row("levels",{{"index",std::to_string(i)},{"label",level.label+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
+            row("levels",{{"index",std::to_string(i)},{"label",(level.displayName.empty()?level.label:level.displayName)+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
         }
     }
 }
@@ -2284,6 +2301,32 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars[pageVar] = std::to_string(page);
         currentMenu = prefix == "online" ? "onlinelevels" : "locallevels";
         runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "level_search" || command == "level_search_clear" || command == "level_creator") {
+        if (command == "level_search") {
+            const auto query = PromptLevelSearchForMenu(ctx.win, ctx.ren, runtime.vars["online_level_query"]);
+            if (query.empty()) return SlimMenuExit::Continue;
+            runtime.vars["online_level_query"] = query;
+        } else if (command == "level_search_clear") {
+            runtime.vars["online_level_query"].clear();
+            runtime.vars["online_level_author"].clear();
+        } else {
+            if (arg.empty()) return SlimMenuExit::Continue;
+            runtime.vars["online_level_author"] = arg;
+            runtime.vars["online_level_query"].clear();
+            runtime.vars["online_level_filter"] = "all";
+        }
+        runtime.vars["online_level_page"] = "0";
+        currentMenu = "onlinelevels";
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "creator_profile") {
+        if (!arg.empty() && ctx.levelServerUrl && !ctx.levelServerUrl->empty()) {
+            const std::string url = makeApiUrl(ctx, "/discover?author=" + urlEncodePathSegment(arg));
+            if (!SDL_OpenURL(url.c_str())) runtime.vars["level_detail_status"] = "Could not open creator profile.";
+        }
         return SlimMenuExit::Continue;
     }
     if (command == "level_filter") {

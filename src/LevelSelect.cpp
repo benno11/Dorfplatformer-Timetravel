@@ -1862,6 +1862,11 @@ std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, cons
     return RunLocalLevelEditor(win, ren, initialPath, "", -1, -1, playRequested);
 }
 
+std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery) {
+    CancelNativeTextOverlay(ren);
+    return RunLocalLevelRenamePrompt(win, ren, initialQuery, "Search Online Levels", "Search: ");
+}
+
 std::string RenameLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status) {
     CancelNativeTextOverlay(ren);
     std::string initial = std::filesystem::path(path).stem().string();
