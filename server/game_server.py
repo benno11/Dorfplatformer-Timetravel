@@ -113,6 +113,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS level_stats(
                     level_id TEXT PRIMARY KEY REFERENCES levels(id) ON DELETE CASCADE,
                     downloads INTEGER NOT NULL DEFAULT 0 CHECK(downloads >= 0));
+                CREATE TABLE IF NOT EXISTS level_download_users(
+                    level_id TEXT NOT NULL REFERENCES levels(id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    PRIMARY KEY(level_id,user_id));
                 CREATE TABLE IF NOT EXISTS level_votes(
                     level_id TEXT NOT NULL REFERENCES levels(id) ON DELETE CASCADE,
                     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -367,7 +371,22 @@ class Store:
                 FROM level_votes GROUP BY level_id
             ) v ON v.level_id=levels.id"""
 
-    def download_published_level(self, link_id, client_version=None):
+    def record_unique_download(self, db, level_id, token):
+        if not self.record_downloads or not token:
+            return
+        try:
+            user = self.authenticate(db, token)
+        except ApiError as error:
+            if error.status == 401:
+                return
+            raise
+        inserted = db.execute("INSERT OR IGNORE INTO level_download_users(level_id,user_id) VALUES(?,?)",
+                              (level_id, user["id"])).rowcount
+        if inserted:
+            db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
+                ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (level_id,))
+
+    def download_published_level(self, link_id, client_version=None, token=""):
         with self.connect() as db:
             # Resolve and count under one transaction; deleted IDs cannot be reused
             # to make an old link download another creator's content.
@@ -381,30 +400,35 @@ class Store:
             version = numeric_version_id(row["api_version"])
             if client_version is not None and (version is None or version > client_version):
                 raise ApiError(426, "This level requires a newer game version.")
-            if self.record_downloads:
-                db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
-                    ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (row["id"],))
+            self.record_unique_download(db, row["id"], token)
             return row["data"], row["id"]
 
-    def public_profile(self, username):
-        # Only creators who have already published a level have a public profile.
+    def public_profile(self, username, *, include_unpublished=False):
+        # Private zero-level accounts are visible to their authenticated owner only.
         if not USERNAME.fullmatch(username):
             raise ApiError(400, "Invalid creator username.")
         with self.connect() as db:
-            row = db.execute("""SELECT users.username, COUNT(*) AS level_count,
+            row = db.execute("""SELECT users.username, COUNT(levels.id) AS level_count,
                 COALESCE(SUM(stats.downloads),0) AS downloads,
                 COALESCE(SUM(votes.likes),0) AS likes,
                 COALESCE(SUM(votes.dislikes),0) AS dislikes
-                FROM users JOIN levels ON levels.user_id=users.id
+                FROM users LEFT JOIN levels ON levels.user_id=users.id
                 LEFT JOIN level_stats stats ON stats.level_id=levels.id
                 LEFT JOIN (
                     SELECT level_id, SUM(value=1) AS likes, SUM(value=-1) AS dislikes
                     FROM level_votes GROUP BY level_id
                 ) votes ON votes.level_id=levels.id
-                WHERE users.username=? COLLATE NOCASE GROUP BY users.id""", (username,)).fetchone()
+                WHERE users.username=? COLLATE NOCASE GROUP BY users.id
+                HAVING COUNT(levels.id)>0 OR ?""", (username, int(include_unpublished))).fetchone()
             if not row:
                 raise ApiError(404, "Creator profile not found.")
             return dict(row)
+
+    def own_profile(self, token):
+        with self.connect() as db:
+            user = self.authenticate(db, token)
+            username = user["username"]
+        return self.public_profile(username, include_unpublished=True)
 
     def levels(self, method, level_id, data_only, shallow, body, token, metadata=False, client_version=None,
                page=None, page_size=10, difficulty_filter="all", search="", author=""):
@@ -460,15 +484,15 @@ class Store:
                     rows = db.execute(self.level_select_sql(fields) + " ORDER BY levels.id").fetchall()
                     return {r["id"]: self.level_data(r, include_data=not metadata) for r in rows
                             if compatible(r["api_version"])}
+                if data_only and self.record_downloads and token:
+                    db.execute("BEGIN IMMEDIATE")
                 row = db.execute(self.level_select_sql("levels.*") + " WHERE levels.id=?", (level_id,)).fetchone()
                 if not row:
                     raise ApiError(404, "Level not found.")
                 if not compatible(row["api_version"]):
                     raise ApiError(426, "This level requires a newer or unrecognized game version. Please update the game.")
                 if data_only:
-                    if self.record_downloads:
-                        db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
-                            ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (level_id,))
+                    self.record_unique_download(db, level_id, token)
                     return row["data"]
                 return self.level_data(row)
             if not level_id or data_only:
@@ -869,12 +893,17 @@ class Handler(BaseHTTPRequestHandler):
                 agent = self.headers.get("User-Agent", "")
                 self.server.store.check_client_version(agent)
                 build = (client_build_id(agent) or 1) if agent.startswith("DF-New/") else None
-                data, level_id = self.server.store.download_published_level(download[1], build)
+                data, level_id = self.server.store.download_published_level(download[1], build, token)
                 # IDs are normally restricted at upload/import; do not put arbitrary
                 # legacy database strings into a response header.
                 filename = level_id if LEVEL_ID.fullmatch(level_id) else "level"
                 self.send(200, data.encode("utf-8"), "application/octet-stream",
                           attachment=filename + ".bnnlvl")
+                return
+            if path == "/api/profile":
+                if self.command != "GET":
+                    raise ApiError(405, "Use GET to view your account profile.")
+                self.send(200, self.server.store.own_profile(token))
                 return
             profile = re.fullmatch(r"/api/profiles/([A-Za-z0-9_-]{3,48})", path)
             if profile:
