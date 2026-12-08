@@ -41,7 +41,7 @@ constexpr bool enabled(std::string_view version, bool requested) {
 }
 
 constexpr bool experimentalMenu(std::string_view menu) {
-    return menu == "charactercreator" || menu == "characterpresets" ||
+    return menu == "settingsextrasx" || menu == "charactercreator" || menu == "characterpresets" ||
            menu == "characterattributes" || menu == "charactertextures" ||
            menu == "characterhair" || menu == "characterpack";
 }

@@ -10,8 +10,6 @@ text "More legacy categories unlock through experimental features."
 button "Anonymous Metrics: ${send_anonymous_metrics}" toggle send_anonymous_metrics
 button "Character Creator [Experimental]" menu charactercreator
 endwhen
-otherwise
-button "Experimental Features [Locked]" menu settingsextrasx
 endwhen
 button "Mods" menu settingsmods
 snap center bottom

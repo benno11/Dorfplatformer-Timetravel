@@ -2,11 +2,6 @@ cut 8 8
 center
 title "Experimental Features"
 include settingssidebar
-when experiments_allowed
 button "Experimental Features: ${show_experimental_features}" toggle show_experimental_features
-otherwise
-text "Experimental features are disabled in release and release candidate builds." wrap
-text "Use a development, alpha or beta build to access experiments." wrap
-endwhen
 snap center bottom
 button "Back" menu settingsextras

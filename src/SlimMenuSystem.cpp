@@ -582,7 +582,7 @@ UpdaterMenu::State readUpdaterState(const SlimMenuContext& ctx) {
 
 SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (!Edition::menuAllowed(name) || !AndroidRetirement::menuAllowed(name)) return loadMenu("mainsetting", runtime, ctx);
-    if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, name)) return loadMenu("settingsextrasx", runtime, ctx);
+    if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, name)) return loadMenu("settingsextras", runtime, ctx);
     prepareMenuData(name, runtime, ctx);
     SlimMenu menu;
     menu.name = name;
@@ -2737,7 +2737,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         ctx.session->menu.clear();
     }
     while (ctx.running && *ctx.running) {
-        if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, currentMenu)) currentMenu = "settingsextrasx";
+        if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, currentMenu)) currentMenu = "settingsextras";
         if (currentMenu != "settingsaccount") {
             stopAccountInput(runtime);
             runtime.accountForm.password.clear();
