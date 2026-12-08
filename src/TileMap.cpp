@@ -2,8 +2,9 @@
 #include <algorithm>
 #include <cmath>
 
+template<class Tile>
 static void collectTileRects(
-    const std::vector<unsigned char>& layer,
+    const std::vector<Tile>& layer,
     int w,
     int h,
     int tileSize,
@@ -104,66 +105,33 @@ void TileMap::setBlockDefinition(int index, char definition) {
     water[index] = definition == '^';
 }
 
-void TileMap::renderBgDebug(SDL_Renderer* r,float camX,float camY) const{
+template<class Tile>
+static void renderTileLayer(const TileMap& map, const std::vector<Tile>& layer,
+                            SDL_Renderer* renderer, float camX, float camY,
+                            Uint8 red, Uint8 green, Uint8 blue) {
     int viewW = 0, viewH = 0;
-    SDL_GetRendererOutputSize(r, &viewW, &viewH);
+    SDL_GetRendererOutputSize(renderer, &viewW, &viewH);
     if (viewW <= 0 || viewH <= 0) return;
 
     std::vector<SDL_FRect> rects;
-    int minX = std::max(0, (int)std::floor(camX / tileSize) - 1);
-    int maxX = std::min(w - 1, (int)std::floor((camX + (float)viewW) / tileSize) + 1);
-    int minY = std::max(0, (int)std::floor(camY / tileSize) - 1);
-    int maxY = std::min(h - 1, (int)std::floor((camY + (float)viewH) / tileSize) + 1);
-    if (maxX < minX || maxY < minY) return;
-    rects.reserve((maxX - minX + 1) * (maxY - minY + 1));
-    for (int y = minY; y <= maxY; ++y) {
-        for (int x = minX; x <= maxX; ++x) {
-            if (bg[y * w + x] == 0) continue;
-            rects.push_back(SDL_FRect{
-                x * tileSize - camX,
-                y * tileSize - camY,
-                (float)tileSize,
-                (float)tileSize
-            });
-        }
-    }
+    collectTileRects(layer, map.w, map.h, map.tileSize, camX, camY, viewW, viewH, rects);
     if (rects.empty()) return;
-    SDL_SetRenderDrawColor(r,30,30,40,255);
-    SDL_RenderFillRectsF(r, rects.data(), (int)rects.size());
+    SDL_SetRenderDrawColor(renderer, red, green, blue, 255);
+    SDL_RenderFillRectsF(renderer, rects.data(), (int)rects.size());
 }
 
-void TileMap::renderSolid(SDL_Renderer* r,float camX,float camY) const{
-    int viewW = 0, viewH = 0;
-    SDL_GetRendererOutputSize(r, &viewW, &viewH);
-    if (viewW <= 0 || viewH <= 0) return;
-
-    std::vector<SDL_FRect> rects;
-    collectTileRects(solid, w, h, tileSize, camX, camY, viewW, viewH, rects);
-    if (rects.empty()) return;
-    SDL_SetRenderDrawColor(r,60,60,70,255);
-    SDL_RenderFillRectsF(r, rects.data(), (int)rects.size());
+void TileMap::renderBgDebug(SDL_Renderer* r, float camX, float camY) const {
+    renderTileLayer(*this, bg, r, camX, camY, 30, 30, 40);
 }
 
-void TileMap::renderSemiSolid(SDL_Renderer* r,float camX,float camY) const{
-    int viewW = 0, viewH = 0;
-    SDL_GetRendererOutputSize(r, &viewW, &viewH);
-    if (viewW <= 0 || viewH <= 0) return;
-
-    std::vector<SDL_FRect> rects;
-    collectTileRects(semisolid, w, h, tileSize, camX, camY, viewW, viewH, rects);
-    if (rects.empty()) return;
-    SDL_SetRenderDrawColor(r,90,110,150,255);
-    SDL_RenderFillRectsF(r, rects.data(), (int)rects.size());
+void TileMap::renderSolid(SDL_Renderer* r, float camX, float camY) const {
+    renderTileLayer(*this, solid, r, camX, camY, 60, 60, 70);
 }
 
-void TileMap::renderWater(SDL_Renderer* r,float camX,float camY) const{
-    int viewW = 0, viewH = 0;
-    SDL_GetRendererOutputSize(r, &viewW, &viewH);
-    if (viewW <= 0 || viewH <= 0) return;
+void TileMap::renderSemiSolid(SDL_Renderer* r, float camX, float camY) const {
+    renderTileLayer(*this, semisolid, r, camX, camY, 90, 110, 150);
+}
 
-    std::vector<SDL_FRect> rects;
-    collectTileRects(water, w, h, tileSize, camX, camY, viewW, viewH, rects);
-    if (rects.empty()) return;
-    SDL_SetRenderDrawColor(r,40,90,160,255);
-    SDL_RenderFillRectsF(r, rects.data(), (int)rects.size());
+void TileMap::renderWater(SDL_Renderer* r, float camX, float camY) const {
+    renderTileLayer(*this, water, r, camX, camY, 40, 90, 160);
 }

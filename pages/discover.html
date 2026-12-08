@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dorfplatformer Level Discovery</title><link rel="stylesheet" href="/theme.css"></head>
+<body><main><h1>Level discovery</h1><p><a href="/">Account manager</a></p>
+<section><h2 id="profileTitle">Creator profile</h2><p id="profileStats" role="status">Choose a creator to view public statistics.</p></section>
+<form id="searchForm"><label for="query">Level name, ID or creator</label><input id="query" maxlength="160" type="search">
+<label for="author">Creator username (optional)</label><input id="author" maxlength="48">
+<label for="difficulty">Difficulty</label><select id="difficulty"><option value="all">All</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="unrated">Unrated</option></select>
+<button type="submit">Search</button></form>
+<p id="status" role="status"></p><ul id="results"></ul><button id="prev" disabled>Previous</button><button id="next" disabled>Next</button>
+</main><script src="/discover.js" defer></script></body></html>

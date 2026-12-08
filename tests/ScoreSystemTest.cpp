@@ -100,5 +100,29 @@ int main() {
         ticks += payout.playSound;
     }
     require(pending == 0 && ticks == 1, "Small bonuses must complete with one sound");
-    std::cout << "Score rate, animation, audio cadence, and overflow tests passed\n";
+
+    // Completion uses one shared budget, paying coins before time.
+    ScoreSystem::CompletionTally tally;
+    tally.start(5, 120.0f);
+    require(tally.remainingCoins() == 50 && tally.remainingTime() == 400, "Initial bonuses must match the original rules");
+    int runScore = 100;
+    require(tally.advance(runScore, 1.0 / 60) && runScore == 120 &&
+        tally.remainingCoins() == 30 && tally.remainingTime() == 400, "Coins must be paid first");
+    tally.advance(runScore, 1.0 / 60);
+    tally.advance(runScore, 1.0 / 60);
+    require(tally.remainingCoins() == 0 && tally.remainingTime() == 390, "Unused coin budget must flow to time");
+    tally.advance(runScore, 1.0);
+    require(tally.finished() && runScore == 550 && tally.totalAwarded() == 450, "Completion must award every point exactly once");
+    require(!tally.advance(runScore, 1.0) && runScore == 550, "Finished tally must not pay or play sound again");
+    for (int minute = 0; minute <= 4; ++minute) {
+        constexpr int expected[] = {10000, 2000, 400, 80, 0};
+        tally.start(0, minute * 60.0f);
+        require(tally.remainingTime() == expected[minute] && tally.totalAwarded() == 0, "Time bands and reset must be preserved");
+    }
+    tally.start(std::numeric_limits<int>::max(), 0.0f);
+    runScore = std::numeric_limits<int>::max() - 3;
+    tally.advance(runScore, 1.0);
+    require(runScore == std::numeric_limits<int>::max() && tally.totalAwarded() == 3, "Completion score must saturate safely");
+    require(!tally.advance(runScore, 1.0) && tally.totalAwarded() == 3, "Saturated score must not play another sound");
+    std::cout << "Score rate, animation, audio cadence, overflow and completion tests passed\n";
 }

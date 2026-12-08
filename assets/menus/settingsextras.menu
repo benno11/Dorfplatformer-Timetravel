@@ -3,13 +3,14 @@ center
 # DF Slim Menu: extra settings
 title "Extra Settings"
 include settingssidebar
+when experiments_allowed
 button "Experimental Features" menu settingsextrasx
-if show_experimental_features skip 3
+when show_experimental_features
 text "More legacy categories unlock through experimental features."
 button "Anonymous Metrics: ${send_anonymous_metrics}" toggle send_anonymous_metrics
 button "Character Creator [Experimental]" menu charactercreator
+endwhen
+endwhen
 button "Mods" menu settingsmods
-
-
 snap center bottom
 button "Back" menu settingsgeneral

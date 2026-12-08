@@ -56,4 +56,44 @@ inline int addPoints(int& score, int points) {
     score += awarded;
     return awarded;
 }
+
+class CompletionTally {
+public:
+    void start(int coins, float elapsedSeconds) {
+        *this = {};
+        coinBonus = static_cast<int>(std::min<long long>(
+            std::numeric_limits<int>::max(), std::max(0LL, static_cast<long long>(coins)) * 10));
+        // Preserve the original four minute bands, without a division loop.
+        if (std::isfinite(elapsedSeconds) && elapsedSeconds >= 0 && elapsedSeconds < 240) {
+            constexpr int timeBonuses[] = {10000, 2000, 400, 80};
+            timeBonus = timeBonuses[static_cast<int>(elapsedSeconds / 60.0f)];
+        }
+    }
+
+    bool finished() const { return coinBonus == 0 && timeBonus == 0; }
+
+    bool advance(int& score, double seconds) {
+        if (finished()) return false;
+        const int pending = static_cast<int>(std::min<long long>(
+            std::numeric_limits<int>::max(), static_cast<long long>(coinBonus) + timeBonus));
+        const auto step = animation.advance(pending, seconds);
+        if (step.points == 0) return false;
+        const int coinsPaid = std::min(coinBonus, step.points);
+        coinBonus -= coinsPaid;
+        timeBonus -= step.points - coinsPaid;
+        const int awarded = addPoints(score, step.points);
+        addPoints(accountedScore, awarded);
+        return awarded > 0 && step.playSound;
+    }
+
+    int remainingCoins() const { return coinBonus; }
+    int remainingTime() const { return timeBonus; }
+    int totalAwarded() const { return accountedScore; }
+
+private:
+    PayoutAnimation animation;
+    int coinBonus = 0;
+    int timeBonus = 0;
+    int accountedScore = 0;
+};
 }

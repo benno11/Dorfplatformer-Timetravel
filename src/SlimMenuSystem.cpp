@@ -7,6 +7,7 @@
 #include "NativeMods.h"
 #include "Achievements.h"
 #include "BuildInfo.h"
+#include "ExperimentPolicy.h"
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
@@ -41,6 +42,7 @@
 #include "NetworkTransport.h"
 #include "GameSupport.h"
 #include "LevelSelect.h"
+#include "monocypher.h"
 #include "LevelManager.h"
 #include "GameProgression.h"
 #include "UiScale.h"
@@ -104,6 +106,7 @@ struct SlimLevelEntry {
     int likes = 0;
     int dislikes = 0;
     std::string displayName;
+    std::string owner;
 };
 
 struct OnlineLevelPage {
@@ -111,6 +114,7 @@ struct OnlineLevelPage {
     int page = 0;
     int pageCount = 1;
     int total = 0;
+    bool maintenance = false;
 };
 
 struct CharacterFileDialog {
@@ -273,7 +277,7 @@ bool* boolSettingPtr(const std::string& var, SlimMenuContext& ctx) {
     if (var == "hide_unknown_object_types") return ctx.defaultHideUnknownObjectTypes;
     if (var == "power_management_enabled") return ctx.powerManagementEnabled;
     if (var == "low_power_mode_enabled") return ctx.lowPowerModeEnabled;
-    if (var == "show_experimental_features") return ctx.showExperimentalFeatures;
+    if (var == "show_experimental_features") return ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? ctx.showExperimentalFeatures : nullptr;
     if (var == "menu_music_enabled") return ctx.menuMusicEnabled;
     if (var == "mute_all_audio") return ctx.muteAllAudio;
     if (var == "level_select_enabled") return ctx.levelSelectEnabled;
@@ -360,6 +364,8 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
         return value ? "true" : "false";
     }
     const std::string var = normalizeVarName(name);
+    if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
+    if (var == "show_experimental_features" && !ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) return "OFF";
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
@@ -577,6 +583,7 @@ UpdaterMenu::State readUpdaterState(const SlimMenuContext& ctx) {
 
 SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (!Edition::menuAllowed(name) || !AndroidRetirement::menuAllowed(name)) return loadMenu("mainsetting", runtime, ctx);
+    if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, name)) return loadMenu("settingsextras", runtime, ctx);
     prepareMenuData(name, runtime, ctx);
     SlimMenu menu;
     menu.name = name;
@@ -974,17 +981,20 @@ std::vector<SlimLevelEntry> loadLocalSlimLevels() {
     return out;
 }
 
-OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const std::string& filter) {
+OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const std::string& filter,
+                                    const std::string& query, const std::string& author) {
     OnlineLevelPage result;
     if (!ctx.levelServerUrl || ctx.levelServerUrl->empty()) return result;
     const std::string rootText = ReadTextFile(makeApiUrl(ctx, "/levels.json?metadata=true&page=" +
-        std::to_string(page) + "&page_size=10&filter=" + filter));
+        std::to_string(page) + "&page_size=10&filter=" + filter +
+        "&q=" + urlEncodePathSegment(query) + "&author=" + urlEncodePathSegment(author)));
     const auto response = nlohmann::json::parse(rootText);
     const auto& j = response.at("levels");
     if (!j.is_object()) throw std::runtime_error("Invalid level page response");
     result.page = response.at("page").get<int>();
     result.pageCount = std::max(1, response.at("page_count").get<int>());
     result.total = std::max(0, response.at("total").get<int>());
+    result.maintenance = response.value("maintenance", false);
     auto& out = result.levels;
     const std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
     for (auto it = j.begin(); it != j.end(); ++it) {
@@ -1013,6 +1023,9 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const
         if (it.value().is_object() && it.value().contains("name") && it.value()["name"].is_string()) {
             out.back().displayName = it.value()["name"].get<std::string>();
         }
+        if (it.value().is_object() && it.value().contains("owner") && it.value()["owner"].is_string()) {
+            out.back().owner = it.value()["owner"].get<std::string>();
+        }
     }
     std::sort(out.begin(), out.end(), [](const SlimLevelEntry& a, const SlimLevelEntry& b) { return a.label < b.label; });
     return result;
@@ -1021,9 +1034,13 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const
 std::string onlinePageKey(const SlimRuntime& runtime, const SlimMenuContext& ctx) {
     const auto page = runtime.vars.find("online_level_page");
     const auto filter = runtime.vars.find("online_level_filter");
+    const auto query = runtime.vars.find("online_level_query");
+    const auto author = runtime.vars.find("online_level_author");
     return (ctx.levelServerUrl ? *ctx.levelServerUrl : std::string()) + "\n" +
         (page == runtime.vars.end() ? "0" : page->second) + "\n" +
-        (filter == runtime.vars.end() ? "all" : filter->second);
+        (filter == runtime.vars.end() ? "all" : filter->second) + "\n" +
+        (query == runtime.vars.end() ? "" : query->second) + "\n" +
+        (author == runtime.vars.end() ? "" : author->second);
 }
 
 const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& runtime, const SlimMenuContext& ctx) {
@@ -1042,10 +1059,12 @@ const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& ru
             const std::string filter = runtime.vars.count("online_level_filter") ? runtime.vars["online_level_filter"] : "all";
             runtime.pendingOnlineLevelsKey = key;
             runtime.vars["online_level_status"].clear();
-            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, filter]() mutable {
+            const std::string query = runtime.vars["online_level_query"];
+            const std::string author = runtime.vars["online_level_author"];
+            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, filter, query, author]() mutable {
                 SlimMenuContext snapshot;
                 snapshot.levelServerUrl = &base;
-                return loadOnlineSlimLevels(snapshot, page, filter);
+                return loadOnlineSlimLevels(snapshot, page, filter, query, author);
             });
         }
         return runtime.onlineLevels;
@@ -1542,10 +1561,13 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         const auto levels=filteredGeneratedLevels(source,runtime,ctx);
         flag("account_is_mod", source=="online" && currentAccountIsMod(runtime,ctx));
         flag("detail_online",source=="online"); flag("detail_available",index>=0&&index<(int)levels.size());
+        flag("detail_has_owner",false);
         v["detail_back"]=source=="online"?"onlinelevels":"locallevels";
         if(index>=0&&index<(int)levels.size()) {
             const auto& level=levels[index];
             v["detail_label"]=level.displayName.empty()?level.label:level.displayName; v["detail_path"]=level.path;
+            v["detail_owner"]=level.owner;
+            flag("detail_has_owner", source=="online" && !level.owner.empty());
             v["detail_difficulty"]=level.difficulty>0?std::to_string(level.difficulty):"?";
             v["detail_downloads"]=std::to_string(level.downloads);v["detail_likes"]=std::to_string(level.likes);
             v["detail_dislikes"]=std::to_string(level.dislikes);
@@ -1565,12 +1587,14 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         v[pageVar]=std::to_string(page);v["level_prefix"]=prefix;v["level_filter_label"]=levelFilterLabel(v[filterVar]);
         v["level_page_number"]=std::to_string(page+1);v["level_page_count"]=std::to_string(pages);
         v["level_total"]=std::to_string(runtime.onlineTotal);
+        v["online_search_label"] = v["online_level_query"].empty() ? "All" : v["online_level_query"];
+        v["online_author_label"] = v["online_level_author"].empty() ? "All" : v["online_level_author"];
         flag("levels_online",online);flag("levels_empty",filtered.empty());
         flag("levels_loading",online&&runtime.onlineLevelsRequest.valid());flag("levels_loaded",online&&runtime.onlineLevelsLoaded);
         const int start=online?0:page*10,end=std::min((int)filtered.size(),start+10);
         for(int i=start;i<end;++i) {
             const auto& level=filtered[i];
-            row("levels",{{"index",std::to_string(i)},{"label",level.label+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
+            row("levels",{{"index",std::to_string(i)},{"label",(level.displayName.empty()?level.label:level.displayName)+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
         }
     }
 }
@@ -2028,7 +2052,7 @@ int buttonCount(const SlimMenu& menu) {
 
 bool toggleBool(const std::string& name, SlimMenuContext& ctx) {
     const std::string var = normalizeVarName(name);
-    if (!Edition::commandAllowed("toggle", var)) return false;
+    if (!Edition::commandAllowed("toggle", var) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, "toggle", var)) return false;
     bool* target = boolSettingPtr(var, ctx);
     if (!target) return false;
     const bool next = !*target;
@@ -2101,7 +2125,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     if(AndroidRetirement::gateLocked(currentMenu) &&
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
-    if (!Edition::commandAllowed(command, arg)) return SlimMenuExit::Continue;
+    if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
     if (command.rfind("mod_", 0) == 0 && ctx.mods) {
         if (command == "mod_action") {
             ctx.mods->menuAction(currentMenu, arg); runtime.vars["__reload_menu"] = "1";
@@ -2284,6 +2308,32 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars[pageVar] = std::to_string(page);
         currentMenu = prefix == "online" ? "onlinelevels" : "locallevels";
         runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "level_search" || command == "level_search_clear" || command == "level_creator") {
+        if (command == "level_search") {
+            const auto query = PromptLevelSearchForMenu(ctx.win, ctx.ren, runtime.vars["online_level_query"]);
+            if (query.empty()) return SlimMenuExit::Continue;
+            runtime.vars["online_level_query"] = query;
+        } else if (command == "level_search_clear") {
+            runtime.vars["online_level_query"].clear();
+            runtime.vars["online_level_author"].clear();
+        } else {
+            if (arg.empty()) return SlimMenuExit::Continue;
+            runtime.vars["online_level_author"] = arg;
+            runtime.vars["online_level_query"].clear();
+            runtime.vars["online_level_filter"] = "all";
+        }
+        runtime.vars["online_level_page"] = "0";
+        currentMenu = "onlinelevels";
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "creator_profile") {
+        if (!arg.empty() && ctx.levelServerUrl && !ctx.levelServerUrl->empty()) {
+            const std::string url = makeApiUrl(ctx, "/discover?author=" + urlEncodePathSegment(arg));
+            if (!SDL_OpenURL(url.c_str())) runtime.vars["level_detail_status"] = "Could not open creator profile.";
+        }
         return SlimMenuExit::Continue;
     }
     if (command == "level_filter") {
@@ -2517,6 +2567,44 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
+    if (command == "save_backup" || command == "save_restore") {
+        if (!ctx.localBackup) return SlimMenuExit::Continue;
+        const bool restore = command == "save_restore";
+        const SDL_MessageBoxButtonData buttons[] = {
+            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+            {0, 1, restore ? "Restore" : "Create backup"}
+        };
+        SDL_MessageBoxData dialog{};
+        dialog.flags = SDL_MESSAGEBOX_WARNING;
+        dialog.window = ctx.win;
+        dialog.title = restore ? "Restore all saves?" : "Create encrypted backup?";
+        dialog.message = restore ? "This replaces all three save slots and protected achievements. Current online login is kept." :
+            "This replaces the previous local backup, if one exists. Keep a separate copy of older backups.";
+        dialog.numbuttons = 2; dialog.buttons = buttons;
+        int choice = 0;
+        if (!SDL_ShowMessageBox(&dialog, &choice) || choice != 1) return SlimMenuExit::Continue;
+        auto password = PromptSaveBackupPassword(ctx.win, ctx.ren, restore ? "Backup Password" : "Set Backup Password");
+        struct PasswordWiper { std::string& value; ~PasswordWiper() { if (!value.empty()) crypto_wipe(value.data(), value.size()); } } wipe{password};
+        if (password.empty()) return SlimMenuExit::Continue;
+        if (password.size() < 12) runtime.vars["last_save_action"] = "Password must be at least 12 bytes.";
+        else {
+            bool confirmed = true;
+            if (!restore) {
+                auto confirmation = PromptSaveBackupPassword(ctx.win, ctx.ren, "Confirm Backup Password");
+                PasswordWiper wipeConfirmation{confirmation};
+                confirmed = password == confirmation;
+            }
+            runtime.vars["last_save_action"] = confirmed ? ctx.localBackup(restore, password) : "Passwords do not match.";
+        }
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "backup_path") {
+        runtime.vars["last_save_action"] = SDL_SetClipboardText(ctx.localBackupPath.c_str()) ?
+            "Backup file path copied." : "Could not copy path.";
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
     if (command == "delete_save") {
         const int slot = parseSaveSlotArg(arg);
         std::error_code ec;
@@ -2643,6 +2731,8 @@ std::string PendingSlimMenu(const std::shared_ptr<SlimMenuSession>& session) {
 }
 
 SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
+    if (!ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) && ctx.showExperimentalFeatures)
+        *ctx.showExperimentalFeatures = false;
     if (Edition::lite) {
         if (ctx.showExperimentalFeatures) *ctx.showExperimentalFeatures = false;
         if (ctx.levelSelectEnabled) *ctx.levelSelectEnabled = false;
@@ -2686,6 +2776,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         ctx.session->menu.clear();
     }
     while (ctx.running && *ctx.running) {
+        if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, currentMenu)) currentMenu = "settingsextras";
         if (currentMenu != "settingsaccount") {
             stopAccountInput(runtime);
             runtime.accountForm.password.clear();
@@ -2722,7 +2813,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             }
         }
         menu.items.erase(std::remove_if(menu.items.begin(),menu.items.end(),[](const MenuItem& item){
-            return !AndroidRetirement::commandAllowed(item.command,item.arg);
+            return !AndroidRetirement::commandAllowed(item.command,item.arg) ||
+                !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION,item.command,item.arg);
         }),menu.items.end());
         if (Edition::lite) {
             menu.items.erase(std::remove_if(menu.items.begin(), menu.items.end(), [](const MenuItem& item) {
@@ -2843,7 +2935,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         runtime.onlineTotal = result.total;
                         runtime.vars["online_level_page"] = std::to_string(result.page);
                         runtime.onlineLevelsKey = onlinePageKey(runtime, ctx);
-                        runtime.vars["online_level_status"].clear();
+                        runtime.vars["online_level_status"] = result.maintenance ?
+                            "Main server under maintenance. Published levels are read-only." : "";
                     }
                 } catch (const std::exception& error) {
                     SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Online menu load failed: %s", error.what());
@@ -2895,6 +2988,18 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 it = runtime.pendingGets.erase(it);
             }
+            // All dismissal inputs follow the visible Back button's destination.
+            // Root menus and modal dialogs still close back to their caller.
+            auto navigateBack = [&]() -> SlimMenuExit {
+                if (menuNetworkBusy(runtime) || AndroidRetirement::gateLocked(currentMenu))
+                    return SlimMenuExit::Continue;
+                for (auto it = menu.items.rbegin(); it != menu.items.rend(); ++it) {
+                    if (it->type != MenuItem::Type::Button || it->label != "Back") continue;
+                    if (it->command == "menu" || it->command == "back")
+                        return execute(*it, runtime, ctx, currentMenu);
+                }
+                return SlimMenuExit::Back;
+            };
             const int exitIndex = buttonCount(menu);
             const int count = exitIndex + 1;
             selected = std::clamp(selected, 0, count - 1);
@@ -3122,7 +3227,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     }
                     if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
                         if (e.key.repeat) continue;
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     if (MenuItem* item = buttonAt(menu, selected); item && audioSliderValue(*item, ctx)) {
@@ -3162,7 +3269,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && runtime.waitingBind.empty()) {
                     const auto button = e.gbutton.button;
                     if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     const bool left = button == SDL_GAMEPAD_BUTTON_DPAD_LEFT;
@@ -3185,7 +3294,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID &&
                     pointer(e.button.x, e.button.y, false, x, y)) {
                     if (overExit(x, y)) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     auto track = menuScrollTrack(layout);
@@ -3227,8 +3338,11 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (exitTouchActive && (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) &&
                     e.tfinger.fingerID == exitFinger) {
                     exitTouchActive = false;
-                    if (e.type == SDL_EVENT_FINGER_UP && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
-                        overExit(x, y) && !menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                    if (e.type == SDL_EVENT_FINGER_UP && pointer(e.tfinger.x, e.tfinger.y, true, x, y) && overExit(x, y)) {
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
+                    }
                     continue;
                 }
                 if (e.type == SDL_EVENT_FINGER_DOWN && !touchActive && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
@@ -3261,7 +3375,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (activate >= 0) {
                     selected = activate;
                     if (activate == exitIndex) {
-                        if (!menuNetworkBusy(runtime) && !(AndroidRetirement::gateLocked(currentMenu))) return SlimMenuExit::Back;
+                        const std::string before = currentMenu;
+                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        if (currentMenu != before) goto next_menu;
                         continue;
                     }
                     if (MenuItem* item = buttonAt(menu, selected)) {
@@ -3274,7 +3390,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                             restoreArgument = item->arg;
                             restoreLabel = item->label;
                         }
-                        const SlimMenuExit exit = execute(*item, runtime, ctx, currentMenu);
+                        const SlimMenuExit exit = item->label == "Back" && (item->command == "menu" || item->command == "back") ?
+                            navigateBack() : execute(*item, runtime, ctx, currentMenu);
                         if (item->command == "account_login") {
                             selected = varIsTruthy("account_signed_in", runtime, ctx) ? 0 : 2;
                             inputBlockUntilTicks = SDL_GetTicks() + 250;

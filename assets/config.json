@@ -1,6 +1,6 @@
 {
-  "version": "3.0.0 Beta",
-  "version_id": 28,
+  "version": "3.0.0 RC1",
+  "version_id": 29,
   "update_channel": "stable",
   "movement": {
     "accel_in_water": 600.0,

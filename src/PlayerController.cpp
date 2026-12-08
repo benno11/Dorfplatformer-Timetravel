@@ -21,18 +21,10 @@ bool hitsDynamicSolid(float x, float y, int w, int h) {
     return false;
 }
 
-inline int wrapTileX(int x, int w) {
-    if (w <= 0) return x;
-    int v = x % w;
-    if (v < 0) v += w;
-    return v;
-}
-
-inline int wrapTileY(int y, int h) {
-    if (h <= 0) return y;
-    int v = y % h;
-    if (v < 0) v += h;
-    return v;
+inline int wrapTile(int coordinate, int size) {
+    if (size <= 0) return coordinate;
+    const int remainder = coordinate % size;
+    return remainder < 0 ? remainder + size : remainder;
 }
 }
 
@@ -44,8 +36,8 @@ void SetVerticalWrapCollision(bool enabled) {
     g_verticalWrapCollision = enabled;
 }
 
-static bool rectHitsActorSolid(const TileMap& map, float x, float y, int w, int h, bool boss) {
-    if (hitsDynamicSolid(x, y, w, h)) return true;
+template<class TilePredicate>
+static bool rectHitsTile(const TileMap& map, float x, float y, int w, int h, TilePredicate matches) {
     int t = map.tileSize;
     int left = (int)std::floor(x / t);
     int right = (int)std::floor((x + w - 1) / t);
@@ -53,12 +45,19 @@ static bool rectHitsActorSolid(const TileMap& map, float x, float y, int w, int 
     int bottom = (int)std::floor((y + h - 1) / t);
     for (int ty = top; ty <= bottom; ++ty) {
         for (int tx = left; tx <= right; ++tx) {
-            const int qx = g_horizontalWrapCollision ? wrapTileX(tx, map.w) : tx;
-            const int qy = g_verticalWrapCollision ? wrapTileY(ty, map.h) : ty;
-            if (boss ? map.getBossSolid(qx, qy) : map.getSolid(qx, qy)) return true;
+            const int qx = g_horizontalWrapCollision ? wrapTile(tx, map.w) : tx;
+            const int qy = g_verticalWrapCollision ? wrapTile(ty, map.h) : ty;
+            if (matches(qx, qy)) return true;
         }
     }
     return false;
+}
+
+static bool rectHitsActorSolid(const TileMap& map, float x, float y, int w, int h, bool boss) {
+    if (hitsDynamicSolid(x, y, w, h)) return true;
+    return rectHitsTile(map, x, y, w, h, [&](int tx, int ty) {
+        return boss ? map.getBossSolid(tx, ty) : map.getSolid(tx, ty);
+    });
 }
 
 bool RectHitsSolid(const TileMap& map, float x, float y, int w, int h) {
@@ -95,8 +94,8 @@ static float sweepSolidAxis(const TileMap& map, const Player& player, float dist
     const int y0=(int)std::floor((top+(!horizontal?std::min(0.0f,distance):0))/t);
     const int y1=(int)std::floor((bottom+(!horizontal?std::max(0.0f,distance):0))/t);
     for(int y=y0;y<=y1;++y) for(int x=x0;x<=x1;++x)
-        if(map.getSolid(g_horizontalWrapCollision?wrapTileX(x,map.w):x,
-                        g_verticalWrapCollision?wrapTileY(y,map.h):y)) obstacle(x*(float)t,y*(float)t,t,t);
+        if(map.getSolid(g_horizontalWrapCollision?wrapTile(x,map.w):x,
+                        g_verticalWrapCollision?wrapTile(y,map.h):y)) obstacle(x*(float)t,y*(float)t,t,t);
     if(g_dynamicSolids) for(const auto& r:*g_dynamicSolids) obstacle(r.x,r.y,r.w,r.h);
     return distance<0 ? -allowed : allowed;
 }
@@ -111,8 +110,8 @@ static bool rectHitsSemiSolidDown(const TileMap& map, float oldY, float newY, fl
 
     int ty = newBottom;
     for (int tx = left; tx <= right; ++tx) {
-        const int qx = g_horizontalWrapCollision ? wrapTileX(tx, map.w) : tx;
-        const int qy = g_verticalWrapCollision ? wrapTileY(ty, map.h) : ty;
+        const int qx = g_horizontalWrapCollision ? wrapTile(tx, map.w) : tx;
+        const int qy = g_verticalWrapCollision ? wrapTile(ty, map.h) : ty;
         if (!map.getSemiSolid(qx, qy)) continue;
         float tileTop = qy * t;
         float oldBottomY = oldY + h - 1;
@@ -123,19 +122,9 @@ static bool rectHitsSemiSolidDown(const TileMap& map, float oldY, float newY, fl
 }
 
 static bool rectHitsWater(const TileMap& map, float x, float y, int w, int h) {
-    int t = map.tileSize;
-    int left = (int)std::floor(x / t);
-    int right = (int)std::floor((x + w - 1) / t);
-    int top = (int)std::floor(y / t);
-    int bottom = (int)std::floor((y + h - 1) / t);
-    for (int ty = top; ty <= bottom; ++ty) {
-        for (int tx = left; tx <= right; ++tx) {
-            const int qx = g_horizontalWrapCollision ? wrapTileX(tx, map.w) : tx;
-            const int qy = g_verticalWrapCollision ? wrapTileY(ty, map.h) : ty;
-            if (map.getWater(qx, qy)) return true;
-        }
-    }
-    return false;
+    return rectHitsTile(map, x, y, w, h, [&](int tx, int ty) {
+        return map.getWater(tx, ty);
+    });
 }
 
 static bool rectHasGroundBelow(const TileMap& map, float x, float y, int w, int h) {
@@ -145,8 +134,8 @@ static bool rectHasGroundBelow(const TileMap& map, float x, float y, int w, int 
     int right = (int)std::floor((x + w - 1) / t);
     int footTile = (int)std::floor((y + h) / t);
     for (int tx = left; tx <= right; ++tx) {
-        const int qx = g_horizontalWrapCollision ? wrapTileX(tx, map.w) : tx;
-        const int qy = g_verticalWrapCollision ? wrapTileY(footTile, map.h) : footTile;
+        const int qx = g_horizontalWrapCollision ? wrapTile(tx, map.w) : tx;
+        const int qy = g_verticalWrapCollision ? wrapTile(footTile, map.h) : footTile;
         if (map.getSolid(qx, qy) || map.getSemiSolid(qx, qy)) return true;
     }
     return false;
@@ -161,12 +150,12 @@ static bool keyHeld(const bool* keys, SDL_Scancode sc) {
 static bool standingOnTile12(const TileMap& map, const Player& player) {
     if (map.tileSize <= 0 || map.w <= 0 || map.h <= 0) return false;
     int ty = (int)std::floor((player.y + player.h) / map.tileSize);
-    if (g_verticalWrapCollision) ty = wrapTileY(ty, map.h);
+    if (g_verticalWrapCollision) ty = wrapTile(ty, map.h);
     if (ty < 0 || ty >= map.h) return false;
     const int left = (int)std::floor(player.x / map.tileSize);
     const int right = (int)std::floor((player.x + player.w - 1) / map.tileSize);
     for (int tx = left; tx <= right; ++tx) {
-        const int qx = g_horizontalWrapCollision ? wrapTileX(tx, map.w) : tx;
+        const int qx = g_horizontalWrapCollision ? wrapTile(tx, map.w) : tx;
         if (qx < 0 || qx >= map.w) continue;
         const size_t index = (size_t)ty * map.w + qx;
         if (index < map.tileIds.size() && map.tileIds[index] == 12) return true;
@@ -185,8 +174,8 @@ static int touchingPushTileDirection(const TileMap& map, const Player& player) {
     int direction = 0;
     for (int ty = top; ty <= bottom; ++ty) {
         for (int tx = left; tx <= right; ++tx) {
-            const int qx = g_horizontalWrapCollision ? wrapTileX(tx, map.w) : tx;
-            const int qy = g_verticalWrapCollision ? wrapTileY(ty, map.h) : ty;
+            const int qx = g_horizontalWrapCollision ? wrapTile(tx, map.w) : tx;
+            const int qy = g_verticalWrapCollision ? wrapTile(ty, map.h) : ty;
             if (qx < 0 || qx >= map.w || qy < 0 || qy >= map.h) continue;
             const size_t index = (size_t)qy * map.w + qx;
             if (index >= map.tileIds.size()) continue;

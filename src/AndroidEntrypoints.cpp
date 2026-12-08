@@ -7,6 +7,7 @@
 
 #if defined(__ANDROID__)
 #include <jni.h>
+#include <SDL3/SDL_init.h>
 
 static std::atomic<bool> warningShown{false};
 

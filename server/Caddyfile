@@ -2,5 +2,25 @@
     request_body {
         max_size 2MB
     }
-    reverse_proxy game:8080
+    reverse_proxy game:8080 {
+        health_uri /health
+        health_interval 5s
+        health_timeout 2s
+        transport http {
+            dial_timeout 2s
+        }
+    }
+    handle_errors 502 503 504 {
+        @read method GET
+        handle @read {
+            reverse_proxy backup:8080 {
+                header_up -Authorization
+                header_up -Cookie
+            }
+        }
+        handle {
+            header Content-Type application/json
+            respond "{\"error\":{\"message\":\"The main server is under maintenance. Please try again later.\"},\"maintenance\":true}" 503
+        }
+    }
 }

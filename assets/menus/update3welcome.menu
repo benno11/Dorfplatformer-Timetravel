@@ -1,0 +1,56 @@
+cut 8 8
+center
+dialog 900 510
+title "Welcome to Update 3.0"
+text "WELCOME TO UPDATE 3.0"
+text "You have upgraded from an earlier installation. This overview covers changes since 2.3.2 (build 239) through the current 3.0 release candidate." wrap
+text "Scroll down to read the changes. A full chronological development log is available below. Your local save slots are retained." wrap
+text "GAMEPLAY AND CAMPAIGN"
+text "Campaign levels and Hardmode levels have been revised, including level-specific fixes and difficulty adjustments." wrap
+text "Custom levels no longer use the campaign life limit. World 6 time variants depend on saved area switches; the good ending requires all Worlds 1-5 switches." wrap
+text "Hardmode practice unlocks per world after both campaign buttons are activated. Activated buttons persist after death." wrap
+text "New and improved level triggers, directional and diagonal camera exclusion zones, invisible boss barriers and shared cycling block movement." wrap
+text "Improved floor and wall collision, swept movement, safe escape from wall embeds, moving-block crushing fixes, wrapped actor rendering and object alignment." wrap
+text "Updated springs, bumpers, shell and loose coin behavior, reward-box bounce, death animations, water effects and time-period completion tint." wrap
+text "Score payouts now use a shared coin-first tally with a steady 1,200 points per second, paced sound effects and overflow protection." wrap
+text "MENUS AND CONTROLS"
+text "Rebuilt title, pause, settings and level menus using the Slim UI menu scripts, textured controls, animated buttons and docked layout." wrap
+text "New settings sidebar, working parent Back navigation across keyboard, controller and touchscreen, and responsive scrolling columns." wrap
+text "Copyable About information, build identity, SDL revision, hardware details, sandbox version and updater progress." wrap
+text "New pause audio sliders, smooth slider animation, independent gameplay and rendering FPS caps, native text resolution, screen scaling and mobile safe-area controls." wrap
+text "Debug free-camera panning and improved debug overlay scaling; mobile debug camera controls are supported in applicable builds." wrap
+text "LEVEL EDITOR AND GRAPHICS"
+text "Textured editor with brushes, adjustable brush sizes, autosave, object settings, versioned parameter triggers, layers and Save and Play." wrap
+text "Touch handling, panning, palette scrolling and high-density pointer alignment improved; editor music is silenced." wrap
+text "New solid autotiles 100-103, expanded terrain variations from original compact quarter tiles, grass-to-wall transitions, improved slope joins and inside corners." wrap
+text "Repaired tile seams and atlas sampling, corrected legacy object positions and verified level-upgrade corruption; automatic repair and atomic decoded-level publishing." wrap
+text "Improved water compositing and internal joins, background parallax sizing and speed, native-resolution rendering and viewport wrap alignment." wrap
+text "SAVES, ACHIEVEMENTS AND SECURITY"
+text "Global achievements, compact toast notifications, achievement requirements and persistent campaign coin tracking. Coin boxes count as five coins." wrap
+text "Three save slots use compact four-byte saves with legacy conversion. Protected achievements and account data use device-bound encryption and signatures." wrap
+text "New local password-encrypted backup and restore for all save slots and protected achievements. Online login tokens stay on the device." wrap
+text "Process sandbox, checked pointer interfaces, signed Windows EXE/DLL pairs, build integrity checks and sandbox-owned update checks." wrap
+text "iOS device keys persist across updates; background suspension, durable quick-resume snapshots, spawn-lock restoration and protected-save handling were improved." wrap
+text "ONLINE LEVELS AND ACCOUNTS"
+text "Self-hosted level service and account migration; old accounts do not transfer, but local saves and levels remain." wrap
+text "Online level search by name, ID, creator and difficulty, paginated results, creator profiles and published-level statistics." wrap
+text "Permanent database-backed download links survive server restarts, renames and reuploads; deleting a level invalidates the link." wrap
+text "Maintenance fallback serves read-only published levels when the primary service is unavailable. Accounts, uploads and voting are disabled during maintenance." wrap
+text "Project 3D maze sign-in support with a persisted signing key; version compatibility and moderation controls remain server-side." wrap
+text "AUDIO AND PERFORMANCE"
+text "File-backed streaming music and sound effects, pause fade-out and resume fade-in, audible interface feedback during pause, and iOS background audio mixing." wrap
+text "Faster Windows launcher version discovery, cleaner shared tile rendering, collision helpers and SDL driver discovery; improved completion processing." wrap
+text "Improved native-resolution UI rendering, terrain batching and platform compatibility. Individual fixes are listed in the full development history." wrap
+text "UPDATES, MODS AND PLATFORMS"
+text "Full and Lite editions, separate icons and packages. Lite limits worlds, scores, online content, mods and some achievements." wrap
+text "Native mod API and SDK, mod manager, Android ZIP imports, example Auto Hop package, menu and gameplay extensions, restart, icons and logging." wrap
+text "Experimental character customization, hair simulation, attributes, textures and imports were developed during 3.0 alpha/beta. Release and RC builds disable and hide these experiments." wrap
+text "Stable, prerelease and nightly channels, manual release selection, updated Windows launcher and updater artwork, architecture-specific Android packages and SideStore sources." wrap
+text "Windows installer rebuild and signature validation; Linux releases target glibc 2.31 with compatible dependencies; iOS packaging, Retina, audio and HTTPS trust fixes." wrap
+text "Android support retirement notices and staged restrictions are included: offline confirmation from January 2027, February warning, and March end-of-support gate." wrap
+text "Some features depend on platform, edition, build type, or updated server deployment." wrap
+text "DEVELOPMENT HISTORY"
+text "All 276 commit subjects between 2.3.2 build 239 and the pre-welcome 3.0 RC branch are included in four local history pages, including intermediate fixes and reversions. Some older commits have abbreviated subjects." wrap
+button "Full development history" menu update3history1
+snap center bottom
+button "Back" back

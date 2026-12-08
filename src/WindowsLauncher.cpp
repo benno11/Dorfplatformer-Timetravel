@@ -2,9 +2,9 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include "WindowsMenuSkin.h"
+#include "LauncherVersions.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -21,12 +21,7 @@ constexpr int kControlSetDefault = 1003;
 constexpr int kControlCancel = 1004;
 constexpr int kControlHeader = 1005;
 
-struct InstalledVersion {
-    std::string id;
-    std::string version;
-    std::filesystem::path dir;
-    std::filesystem::path gameExe;
-};
+using LauncherVersions::InstalledVersion;
 
 std::wstring quoteWindowsArg(const std::wstring& value) {
     std::wstring out = L"\"";
@@ -142,52 +137,8 @@ std::string readInstalledVersionLabel(const std::filesystem::path& versionDir) {
     return version;
 }
 
-bool tryParseVersionId(const std::string& text, long long& outValue) {
-    if (text.empty()) return false;
-    char* endPtr = nullptr;
-    const long long parsed = std::strtoll(text.c_str(), &endPtr, 10);
-    if (!endPtr || *endPtr != '\0') return false;
-    outValue = parsed;
-    return true;
-}
-
-int compareVersionIds(const std::string& a, const std::string& b) {
-    long long ai = 0;
-    long long bi = 0;
-    const bool aNumeric = tryParseVersionId(a, ai);
-    const bool bNumeric = tryParseVersionId(b, bi);
-    if (aNumeric && bNumeric) {
-        if (ai < bi) return -1;
-        if (ai > bi) return 1;
-        return 0;
-    }
-    return _stricmp(a.c_str(), b.c_str());
-}
-
-std::vector<InstalledVersion> listInstalledVersions(const std::filesystem::path& rootDir) {
-    std::vector<InstalledVersion> versions;
-    const std::filesystem::path versionsDir = rootDir / "versions";
-    if (!std::filesystem::exists(versionsDir)) return versions;
-
-    for (const auto& entry : std::filesystem::directory_iterator(versionsDir)) {
-        if (!entry.is_directory()) continue;
-        InstalledVersion version;
-        version.id = entry.path().filename().string();
-        version.dir = entry.path();
-        version.gameExe = version.dir / "platformer.exe";
-        if (version.id.empty() || !std::filesystem::exists(version.gameExe)) continue;
-        version.version = readInstalledVersionLabel(version.dir);
-        versions.push_back(version);
-    }
-
-    std::sort(versions.begin(), versions.end(), [](const InstalledVersion& a, const InstalledVersion& b) {
-        return compareVersionIds(a.id, b.id) > 0;
-    });
-    return versions;
-}
-
 std::string findHighestInstalledVersionId(const std::filesystem::path& rootDir) {
-    const std::vector<InstalledVersion> versions = listInstalledVersions(rootDir);
+    const auto versions = LauncherVersions::scan(rootDir);
     return versions.empty() ? std::string() : versions.front().id;
 }
 
@@ -362,6 +313,7 @@ LRESULT CALLBACK pickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             SendMessageW(GetDlgItem(hwnd, id), WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         int defaultIndex = 0;
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         if (state && state->versions) {
             for (int i = 0; i < (int)state->versions->size(); ++i) {
                 const InstalledVersion& version = (*state->versions)[i];
@@ -371,6 +323,8 @@ LRESULT CALLBACK pickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             }
         }
         SendMessageW(list, LB_SETCURSEL, defaultIndex, 0);
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(list, nullptr, TRUE);
         updatePickerButtons(hwnd);
         layoutPicker(hwnd);
         return 0;
@@ -483,13 +437,6 @@ std::string pickInstalledVersionId(const std::filesystem::path& rootDir,
     return versions[state.selected].id;
 }
 
-const InstalledVersion* findInstalledVersion(const std::vector<InstalledVersion>& versions, const std::string& versionId) {
-    for (const InstalledVersion& version : versions) {
-        if (version.id == versionId) return &version;
-    }
-    return nullptr;
-}
-
 bool launchTrayOnly(const std::filesystem::path& rootDir) {
     HANDLE existingMutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\DFNewTrayAppMutex");
     if (existingMutex) {
@@ -568,30 +515,46 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return launchTrayOnly(rootDir) ? 0 : 1;
     }
 
-    const std::vector<InstalledVersion> installedVersions = listInstalledVersions(rootDir);
-    if (installedVersions.empty()) {
-        if (argv) LocalFree(argv);
-        showError(L"No installed game version was found.");
-        return 1;
-    }
-
-    std::string versionId = requestedVersionId;
-    if (findInstalledVersion(installedVersions, versionId) == nullptr) {
-        versionId = readCurrentVersionId(rootDir);
-    }
-    if (findInstalledVersion(installedVersions, versionId) == nullptr) {
-        versionId = installedVersions.front().id;
-    }
-    if (forcePicker || requestedVersionId.empty()) {
-        const std::string pickedVersionId = pickInstalledVersionId(rootDir, installedVersions, versionId);
-        if (pickedVersionId.empty()) {
-            if (argv) LocalFree(argv);
-            return 0;
+    const bool showPicker = forcePicker || requestedVersionId.empty();
+    // Direct launches do not need a directory scan, sorting or display metadata.
+    std::optional<InstalledVersion> directVersion;
+    if (!showPicker && LauncherVersions::numeric(requestedVersionId)) {
+        directVersion = LauncherVersions::findNumeric(rootDir, requestedVersionId);
+        if (!directVersion) {
+            directVersion = LauncherVersions::findNumeric(rootDir, readCurrentVersionId(rootDir));
         }
-        versionId = pickedVersionId;
     }
 
-    const InstalledVersion* selectedVersion = findInstalledVersion(installedVersions, versionId);
+    std::vector<InstalledVersion> installedVersions;
+    const InstalledVersion* selectedVersion = directVersion ? &*directVersion : nullptr;
+    if (!selectedVersion) {
+        installedVersions = LauncherVersions::scan(rootDir);
+        if (installedVersions.empty()) {
+            if (argv) LocalFree(argv);
+            showError(L"No installed game version was found.");
+            return 1;
+        }
+
+        std::string versionId = requestedVersionId;
+        if (!LauncherVersions::find(installedVersions, versionId)) {
+            versionId = readCurrentVersionId(rootDir);
+        }
+        if (!LauncherVersions::find(installedVersions, versionId)) {
+            versionId = installedVersions.front().id;
+        }
+        if (showPicker) {
+            // Config files are only used for labels in the visible picker.
+            for (auto& version : installedVersions) {
+                version.version = readInstalledVersionLabel(version.dir);
+            }
+            versionId = pickInstalledVersionId(rootDir, installedVersions, versionId);
+            if (versionId.empty()) {
+                if (argv) LocalFree(argv);
+                return 0;
+            }
+        }
+        selectedVersion = LauncherVersions::find(installedVersions, versionId);
+    }
     if (!selectedVersion) {
         if (argv) LocalFree(argv);
         showError(L"The selected game version is no longer installed.");
@@ -600,14 +563,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     const std::filesystem::path gameDir = selectedVersion->dir;
     const std::filesystem::path gameExe = selectedVersion->gameExe;
-    if (!std::filesystem::exists(gameExe)) {
+    if (!LauncherVersions::executableExists(gameExe)) {
         std::wstring msg = L"The selected game version could not be launched:\n\n" + gameExe.wstring();
         if (argv) LocalFree(argv);
         showError(msg);
         return 1;
     }
 
-    launchTrayHelperIfNeeded(rootDir, versionId);
+    launchTrayHelperIfNeeded(rootDir, selectedVersion->id);
 
     std::wstring cmdLine = quoteWindowsArg(gameExe.wstring());
     for (const std::wstring& arg : gameArgs) {

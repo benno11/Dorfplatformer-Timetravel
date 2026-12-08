@@ -105,6 +105,8 @@
 #include "BackgroundCamera.h"
 #include "CrashReporter.h"
 #include "SecretSave.h"
+#include "LocalSaveBackup.h"
+#include "UpdateWelcome.h"
 #include "GameSandbox.h"
 #include "SandboxUpdates.h"
 #include "SandboxPointers.h"
@@ -115,6 +117,7 @@
 #include "UiScale.h"
 #include "World3PatternBackground.h"
 #include "BuildInfo.h"
+#include "ExperimentPolicy.h"
 #include "UpdateManifest.h"
 
 namespace {
@@ -322,45 +325,35 @@ int RunGameApp(int argc, char** argv) {
         const char* videoDriver; // nullptr means keep current env
         Uint32 flags;
     };
-    auto hasVideoDriver = [](const char* name) -> bool {
-        const int n = SDL_GetNumVideoDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetVideoDriver(i);
-            if (d && std::strcmp(d, name) == 0) return true;
+    auto hasDriver = [](const char* name, int count, auto getDriver) {
+        for (int i = 0; i < count; ++i) {
+            const char* driver = getDriver(i);
+            if (driver && std::strcmp(driver, name) == 0) return true;
         }
         return false;
     };
-    auto hasAudioDriver = [](const char* name) -> bool {
-        const int n = SDL_GetNumAudioDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetAudioDriver(i);
-            if (d && std::strcmp(d, name) == 0) return true;
-        }
-        return false;
-    };
-    auto listVideoDrivers = []() -> std::string {
+    auto listDrivers = [](int count, auto getDriver) -> std::string {
         std::string out;
-        const int n = SDL_GetNumVideoDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetVideoDriver(i);
-            if (!d) continue;
+        for (int i = 0; i < count; ++i) {
+            const char* driver = getDriver(i);
+            if (!driver) continue;
             if (!out.empty()) out += ", ";
-            out += d;
+            out += driver;
         }
         if (out.empty()) out = "<none>";
         return out;
     };
-    auto listAudioDrivers = []() -> std::string {
-        std::string out;
-        const int n = SDL_GetNumAudioDrivers();
-        for (int i = 0; i < n; ++i) {
-            const char* d = SDL_GetAudioDriver(i);
-            if (!d) continue;
-            if (!out.empty()) out += ", ";
-            out += d;
-        }
-        if (out.empty()) out = "<none>";
-        return out;
+    auto hasVideoDriver = [&](const char* name) {
+        return hasDriver(name, SDL_GetNumVideoDrivers(), SDL_GetVideoDriver);
+    };
+    auto hasAudioDriver = [&](const char* name) {
+        return hasDriver(name, SDL_GetNumAudioDrivers(), SDL_GetAudioDriver);
+    };
+    auto listVideoDrivers = [&]() {
+        return listDrivers(SDL_GetNumVideoDrivers(), SDL_GetVideoDriver);
+    };
+    auto listAudioDrivers = [&]() {
+        return listDrivers(SDL_GetNumAudioDrivers(), SDL_GetAudioDriver);
     };
     auto listConnectedGamepads = []() -> std::string {
         int count = 0;
@@ -1751,6 +1744,34 @@ int RunGameApp(int argc, char** argv) {
             "Achievements and account changes cannot be saved until this is resolved.", nullptr);
     };
     bool serverSwapNoticeShown = false;
+    UpdateWelcome::State welcome3State = UpdateWelcome::State::Unknown;
+    // Inspect existing user data before creating settings or a new protected save.
+    // The bundled settings template is not proof of a prior installation.
+    bool priorInstall = false;
+    for (const auto& path : {std::filesystem::path(clientSettingsPath), std::filesystem::path(localClientSettingsPath)}) {
+        try {
+            if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path))) continue;
+            const auto prior = nlohmann::json::parse(ReadTextFile(path.string()));
+            if (!prior.is_object()) continue;
+            if (prior.contains("build_uuid") && prior["build_uuid"].is_string() &&
+                !prior["build_uuid"].get_ref<const std::string&>().empty()) priorInstall = true;
+            if (prior.contains("welcome_3_state") && prior["welcome_3_state"].is_string()) {
+                const auto state = UpdateWelcome::decode(prior["welcome_3_state"].get_ref<const std::string&>());
+                if (welcome3State == UpdateWelcome::State::Unknown) welcome3State = state;
+            }
+        } catch (...) {}
+    }
+    const auto existingUserFile = [](const std::filesystem::path& path) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec));
+    };
+    for (int i = 0; i < kSaveSlotCount; ++i)
+        priorInstall = priorInstall || existingUserFile(GameSaveSlotPath(i));
+    priorInstall = priorInstall || existingUserFile(std::filesystem::path(appSaveRootPath) / "savedata_secret") ||
+        existingUserFile(std::filesystem::path(appSaveRootPath) / "progression.json") ||
+        existingUserFile(saveGameRootPath / "hardmode_run.json");
+    welcome3State = UpdateWelcome::initial(PLATFORMER_CLIENT_VERSION, welcome3State, priorInstall);
+    bool showWelcome3 = UpdateWelcome::shouldShow(PLATFORMER_CLIENT_VERSION, welcome3State);
     std::string logcatStatus;
     auto applyLoggingSettings = [&]() {
         gameLog.setEnabled(enableGameLog);
@@ -1832,6 +1853,7 @@ int RunGameApp(int argc, char** argv) {
         j["logging"] = {{"game_log_enabled", enableGameLog}, {"save_logcat_to_file", saveLogcatToFile}};
         j["custom_character"] = CharacterCreator::save(characterAppearance);
         j["build_uuid"] = buildUuid;
+        if (welcome3State != UpdateWelcome::State::Unknown) j["welcome_3_state"] = UpdateWelcome::encode(welcome3State);
         const bool savedFullscreen = PLATFORMER_MOBILE ? true : fullscreen;
         nlohmann::json settings;
         settings["ui"] = {
@@ -1874,7 +1896,7 @@ int RunGameApp(int argc, char** argv) {
         settings["gameplay"] = {
             {"power_management", powerManagementEnabled},
             {"low_power_mode", lowPowerModeEnabled},
-            {"show_experimental_features", showExperimentalFeatures},
+            {"show_experimental_features", ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures)},
             {"level_select_enabled", levelSelectEnabled},
             {"debug_mode_enabled", debugModeEnabled},
             {"fast_travel_delay", fastTravelChangeDelay},
@@ -1910,7 +1932,7 @@ int RunGameApp(int argc, char** argv) {
         j["hide_unknown_object_types"] = defaultHideUnknownObjectTypes;
         j["power_management"] = powerManagementEnabled;
         j["low_power_mode"] = lowPowerModeEnabled;
-        j["show_experimental_features"] = showExperimentalFeatures;
+        j["show_experimental_features"] = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures);
         j["level_select_enabled"] = levelSelectEnabled;
         j["debug_mode_enabled"] = debugModeEnabled;
         j["menu_music_enabled"] = menuMusicEnabled;
@@ -2066,7 +2088,7 @@ int RunGameApp(int argc, char** argv) {
                     if (g.contains("power_management") && g["power_management"].is_boolean()) powerManagementEnabled = g["power_management"].get<bool>();
                     if (g.contains("low_power_mode") && g["low_power_mode"].is_boolean()) lowPowerModeEnabled = g["low_power_mode"].get<bool>();
                     if (g.contains("show_experimental_features") && g["show_experimental_features"].is_boolean()) {
-                        showExperimentalFeatures = g["show_experimental_features"].get<bool>();
+                        showExperimentalFeatures = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, g["show_experimental_features"].get<bool>());
                     }
                     if (g.contains("level_select_enabled") && g["level_select_enabled"].is_boolean()) {
                         levelSelectEnabled = g["level_select_enabled"].get<bool>();
@@ -2125,7 +2147,7 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("power_management") && j["power_management"].is_boolean()) powerManagementEnabled = j["power_management"].get<bool>();
             if (j.contains("low_power_mode") && j["low_power_mode"].is_boolean()) lowPowerModeEnabled = j["low_power_mode"].get<bool>();
             if (j.contains("show_experimental_features") && j["show_experimental_features"].is_boolean()) {
-                showExperimentalFeatures = j["show_experimental_features"].get<bool>();
+                showExperimentalFeatures = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, j["show_experimental_features"].get<bool>());
             }
             if (j.contains("level_select_enabled") && j["level_select_enabled"].is_boolean()) {
                 levelSelectEnabled = j["level_select_enabled"].get<bool>();
@@ -2226,6 +2248,8 @@ int RunGameApp(int argc, char** argv) {
         levelServerAccountUsername.clear();
         saveClientSettings();
     }
+    // The compiled release identity, not editable client settings, controls experiments.
+    if (!ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) showExperimentalFeatures = false;
     if (Edition::lite) {
         levelSelectEnabled = false;
         showExperimentalFeatures = false;
@@ -2596,6 +2620,34 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.campaignCoinCatalog = &campaignCoinCatalog;
     MigrateLegacyGameProgression(activeSaveSlotIndex);
     GameProgression progression = LoadGameProgression(activeSaveSlotIndex);
+    const auto localBackupPath = std::filesystem::path(appSaveRootPath) / "backups" / "game.dfbackup";
+    frontendCtx.localBackupPath = localBackupPath.u8string();
+    frontendCtx.localBackup = [&](bool restore, const std::string& password) -> std::string {
+        if (!privateDataInitialized) return "Protected save unavailable. Unlock the device and retry.";
+        const LocalSaveBackup::Slots slots{GameSaveSlotPath(0), GameSaveSlotPath(1), GameSaveSlotPath(2)};
+        LocalSaveBackup::Json archive, current;
+        if (!restore) {
+            if (!savePrivateData() || secretSave.load(current) != SecretData::Store::Result::Loaded)
+                return "Could not authenticate protected save; backup cancelled.";
+            if (!LocalSaveBackup::capture(slots, current, Edition::storageName, archive) ||
+                !LocalSaveBackup::write(localBackupPath, archive, password))
+                return "Backup failed. Previous backup preserved.";
+            return "Encrypted backup saved to backups/game.dfbackup.";
+        }
+        if (!LocalSaveBackup::read(localBackupPath, password, archive))
+            return "Could not decrypt backup. Check password and file.";
+        if (!LocalSaveBackup::valid(archive, Edition::storageName))
+            return "Invalid backup or wrong game edition.";
+        if (secretSave.load(current) != SecretData::Store::Result::Loaded)
+            return "Current protected save unavailable; no slots changed.";
+        std::string error;
+        if (!LocalSaveBackup::restore(slots, secretSave, current, archive, Edition::storageName, error)) return error;
+        (void)loadPrivateData();
+        pendingAchievementSave.saved();
+        progression = LoadGameProgression(activeSaveSlotIndex);
+        IosQuickResume::Store(appSaveRootPath, Edition::storageName).clear();
+        return "Backup restored. All three slots and protected achievements restored.";
+    };
     frontendCtx.progression = &progression;
     frontendCtx.win = win;
     frontendCtx.ren = ren;
@@ -2653,6 +2705,12 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.applyAudioVolumes = applyAudioVolumes;
     frontendCtx.applyMenuMusicToggle = applyMenuMusicToggle;
     frontendCtx.saveClientSettings = saveClientSettings;
+    frontendCtx.showWelcome3 = &showWelcome3;
+    frontendCtx.dismissWelcome3 = [&]() {
+        showWelcome3 = false;
+        welcome3State = UpdateWelcome::State::Done;
+        saveClientSettings();
+    };
 #if !defined(_WIN32)
     SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
 #endif
@@ -2790,6 +2848,8 @@ int RunGameApp(int argc, char** argv) {
     std::function<bool()> saveGameToDisk;
     IosQuickResume::Store quickResume(appSaveRootPath, Edition::storageName);
     auto pendingQuickResume = PLATFORMER_IOS && privateDataInitialized ? quickResume.load() : std::optional<nlohmann::json>{};
+    // An iOS restored gameplay session normally skips the frontend entirely.
+    if (running && showWelcome3 && pendingQuickResume) (void)runFrontendMenu(frontendCtx, false, true);
     while (running) {
         if (pendingQuickResume) {
             const auto path = pendingQuickResume->at("snapshot").at("level_path").get<std::string>();
@@ -2902,19 +2962,14 @@ int RunGameApp(int argc, char** argv) {
         };
         int livesCount = 5;
         int scoreCount = 0;
-        ScoreSystem::PayoutAnimation scorePayout;
+        ScoreSystem::CompletionTally completionTally;
         bool levelCompleteActive = false;
         bool levelCompleteCounting = false;
         std::string levelCompleteNextPath;
         int levelCompleteAudioChannel = -1;
         int levelCompleteAreaId = 0;
-        int levelCompleteCoinBonus = 0;
-        int levelCompleteTimeScore = 0;
-        int levelCompleteAccountedScore = 0;
         int levelCompleteSnapshotSeconds = 0;
         float levelCompleteUiLerp = 0.0f;
-        bool levelCompleteFlag = false;         // set this to trigger level completion programmatically
-        Uint32 nextLevelCompleteFlagCheckTicks = 0u; // 8 Hz poll timer
         struct WaterParticle {
             float x = 0.0f;
             float y = 0.0f;
@@ -3427,13 +3482,9 @@ int RunGameApp(int argc, char** argv) {
             levelCompleteNextPath.clear();
             levelCompleteAudioChannel = -1;
             levelCompleteAreaId = 0;
-            levelCompleteCoinBonus = 0;
-            levelCompleteTimeScore = 0;
-            levelCompleteAccountedScore = 0;
+            completionTally = {};
             levelCompleteSnapshotSeconds = 0;
             levelCompleteUiLerp = 0.0f;
-            levelCompleteFlag = false;
-            nextLevelCompleteFlagCheckTicks = 0u;
             levelCompleteCameraLocked = false;
             levelCompleteCameraX = 0.0f;
             levelCompleteCameraY = 0.0f;
@@ -3500,8 +3551,8 @@ int RunGameApp(int argc, char** argv) {
             if (showIntroCard) playSceneIntroCard();
         };
         auto startLevelCompleteSequence = [&]() {
-            if (PLATFORMER_IOS) quickResume.clear();
             if (levelCompleteActive) return;
+            if (PLATFORMER_IOS) quickResume.clear();
             player.slideTime = 0.0f;
             levelCompleteActive = true;
             if (progression.recordCompletion(levelManager.levelPath(), levelManager.worldId(),
@@ -3536,20 +3587,10 @@ int RunGameApp(int argc, char** argv) {
             levelCompleteNextPath = allowNextLevelProgression ? levelManager.nextLevelPath() : "";
             levelCompleteAreaId = levelManager.levelPartId();
             levelCompleteSnapshotSeconds = (int)levelTimerSeconds;
-            levelCompleteCoinBonus = 0;
-            levelCompleteTimeScore = 0;
+            completionTally = {};
             if (Edition::scoresEnabled) {
-                levelCompleteCoinBonus = (int)std::min<long long>(std::numeric_limits<int>::max(),
-                    std::max(0LL, (long long)levelManager.coinCount()) * 10);
-                const int elapsedMinutes = (int)std::floor(levelTimerSeconds / 60.0f);
-                if (elapsedMinutes <= 3) {
-                    int denom = 1;
-                    for (int i = 0; i < elapsedMinutes; ++i) denom *= 5;
-                    levelCompleteTimeScore = 10000 / std::max(1, denom);
-                }
-                scorePayout.reset();
+                completionTally.start(levelManager.coinCount(), levelTimerSeconds);
             }
-            levelCompleteAccountedScore = 0;
             if (audio.isReady()) {
                 audio.haltMusic();
                 levelCompleteAudioChannel = audio.playVictorySfx();
@@ -4777,7 +4818,7 @@ int RunGameApp(int argc, char** argv) {
                 debugFreeCamera.active=false;
                 exclusionCamera.reset();
             }
-            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, showExperimentalFeatures);
+            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures));
             if (updateDue && !paused) spikeImpact.remaining = std::max(0.0f, spikeImpact.remaining - dt);
             if (updateDue && !paused) {
                 for (auto it = bumperImpacts.begin(); it != bumperImpacts.end();) {
@@ -5007,7 +5048,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
             if (updateDue && levelCompleteActive && !lowPowerSuspendActive && levelCompleteCounting && !paused) {
-                if (levelCompleteCoinBonus <= 0 && levelCompleteTimeScore <= 0) {
+                if (completionTally.finished()) {
                     if (!levelCompleteNextPath.empty()) {
                         const int completedWorldId = levelManager.worldId();
                         const bool campaignCompletion = IsCampaignLevelPath(levelManager.levelPath()) && !hardmodePractice && !hardmodeRun;
@@ -5484,6 +5525,8 @@ int RunGameApp(int argc, char** argv) {
             auto settingsCtx = frontendCtx;
             settingsCtx.gameTarget = gameTarget;
             settingsCtx.menuSession.reset();
+            // Restoring while a live level is paused could overwrite restored slots.
+            settingsCtx.localBackup = {};
             const auto result = runFrontendMenu(settingsCtx, true);
             if (result == FrontendAction::Quit) { running = false; continue; }
             saveClientSettings();
@@ -5529,18 +5572,6 @@ int RunGameApp(int argc, char** argv) {
             }
         }
         computeTouchButtons();
-
-        // Level-complete flag: polled 8 times per second (every 125 ms).
-        {
-            const Uint32 flagNow = SDL_GetTicks();
-            if (flagNow >= nextLevelCompleteFlagCheckTicks) {
-                nextLevelCompleteFlagCheckTicks = flagNow + 125u;
-                if (levelCompleteFlag && !levelCompleteActive) {
-                    levelCompleteFlag = false;
-                    startLevelCompleteSequence();
-                }
-            }
-        }
 
         if(updateDue) {
         if (deathSequenceActive && !paused) {
@@ -7587,7 +7618,7 @@ int RunGameApp(int argc, char** argv) {
         RENDER_ONLY:
         if (paused || !mainWindowFocused) hairMouse.release(characterParts);
         if (updateDue && !paused) {
-            if (showExperimentalFeatures && characterAppearance.enabled) {
+            if (ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled) {
                 const bool hairSliding = player.slideTime > 0.0f;
                 const float hairHeight = hairSliding ? std::max(1.0f, std::round(player.h * 0.65f)) : (float)player.h;
                 const CharacterCreator::HairPhysics::Box hairPlayer{player.x, player.y + player.h - hairHeight, (float)player.w, hairHeight};
@@ -7619,29 +7650,12 @@ int RunGameApp(int argc, char** argv) {
         }
 
         const Uint64 renderFrameStartedNs=SDL_GetTicksNS();
-        // Award score once per displayed frame, after the render-throttle gate.
-        // Simulation-only ticks must not silently consume the visible tally.
-        {
-            const Uint64 scoreFrameTicksNs = SDL_GetTicksNS();
-            const double scoreFrameSeconds = (double)(scoreFrameTicksNs - lastScoreFrameTicksNs) / 1000000000.0;
-            lastScoreFrameTicksNs = scoreFrameTicksNs;
-            if (levelCompleteActive && !lowPowerSuspendActive && levelCompleteCounting && !paused) {
-                if (Edition::scoresEnabled) {
-                    // Coin and time bonuses share one real-time payout budget.
-                    const int pending = (int)std::min<long long>(std::numeric_limits<int>::max(),
-                        (long long)levelCompleteCoinBonus + levelCompleteTimeScore);
-                    const auto payout = scorePayout.advance(pending, scoreFrameSeconds);
-                    int payoutBudget = payout.points;
-                    const int coinStep = std::min(levelCompleteCoinBonus, payoutBudget);
-                    levelCompleteCoinBonus -= coinStep;
-                    payoutBudget -= coinStep;
-                    const int timeStep = std::min(levelCompleteTimeScore, payoutBudget);
-                    levelCompleteTimeScore -= timeStep;
-                    const int awarded = ScoreSystem::addPoints(scoreCount, coinStep + timeStep);
-                    levelCompleteAccountedScore += awarded;
-                    if (awarded > 0 && payout.playSound) audio.playCoinSfx();
-                }
-            }
+        // Award only on displayed frames, never on simulation-only ticks.
+        const double scoreFrameSeconds = static_cast<double>(renderFrameStartedNs - lastScoreFrameTicksNs) / 1000000000.0;
+        lastScoreFrameTicksNs = renderFrameStartedNs;
+        if (Edition::scoresEnabled && levelCompleteActive && levelCompleteCounting &&
+            !lowPowerSuspendActive && !paused && !completionTally.finished()) {
+            if (completionTally.advance(scoreCount, scoreFrameSeconds)) audio.playCoinSfx();
         }
 
         const bool renderWrapX = gameplayWrapX;
@@ -8463,7 +8477,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
 
-            const bool useCustomCharacter = showExperimentalFeatures && characterAppearance.enabled;
+            const bool useCustomCharacter = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled;
             if (useCustomCharacter || (playerTex && renderFramePtr)) {
                 Uint8 playerAlpha = 255;
                 if (!deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f)) {
@@ -8979,9 +8993,9 @@ int RunGameApp(int argc, char** argv) {
                 const int bonusScale = 4;
                 const int bonusLineGap = 36;
                 const int bonusStartY = centerY - 100;
-                const std::string bonusLine1 = std::string("COIN BONUS: ") + std::to_string(levelCompleteCoinBonus);
-                const std::string bonusLine2 = std::string("TIME BONUS: ") + std::to_string(levelCompleteTimeScore);
-                const std::string bonusLine3 = std::string("TOTAL SCORE: ") + std::to_string(levelCompleteAccountedScore);
+                const std::string bonusLine1 = std::string("COIN BONUS: ") + std::to_string(completionTally.remainingCoins());
+                const std::string bonusLine2 = std::string("TIME BONUS: ") + std::to_string(completionTally.remainingTime());
+                const std::string bonusLine3 = std::string("TOTAL SCORE: ") + std::to_string(completionTally.totalAwarded());
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine1) / 2 + completeSlideInXForY(bonusStartY), bonusStartY, bonusScale, bonusLine1);
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine2) / 2 + completeSlideInXForY(bonusStartY + bonusLineGap), bonusStartY + bonusLineGap, bonusScale, bonusLine2);
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine3) / 2 + completeSlideInXForY(bonusStartY + bonusLineGap * 2), bonusStartY + bonusLineGap * 2, bonusScale, bonusLine3);
