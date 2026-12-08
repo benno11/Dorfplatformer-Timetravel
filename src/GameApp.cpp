@@ -2892,19 +2892,14 @@ int RunGameApp(int argc, char** argv) {
         };
         int livesCount = 5;
         int scoreCount = 0;
-        ScoreSystem::PayoutAnimation scorePayout;
+        ScoreSystem::CompletionTally completionTally;
         bool levelCompleteActive = false;
         bool levelCompleteCounting = false;
         std::string levelCompleteNextPath;
         int levelCompleteAudioChannel = -1;
         int levelCompleteAreaId = 0;
-        int levelCompleteCoinBonus = 0;
-        int levelCompleteTimeScore = 0;
-        int levelCompleteAccountedScore = 0;
         int levelCompleteSnapshotSeconds = 0;
         float levelCompleteUiLerp = 0.0f;
-        bool levelCompleteFlag = false;         // set this to trigger level completion programmatically
-        Uint32 nextLevelCompleteFlagCheckTicks = 0u; // 8 Hz poll timer
         struct WaterParticle {
             float x = 0.0f;
             float y = 0.0f;
@@ -3417,13 +3412,9 @@ int RunGameApp(int argc, char** argv) {
             levelCompleteNextPath.clear();
             levelCompleteAudioChannel = -1;
             levelCompleteAreaId = 0;
-            levelCompleteCoinBonus = 0;
-            levelCompleteTimeScore = 0;
-            levelCompleteAccountedScore = 0;
+            completionTally = {};
             levelCompleteSnapshotSeconds = 0;
             levelCompleteUiLerp = 0.0f;
-            levelCompleteFlag = false;
-            nextLevelCompleteFlagCheckTicks = 0u;
             levelCompleteCameraLocked = false;
             levelCompleteCameraX = 0.0f;
             levelCompleteCameraY = 0.0f;
@@ -3490,8 +3481,8 @@ int RunGameApp(int argc, char** argv) {
             if (showIntroCard) playSceneIntroCard();
         };
         auto startLevelCompleteSequence = [&]() {
-            if (PLATFORMER_IOS) quickResume.clear();
             if (levelCompleteActive) return;
+            if (PLATFORMER_IOS) quickResume.clear();
             player.slideTime = 0.0f;
             levelCompleteActive = true;
             if (progression.recordCompletion(levelManager.levelPath(), levelManager.worldId(),
@@ -3526,20 +3517,10 @@ int RunGameApp(int argc, char** argv) {
             levelCompleteNextPath = allowNextLevelProgression ? levelManager.nextLevelPath() : "";
             levelCompleteAreaId = levelManager.levelPartId();
             levelCompleteSnapshotSeconds = (int)levelTimerSeconds;
-            levelCompleteCoinBonus = 0;
-            levelCompleteTimeScore = 0;
+            completionTally = {};
             if (Edition::scoresEnabled) {
-                levelCompleteCoinBonus = (int)std::min<long long>(std::numeric_limits<int>::max(),
-                    std::max(0LL, (long long)levelManager.coinCount()) * 10);
-                const int elapsedMinutes = (int)std::floor(levelTimerSeconds / 60.0f);
-                if (elapsedMinutes <= 3) {
-                    int denom = 1;
-                    for (int i = 0; i < elapsedMinutes; ++i) denom *= 5;
-                    levelCompleteTimeScore = 10000 / std::max(1, denom);
-                }
-                scorePayout.reset();
+                completionTally.start(levelManager.coinCount(), levelTimerSeconds);
             }
-            levelCompleteAccountedScore = 0;
             if (audio.isReady()) {
                 audio.haltMusic();
                 levelCompleteAudioChannel = audio.playVictorySfx();
@@ -4997,7 +4978,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
             if (updateDue && levelCompleteActive && !lowPowerSuspendActive && levelCompleteCounting && !paused) {
-                if (levelCompleteCoinBonus <= 0 && levelCompleteTimeScore <= 0) {
+                if (completionTally.finished()) {
                     if (!levelCompleteNextPath.empty()) {
                         const int completedWorldId = levelManager.worldId();
                         const bool campaignCompletion = IsCampaignLevelPath(levelManager.levelPath()) && !hardmodePractice && !hardmodeRun;
@@ -5519,18 +5500,6 @@ int RunGameApp(int argc, char** argv) {
             }
         }
         computeTouchButtons();
-
-        // Level-complete flag: polled 8 times per second (every 125 ms).
-        {
-            const Uint32 flagNow = SDL_GetTicks();
-            if (flagNow >= nextLevelCompleteFlagCheckTicks) {
-                nextLevelCompleteFlagCheckTicks = flagNow + 125u;
-                if (levelCompleteFlag && !levelCompleteActive) {
-                    levelCompleteFlag = false;
-                    startLevelCompleteSequence();
-                }
-            }
-        }
 
         if(updateDue) {
         if (deathSequenceActive && !paused) {
@@ -7609,29 +7578,12 @@ int RunGameApp(int argc, char** argv) {
         }
 
         const Uint64 renderFrameStartedNs=SDL_GetTicksNS();
-        // Award score once per displayed frame, after the render-throttle gate.
-        // Simulation-only ticks must not silently consume the visible tally.
-        {
-            const Uint64 scoreFrameTicksNs = SDL_GetTicksNS();
-            const double scoreFrameSeconds = (double)(scoreFrameTicksNs - lastScoreFrameTicksNs) / 1000000000.0;
-            lastScoreFrameTicksNs = scoreFrameTicksNs;
-            if (levelCompleteActive && !lowPowerSuspendActive && levelCompleteCounting && !paused) {
-                if (Edition::scoresEnabled) {
-                    // Coin and time bonuses share one real-time payout budget.
-                    const int pending = (int)std::min<long long>(std::numeric_limits<int>::max(),
-                        (long long)levelCompleteCoinBonus + levelCompleteTimeScore);
-                    const auto payout = scorePayout.advance(pending, scoreFrameSeconds);
-                    int payoutBudget = payout.points;
-                    const int coinStep = std::min(levelCompleteCoinBonus, payoutBudget);
-                    levelCompleteCoinBonus -= coinStep;
-                    payoutBudget -= coinStep;
-                    const int timeStep = std::min(levelCompleteTimeScore, payoutBudget);
-                    levelCompleteTimeScore -= timeStep;
-                    const int awarded = ScoreSystem::addPoints(scoreCount, coinStep + timeStep);
-                    levelCompleteAccountedScore += awarded;
-                    if (awarded > 0 && payout.playSound) audio.playCoinSfx();
-                }
-            }
+        // Award only on displayed frames, never on simulation-only ticks.
+        const double scoreFrameSeconds = static_cast<double>(renderFrameStartedNs - lastScoreFrameTicksNs) / 1000000000.0;
+        lastScoreFrameTicksNs = renderFrameStartedNs;
+        if (Edition::scoresEnabled && levelCompleteActive && levelCompleteCounting &&
+            !lowPowerSuspendActive && !paused && !completionTally.finished()) {
+            if (completionTally.advance(scoreCount, scoreFrameSeconds)) audio.playCoinSfx();
         }
 
         const bool renderWrapX = gameplayWrapX;
@@ -8969,9 +8921,9 @@ int RunGameApp(int argc, char** argv) {
                 const int bonusScale = 4;
                 const int bonusLineGap = 36;
                 const int bonusStartY = centerY - 100;
-                const std::string bonusLine1 = std::string("COIN BONUS: ") + std::to_string(levelCompleteCoinBonus);
-                const std::string bonusLine2 = std::string("TIME BONUS: ") + std::to_string(levelCompleteTimeScore);
-                const std::string bonusLine3 = std::string("TOTAL SCORE: ") + std::to_string(levelCompleteAccountedScore);
+                const std::string bonusLine1 = std::string("COIN BONUS: ") + std::to_string(completionTally.remainingCoins());
+                const std::string bonusLine2 = std::string("TIME BONUS: ") + std::to_string(completionTally.remainingTime());
+                const std::string bonusLine3 = std::string("TOTAL SCORE: ") + std::to_string(completionTally.totalAwarded());
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine1) / 2 + completeSlideInXForY(bonusStartY), bonusStartY, bonusScale, bonusLine1);
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine2) / 2 + completeSlideInXForY(bonusStartY + bonusLineGap), bonusStartY + bonusLineGap, bonusScale, bonusLine2);
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine3) / 2 + completeSlideInXForY(bonusStartY + bonusLineGap * 2), bonusStartY + bonusLineGap * 2, bonusScale, bonusLine3);
