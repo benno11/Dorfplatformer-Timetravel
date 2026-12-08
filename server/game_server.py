@@ -72,6 +72,8 @@ def normalize_command(command):
 
 
 class Store:
+    record_downloads = True
+
     def __init__(self, path):
         self.path = str(path)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +94,16 @@ class Store:
                     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
                     name TEXT NOT NULL, data TEXT NOT NULL, api_version TEXT NOT NULL,
                     uploaded_at INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS levels_owner ON levels(user_id);
+                CREATE TABLE IF NOT EXISTS level_download_links(
+                    level_id TEXT PRIMARY KEY REFERENCES levels(id) ON DELETE CASCADE,
+                    link_id TEXT NOT NULL UNIQUE);
+                CREATE TRIGGER IF NOT EXISTS create_level_download_link
+                    AFTER INSERT ON levels
+                    BEGIN
+                        INSERT INTO level_download_links(level_id,link_id)
+                        VALUES(NEW.id, lower(hex(randomblob(16))));
+                    END;
                 CREATE TABLE IF NOT EXISTS moderators(
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
                 CREATE TABLE IF NOT EXISTS level_difficulties(
@@ -126,6 +138,10 @@ class Store:
             # Seed this policy once for new and existing installations. Later
             # operator unblocks and custom reasons must survive server restarts.
             db.execute("BEGIN IMMEDIATE")
+            # Existing databases and imported levels receive a stable public link.
+            db.execute("""INSERT INTO level_download_links(level_id,link_id)
+                SELECT id,lower(hex(randomblob(16))) FROM levels
+                WHERE NOT EXISTS (SELECT 1 FROM level_download_links WHERE level_id=levels.id)""")
             if db.execute("PRAGMA user_version").fetchone()[0] < 6:
                 reason = "Versions older than 2.3.1 are no longer supported. Update to 2.3.1 or later."
                 created_at = int(time.time())
@@ -335,12 +351,13 @@ class Store:
 
     @staticmethod
     def level_select_sql(fields):
-        return f"""SELECT {fields},users.username,d.difficulty,
+        return f"""SELECT {fields},users.username,d.difficulty,links.link_id,
                 COALESCE(s.downloads,0) AS downloads,
                 COALESCE(v.likes,0) AS likes,
                 COALESCE(v.dislikes,0) AS dislikes
             FROM levels
             JOIN users ON users.id=levels.user_id
+            JOIN level_download_links links ON links.level_id=levels.id
             LEFT JOIN level_difficulties d ON d.level_id=levels.id
             LEFT JOIN level_stats s ON s.level_id=levels.id
             LEFT JOIN (
@@ -350,8 +367,55 @@ class Store:
                 FROM level_votes GROUP BY level_id
             ) v ON v.level_id=levels.id"""
 
+    def download_published_level(self, link_id, client_version=None):
+        with self.connect() as db:
+            # Resolve and count under one transaction; deleted IDs cannot be reused
+            # to make an old link download another creator's content.
+            if self.record_downloads:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT levels.id,levels.data,levels.api_version
+                FROM level_download_links links JOIN levels ON levels.id=links.level_id
+                WHERE links.link_id=?""", (link_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "Download link not found.")
+            version = numeric_version_id(row["api_version"])
+            if client_version is not None and (version is None or version > client_version):
+                raise ApiError(426, "This level requires a newer game version.")
+            if self.record_downloads:
+                db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
+                    ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (row["id"],))
+            return row["data"], row["id"]
+
+    def public_profile(self, username):
+        # Only creators who have already published a level have a public profile.
+        if not USERNAME.fullmatch(username):
+            raise ApiError(400, "Invalid creator username.")
+        with self.connect() as db:
+            row = db.execute("""SELECT users.username, COUNT(*) AS level_count,
+                COALESCE(SUM(stats.downloads),0) AS downloads,
+                COALESCE(SUM(votes.likes),0) AS likes,
+                COALESCE(SUM(votes.dislikes),0) AS dislikes
+                FROM users JOIN levels ON levels.user_id=users.id
+                LEFT JOIN level_stats stats ON stats.level_id=levels.id
+                LEFT JOIN (
+                    SELECT level_id, SUM(value=1) AS likes, SUM(value=-1) AS dislikes
+                    FROM level_votes GROUP BY level_id
+                ) votes ON votes.level_id=levels.id
+                WHERE users.username=? COLLATE NOCASE GROUP BY users.id""", (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "Creator profile not found.")
+            return dict(row)
+
     def levels(self, method, level_id, data_only, shallow, body, token, metadata=False, client_version=None,
-               page=None, page_size=10, difficulty_filter="all"):
+               page=None, page_size=10, difficulty_filter="all", search="", author=""):
+        if not isinstance(search, str) or len(search) > 160 or not isinstance(author, str) or (author and not USERNAME.fullmatch(author)):
+            raise ApiError(400, "Invalid level search or creator.")
+        search = search.strip()
+        if search or author:
+            if method != "GET" or level_id:
+                raise ApiError(400, "Search is only supported for level lists.")
+            if page is None:
+                page = 0
         def compatible(version):
             uploaded_version = numeric_version_id(version)
             return client_version is None or (uploaded_version is not None and uploaded_version <= client_version)
@@ -371,13 +435,21 @@ class Store:
                             raise ApiError(400, "Unknown difficulty filter.")
                         db.create_function("version_compatible", 1, compatible, deterministic=True)
                         where = " WHERE version_compatible(levels.api_version) AND " + filters[difficulty_filter]
-                        total = db.execute("SELECT COUNT(*) FROM levels LEFT JOIN level_difficulties d "
-                                           "ON d.level_id=levels.id" + where).fetchone()[0]
+                        params = []
+                        if search:
+                            # instr treats % and _ literally; never interpolate user text into SQL.
+                            where += " AND (instr(lower(levels.name),lower(?))>0 OR instr(lower(levels.id),lower(?))>0 OR instr(lower(users.username),lower(?))>0)"
+                            params.extend([search] * 3)
+                        if author:
+                            where += " AND users.username=? COLLATE NOCASE"
+                            params.append(author)
+                        total = db.execute("SELECT COUNT(*) FROM levels JOIN users ON users.id=levels.user_id "
+                                           "LEFT JOIN level_difficulties d ON d.level_id=levels.id" + where, params).fetchone()[0]
                         page_count = max(1, (total + page_size - 1) // page_size)
                         page = min(page, page_count - 1)
                         fields = "levels.id,levels.name,levels.api_version,levels.uploaded_at" if metadata or shallow else "levels.*"
                         rows = db.execute(self.level_select_sql(fields) + where + " ORDER BY levels.id LIMIT ? OFFSET ?",
-                                          (page_size, page * page_size)).fetchall()
+                                          (*params, page_size, page * page_size)).fetchall()
                         levels = {r["id"]: True if shallow else self.level_data(r, include_data=not metadata) for r in rows}
                         return {"levels": levels, "page": page, "page_size": page_size,
                                 "total": total, "page_count": page_count}
@@ -394,8 +466,9 @@ class Store:
                 if not compatible(row["api_version"]):
                     raise ApiError(426, "This level requires a newer or unrecognized game version. Please update the game.")
                 if data_only:
-                    db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
-                        ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (level_id,))
+                    if self.record_downloads:
+                        db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
+                            ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (level_id,))
                     return row["data"]
                 return self.level_data(row)
             if not level_id or data_only:
@@ -417,7 +490,7 @@ class Store:
                                      (user["id"], int(time.time()))).fetchone()
             if restriction:
                 raise ApiError(403, "Uploads suspended: " + restriction["reason"])
-            protected = {"difficulty", "downloads", "likes", "dislikes"}
+            protected = {"difficulty", "downloads", "likes", "dislikes", "download_url", "link_id"}
             spoofed = protected.intersection(body)
             if spoofed:
                 raise ApiError(403, "Level stats and ratings are server-owned fields.")
@@ -441,14 +514,17 @@ class Store:
                 (level_id, user["id"], name.strip(), data, str(version), int(time.time())))
             if existing and existing["data"] != data:
                 db.execute("DELETE FROM level_difficulties WHERE level_id=?", (level_id,))
-            return {"level_id": level_id, "owner": user["username"], "ok": True}
+            link = db.execute("SELECT link_id FROM level_download_links WHERE level_id=?", (level_id,)).fetchone()
+            return {"level_id": level_id, "owner": user["username"], "ok": True,
+                    "download_url": "/downloads/" + link["link_id"]}
 
     @staticmethod
     def level_data(row, include_data=True):
         result = {"level_id": row["id"], "owner": row["username"], "name": row["name"],
                   "difficulty": row["difficulty"], "api_version_id": row["api_version"],
                   "uploaded_at": row["uploaded_at"], "downloads": row["downloads"],
-                  "likes": row["likes"], "dislikes": row["dislikes"]}
+                  "likes": row["likes"], "dislikes": row["dislikes"],
+                  "download_url": "/downloads/" + row["link_id"]}
         if include_data:
             result["data"] = row["data"]
         return result
@@ -614,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
         # Never log request URLs, credentials or session tokens.
         logging.info("request from %s", self.client_address[0])
 
-    def send(self, status, value, content_type="application/json; charset=utf-8", *, csp=None):
+    def send(self, status, value, content_type="application/json; charset=utf-8", *, csp=None, attachment=None):
         payload = json.dumps(value, ensure_ascii=False).encode() if content_type.startswith("application/json") else value
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -623,6 +699,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="' + attachment + '"')
         if csp:
             self.send_header("Content-Security-Policy", csp)
         self.end_headers()
@@ -739,6 +817,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # Legacy level URLs are public reads; credentials are only accepted in headers/body.
             if self.command == "GET" and path == "/health":
+                with self.server.store.connect() as db:
+                    db.execute("SELECT id FROM users LIMIT 1").fetchone()
                 self.send(200, {"status": "ok", "api_version": 1})
                 return
             if self.command == "GET" and path == "/api.json":
@@ -746,6 +826,9 @@ class Handler(BaseHTTPRequestHandler):
                                 "level_server_url": self.server.public_url,
                                 "account_manager_url": "/", "auth": "opaque bearer sessions",
                                 "level_reactions": "/levels/<id>/vote",
+                                "level_search": "/levels.json?metadata=true&q=...",
+                                "creator_profiles": "/api/profiles/<username>",
+                                "discovery": "/discover",
                                 "windows_update_manifest_url": self.server.get_updater_config()["manifest_url"] or "/update-manifest.json",
                                 "server_update": {
                                     "endpoint": "/api/server/update",
@@ -779,12 +862,35 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(405, "Use PUT to vote.")
                 self.send(200, self.server.store.vote_level(vote[1], self.body(), token))
                 return
-            match = re.fullmatch(r"/levels(?:/([A-Za-z0-9_-]{1,160})(/data)?)?\.json", path)
+            download = re.fullmatch(r"/downloads/([a-f0-9]{32})", path)
+            if download:
+                if self.command != "GET":
+                    raise ApiError(405, "Use GET to download a published level.")
+                agent = self.headers.get("User-Agent", "")
+                self.server.store.check_client_version(agent)
+                build = (client_build_id(agent) or 1) if agent.startswith("DF-New/") else None
+                data, level_id = self.server.store.download_published_level(download[1], build)
+                # IDs are normally restricted at upload/import; do not put arbitrary
+                # legacy database strings into a response header.
+                filename = level_id if LEVEL_ID.fullmatch(level_id) else "level"
+                self.send(200, data.encode("utf-8"), "application/octet-stream",
+                          attachment=filename + ".bnnlvl")
+                return
+            profile = re.fullmatch(r"/api/profiles/([A-Za-z0-9_-]{3,48})", path)
+            if profile:
+                if self.command != "GET":
+                    raise ApiError(405, "Use GET to view a creator profile.")
+                self.send(200, self.server.store.public_profile(profile[1]))
+                return
+            discover = path == "/api/discover"
+            match = re.fullmatch(r"/levels(?:/([A-Za-z0-9_-]{1,160})(/data)?)?\.json", "/levels.json" if discover else path)
             if match:
                 body = self.body() if self.command == "PUT" else {}
                 build = client_build_id(self.headers.get("User-Agent", ""))
                 query = parse_qs(url.query, keep_blank_values=True)
-                paginated = any(key in query for key in ("page", "page_size", "filter"))
+                if discover and self.command != "GET":
+                    raise ApiError(405, "Use GET to discover levels.")
+                paginated = discover or any(key in query for key in ("page", "page_size", "filter", "q", "author"))
                 def page_number(key, default):
                     values = query.get(key, [str(default)])
                     if len(values) != 1 or not re.fullmatch(r"[0-9]{1,10}", values[0]):
@@ -792,21 +898,25 @@ class Handler(BaseHTTPRequestHandler):
                     return int(values[0])
                 if paginated and (self.command != "GET" or match[1]):
                     raise ApiError(400, "Pagination is only supported for level lists.")
-                if len(query.get("filter", ["all"])) != 1:
-                    raise ApiError(400, "Specify one difficulty filter.")
+                for key in ("filter", "q", "author"):
+                    if len(query.get(key, [""])) != 1:
+                        raise ApiError(400, "Specify one value for " + key + ".")
                 result = self.server.store.levels(self.command, match[1], bool(match[2]),
                           query.get("shallow") == ["true"], body, token,
-                          metadata=query.get("metadata") == ["true"],
-                          client_version=(build or 1) if self.command == "GET" else build,
+                          metadata=discover or query.get("metadata") == ["true"],
+                          client_version=None if discover else ((build or 1) if self.command == "GET" else build),
                           page=page_number("page", 0) if paginated else None,
                           page_size=page_number("page_size", 10) if paginated else 10,
-                          difficulty_filter=query.get("filter", ["all"])[0])
+                          difficulty_filter=query.get("filter", ["all"])[0],
+                          search=query.get("q", [""])[0], author=query.get("author", [""])[0])
                 self.send(200, result)
                 return
             static = {"/": ("index.html", "text/html; charset=utf-8"),
                       "/account-manager.html": ("index.html", "text/html; charset=utf-8"),
                       "/account-manager.js": ("account-manager.js", "text/javascript; charset=utf-8"),
-                      "/theme.css": ("theme.css", "text/css; charset=utf-8")}
+                      "/theme.css": ("theme.css", "text/css; charset=utf-8"),
+                      "/discover": ("discover.html", "text/html; charset=utf-8"),
+                      "/discover.js": ("discover.js", "text/javascript; charset=utf-8")}
             if self.command == "GET" and path in static:
                 file, mime = static[path]
                 # Full checkouts use the editable pages; server-only deployments

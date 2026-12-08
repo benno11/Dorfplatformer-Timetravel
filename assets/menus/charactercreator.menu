@@ -39,4 +39,4 @@ otherwise
 text "Enable Experimental Features in General Settings."
 endwhen
 snap center bottom
-button "Back" menu mainsetting
+button "Back" menu settingsextras

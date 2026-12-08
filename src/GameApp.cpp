@@ -105,6 +105,8 @@
 #include "BackgroundCamera.h"
 #include "CrashReporter.h"
 #include "SecretSave.h"
+#include "LocalSaveBackup.h"
+#include "UpdateWelcome.h"
 #include "GameSandbox.h"
 #include "SandboxUpdates.h"
 #include "SandboxPointers.h"
@@ -115,6 +117,7 @@
 #include "UiScale.h"
 #include "World3PatternBackground.h"
 #include "BuildInfo.h"
+#include "ExperimentPolicy.h"
 #include "UpdateManifest.h"
 
 namespace {
@@ -1741,6 +1744,34 @@ int RunGameApp(int argc, char** argv) {
             "Achievements and account changes cannot be saved until this is resolved.", nullptr);
     };
     bool serverSwapNoticeShown = false;
+    UpdateWelcome::State welcome3State = UpdateWelcome::State::Unknown;
+    // Inspect existing user data before creating settings or a new protected save.
+    // The bundled settings template is not proof of a prior installation.
+    bool priorInstall = false;
+    for (const auto& path : {std::filesystem::path(clientSettingsPath), std::filesystem::path(localClientSettingsPath)}) {
+        try {
+            if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path))) continue;
+            const auto prior = nlohmann::json::parse(ReadTextFile(path.string()));
+            if (!prior.is_object()) continue;
+            if (prior.contains("build_uuid") && prior["build_uuid"].is_string() &&
+                !prior["build_uuid"].get_ref<const std::string&>().empty()) priorInstall = true;
+            if (prior.contains("welcome_3_state") && prior["welcome_3_state"].is_string()) {
+                const auto state = UpdateWelcome::decode(prior["welcome_3_state"].get_ref<const std::string&>());
+                if (welcome3State == UpdateWelcome::State::Unknown) welcome3State = state;
+            }
+        } catch (...) {}
+    }
+    const auto existingUserFile = [](const std::filesystem::path& path) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec));
+    };
+    for (int i = 0; i < kSaveSlotCount; ++i)
+        priorInstall = priorInstall || existingUserFile(GameSaveSlotPath(i));
+    priorInstall = priorInstall || existingUserFile(std::filesystem::path(appSaveRootPath) / "savedata_secret") ||
+        existingUserFile(std::filesystem::path(appSaveRootPath) / "progression.json") ||
+        existingUserFile(saveGameRootPath / "hardmode_run.json");
+    welcome3State = UpdateWelcome::initial(PLATFORMER_CLIENT_VERSION, welcome3State, priorInstall);
+    bool showWelcome3 = UpdateWelcome::shouldShow(PLATFORMER_CLIENT_VERSION, welcome3State);
     std::string logcatStatus;
     auto applyLoggingSettings = [&]() {
         gameLog.setEnabled(enableGameLog);
@@ -1822,6 +1853,7 @@ int RunGameApp(int argc, char** argv) {
         j["logging"] = {{"game_log_enabled", enableGameLog}, {"save_logcat_to_file", saveLogcatToFile}};
         j["custom_character"] = CharacterCreator::save(characterAppearance);
         j["build_uuid"] = buildUuid;
+        if (welcome3State != UpdateWelcome::State::Unknown) j["welcome_3_state"] = UpdateWelcome::encode(welcome3State);
         const bool savedFullscreen = PLATFORMER_MOBILE ? true : fullscreen;
         nlohmann::json settings;
         settings["ui"] = {
@@ -1864,7 +1896,7 @@ int RunGameApp(int argc, char** argv) {
         settings["gameplay"] = {
             {"power_management", powerManagementEnabled},
             {"low_power_mode", lowPowerModeEnabled},
-            {"show_experimental_features", showExperimentalFeatures},
+            {"show_experimental_features", ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures)},
             {"level_select_enabled", levelSelectEnabled},
             {"debug_mode_enabled", debugModeEnabled},
             {"fast_travel_delay", fastTravelChangeDelay},
@@ -1900,7 +1932,7 @@ int RunGameApp(int argc, char** argv) {
         j["hide_unknown_object_types"] = defaultHideUnknownObjectTypes;
         j["power_management"] = powerManagementEnabled;
         j["low_power_mode"] = lowPowerModeEnabled;
-        j["show_experimental_features"] = showExperimentalFeatures;
+        j["show_experimental_features"] = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures);
         j["level_select_enabled"] = levelSelectEnabled;
         j["debug_mode_enabled"] = debugModeEnabled;
         j["menu_music_enabled"] = menuMusicEnabled;
@@ -2056,7 +2088,7 @@ int RunGameApp(int argc, char** argv) {
                     if (g.contains("power_management") && g["power_management"].is_boolean()) powerManagementEnabled = g["power_management"].get<bool>();
                     if (g.contains("low_power_mode") && g["low_power_mode"].is_boolean()) lowPowerModeEnabled = g["low_power_mode"].get<bool>();
                     if (g.contains("show_experimental_features") && g["show_experimental_features"].is_boolean()) {
-                        showExperimentalFeatures = g["show_experimental_features"].get<bool>();
+                        showExperimentalFeatures = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, g["show_experimental_features"].get<bool>());
                     }
                     if (g.contains("level_select_enabled") && g["level_select_enabled"].is_boolean()) {
                         levelSelectEnabled = g["level_select_enabled"].get<bool>();
@@ -2115,7 +2147,7 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("power_management") && j["power_management"].is_boolean()) powerManagementEnabled = j["power_management"].get<bool>();
             if (j.contains("low_power_mode") && j["low_power_mode"].is_boolean()) lowPowerModeEnabled = j["low_power_mode"].get<bool>();
             if (j.contains("show_experimental_features") && j["show_experimental_features"].is_boolean()) {
-                showExperimentalFeatures = j["show_experimental_features"].get<bool>();
+                showExperimentalFeatures = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, j["show_experimental_features"].get<bool>());
             }
             if (j.contains("level_select_enabled") && j["level_select_enabled"].is_boolean()) {
                 levelSelectEnabled = j["level_select_enabled"].get<bool>();
@@ -2216,6 +2248,8 @@ int RunGameApp(int argc, char** argv) {
         levelServerAccountUsername.clear();
         saveClientSettings();
     }
+    // The compiled release identity, not editable client settings, controls experiments.
+    if (!ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) showExperimentalFeatures = false;
     if (Edition::lite) {
         levelSelectEnabled = false;
         showExperimentalFeatures = false;
@@ -2586,6 +2620,34 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.campaignCoinCatalog = &campaignCoinCatalog;
     MigrateLegacyGameProgression(activeSaveSlotIndex);
     GameProgression progression = LoadGameProgression(activeSaveSlotIndex);
+    const auto localBackupPath = std::filesystem::path(appSaveRootPath) / "backups" / "game.dfbackup";
+    frontendCtx.localBackupPath = localBackupPath.u8string();
+    frontendCtx.localBackup = [&](bool restore, const std::string& password) -> std::string {
+        if (!privateDataInitialized) return "Protected save unavailable. Unlock the device and retry.";
+        const LocalSaveBackup::Slots slots{GameSaveSlotPath(0), GameSaveSlotPath(1), GameSaveSlotPath(2)};
+        LocalSaveBackup::Json archive, current;
+        if (!restore) {
+            if (!savePrivateData() || secretSave.load(current) != SecretData::Store::Result::Loaded)
+                return "Could not authenticate protected save; backup cancelled.";
+            if (!LocalSaveBackup::capture(slots, current, Edition::storageName, archive) ||
+                !LocalSaveBackup::write(localBackupPath, archive, password))
+                return "Backup failed. Previous backup preserved.";
+            return "Encrypted backup saved to backups/game.dfbackup.";
+        }
+        if (!LocalSaveBackup::read(localBackupPath, password, archive))
+            return "Could not decrypt backup. Check password and file.";
+        if (!LocalSaveBackup::valid(archive, Edition::storageName))
+            return "Invalid backup or wrong game edition.";
+        if (secretSave.load(current) != SecretData::Store::Result::Loaded)
+            return "Current protected save unavailable; no slots changed.";
+        std::string error;
+        if (!LocalSaveBackup::restore(slots, secretSave, current, archive, Edition::storageName, error)) return error;
+        (void)loadPrivateData();
+        pendingAchievementSave.saved();
+        progression = LoadGameProgression(activeSaveSlotIndex);
+        IosQuickResume::Store(appSaveRootPath, Edition::storageName).clear();
+        return "Backup restored. All three slots and protected achievements restored.";
+    };
     frontendCtx.progression = &progression;
     frontendCtx.win = win;
     frontendCtx.ren = ren;
@@ -2643,6 +2705,12 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.applyAudioVolumes = applyAudioVolumes;
     frontendCtx.applyMenuMusicToggle = applyMenuMusicToggle;
     frontendCtx.saveClientSettings = saveClientSettings;
+    frontendCtx.showWelcome3 = &showWelcome3;
+    frontendCtx.dismissWelcome3 = [&]() {
+        showWelcome3 = false;
+        welcome3State = UpdateWelcome::State::Done;
+        saveClientSettings();
+    };
 #if !defined(_WIN32)
     SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
 #endif
@@ -2780,6 +2848,8 @@ int RunGameApp(int argc, char** argv) {
     std::function<bool()> saveGameToDisk;
     IosQuickResume::Store quickResume(appSaveRootPath, Edition::storageName);
     auto pendingQuickResume = PLATFORMER_IOS && privateDataInitialized ? quickResume.load() : std::optional<nlohmann::json>{};
+    // An iOS restored gameplay session normally skips the frontend entirely.
+    if (running && showWelcome3 && pendingQuickResume) (void)runFrontendMenu(frontendCtx, false, true);
     while (running) {
         if (pendingQuickResume) {
             const auto path = pendingQuickResume->at("snapshot").at("level_path").get<std::string>();
@@ -4748,7 +4818,7 @@ int RunGameApp(int argc, char** argv) {
                 debugFreeCamera.active=false;
                 exclusionCamera.reset();
             }
-            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, showExperimentalFeatures);
+            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures));
             if (updateDue && !paused) spikeImpact.remaining = std::max(0.0f, spikeImpact.remaining - dt);
             if (updateDue && !paused) {
                 for (auto it = bumperImpacts.begin(); it != bumperImpacts.end();) {
@@ -5455,6 +5525,8 @@ int RunGameApp(int argc, char** argv) {
             auto settingsCtx = frontendCtx;
             settingsCtx.gameTarget = gameTarget;
             settingsCtx.menuSession.reset();
+            // Restoring while a live level is paused could overwrite restored slots.
+            settingsCtx.localBackup = {};
             const auto result = runFrontendMenu(settingsCtx, true);
             if (result == FrontendAction::Quit) { running = false; continue; }
             saveClientSettings();
@@ -7546,7 +7618,7 @@ int RunGameApp(int argc, char** argv) {
         RENDER_ONLY:
         if (paused || !mainWindowFocused) hairMouse.release(characterParts);
         if (updateDue && !paused) {
-            if (showExperimentalFeatures && characterAppearance.enabled) {
+            if (ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled) {
                 const bool hairSliding = player.slideTime > 0.0f;
                 const float hairHeight = hairSliding ? std::max(1.0f, std::round(player.h * 0.65f)) : (float)player.h;
                 const CharacterCreator::HairPhysics::Box hairPlayer{player.x, player.y + player.h - hairHeight, (float)player.w, hairHeight};
@@ -8405,7 +8477,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
 
-            const bool useCustomCharacter = showExperimentalFeatures && characterAppearance.enabled;
+            const bool useCustomCharacter = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled;
             if (useCustomCharacter || (playerTex && renderFramePtr)) {
                 Uint8 playerAlpha = 255;
                 if (!deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f)) {

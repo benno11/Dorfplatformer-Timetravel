@@ -7,6 +7,7 @@
 #include "MenuScriptTemplate.h"
 #include "BuildInfo.h"
 #include "LevelSelect.h"
+#include "monocypher.h"
 #include "AssetPath.h"
 #include "NetworkTransport.h"
 #include "TouchPauseButton.h"
@@ -209,7 +210,7 @@ void drawChromeButton(SDL_Renderer* ren, const SDL_Rect& rect, bool active) {
 
 std::string localLevelsFolderPath();
 std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const std::string& initialName,
-    const std::string& title = "", const std::string& fieldLabel = "");
+    const std::string& title = "", const std::string& fieldLabel = "", bool password = false);
 struct GrowLevelPromptResult {
     bool accepted = false;
     int width = 30;
@@ -1862,6 +1863,16 @@ std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, cons
     return RunLocalLevelEditor(win, ren, initialPath, "", -1, -1, playRequested);
 }
 
+std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const std::string& title) {
+    CancelNativeTextOverlay(ren);
+    return RunLocalLevelRenamePrompt(win, ren, "", title, "Password: ", true);
+}
+
+std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery) {
+    CancelNativeTextOverlay(ren);
+    return RunLocalLevelRenamePrompt(win, ren, initialQuery, "Search Online Levels", "Search: ");
+}
+
 std::string RenameLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status) {
     CancelNativeTextOverlay(ren);
     std::string initial = std::filesystem::path(path).stem().string();
@@ -1917,7 +1928,7 @@ bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::stri
 namespace {
 
 std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const std::string& initialName,
-    const std::string& requestedTitle, const std::string& requestedLabel) {
+    const std::string& requestedTitle, const std::string& requestedLabel, bool password) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorinput.menu"));
     const auto title = requestedTitle.empty() ? menuScript.title : requestedTitle;
     const auto fieldLabel = requestedLabel.empty() ? menuScript.text("field") : requestedLabel;
@@ -1937,7 +1948,13 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         if (active == textInputActive) return;
         textInputActive = active;
         if (active) {
-            SDL_StartTextInput(win);
+            if (password) {
+                const auto props = SDL_CreateProperties();
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER, SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
+                SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+                SDL_StartTextInputWithProperties(win, props);
+                SDL_DestroyProperties(props);
+            } else SDL_StartTextInput(win);
             if (focus) SDL_SetTextInputArea(win, focus, 0);
         } else {
             SDL_SetTextInputArea(win, nullptr, 0);
@@ -1953,7 +1970,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_Rect okBtn{panel.x + 80, panel.y + 148, 150, 42};
         SDL_Rect cancelBtn{panel.x + 290, panel.y + 148, 150, 42};
         auto activateRename = [&]() {
-            name = trimSpaces(name);
+            if (!password) name = trimSpaces(name);
             accepted = !name.empty();
             running = false;
         };
@@ -1967,7 +1984,11 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
 #endif
             ) {
                 if (replaceName) { name.clear(); replaceName = false; }
-                if (name.size() < 64) name += std::string(e.text.text).substr(0, 64 - name.size());
+                const size_t limit = password ? 256 : 64;
+                const std::string text = e.text.text ? e.text.text : "";
+                size_t count = std::min(text.size(), limit - std::min(limit, name.size()));
+                while (count && count < text.size() && (static_cast<unsigned char>(text[count]) & 0xc0) == 0x80) --count;
+                name.append(text, 0, count);
                 continue;
             }
             if (e.type == SDL_KEYDOWN && e.key.repeat == 0) {
@@ -1985,7 +2006,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
                     continue;
                 }
                 if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) {
-                    name = trimSpaces(name);
+                    if (!password) name = trimSpaces(name);
                     accepted = !name.empty();
                     running = false;
                     break;
@@ -2003,7 +2024,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
                 SDL_Point pt{(int)e.button.x, (int)e.button.y};
                 if (SDL_PointInRect(&pt, &okBtn)) {
-                    name = trimSpaces(name);
+                    if (!password) name = trimSpaces(name);
                     accepted = !name.empty();
                     running = false;
                     break;
@@ -2026,7 +2047,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         skin.draw(ren, rowName, true);
         SDL_SetRenderDrawColor(ren, 220, 225, 235, 255);
         SDL_RenderDrawRect(ren, &rowName);
-        DrawGameText(ren, rowName.x + 10, rowName.y + 11, 2, fieldLabel + name);
+        DrawGameText(ren, rowName.x + 10, rowName.y + 11, 2, fieldLabel + (password ? std::string(std::min<size_t>(name.size(), 24), '*') : name));
         SDL_SetRenderDrawColor(ren, 55, 95, 70, 255);
         skin.draw(ren, okBtn);
         SDL_SetRenderDrawColor(ren, 205, 235, 210, 255);
@@ -2042,7 +2063,9 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_Delay(16);
     }
     setTextInput(false);
-    return accepted ? name : std::string();
+    if (accepted) return name;
+    if (password && !name.empty()) crypto_wipe(name.data(), name.size());
+    return {};
 }
 
 GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink) {

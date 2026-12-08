@@ -3,11 +3,14 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 #include <nlohmann/json.hpp>
 namespace SecretData {
 using Key = std::array<unsigned char, 32>;
 using KeyProvider = std::function<bool(bool, Key&)>;
 bool randomBytes(unsigned char* out, size_t size);
+// Atomic, durable replacement used for encrypted backup and save files.
+bool writeAtomic(const std::filesystem::path& path, const std::vector<unsigned char>& bytes);
 bool deviceKey(const std::filesystem::path& root, bool create, Key& key);
 class Store {
 public:

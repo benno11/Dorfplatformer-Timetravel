@@ -5,6 +5,7 @@ title "About"
 include settingssidebar
 button "Version ID: ${about_version_id}" copy "${about_version_id}"
 button "SDL: ${about_sdl_version}" copy "${about_sdl_version}"
+button "SDL Revision" menu settingsaboutrevision
 button "Build: ${about_build_uuid}" copy "${about_build_uuid}"
 button "Build Time: ${about_build_time}" copy "${about_build_time}"
 button "Timezone: ${about_build_timezone}" copy "${about_build_timezone}"

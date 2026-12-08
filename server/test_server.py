@@ -56,6 +56,80 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200, result)
         return result
 
+    def test_persistent_download_links(self):
+        account = self.register("linkcreator")
+        token = account["idToken"]
+        path = "/levels/persistent.json"
+        level = {"name": "First", "data": "first level", "api_version_id": "1"}
+        status, uploaded = self.request("PUT", path, level, token)
+        self.assertEqual(status, 200)
+        link = uploaded["download_url"]
+        self.assertRegex(link, r"^/downloads/[a-f0-9]{32}$")
+        self.assertEqual(self.request("GET", path)[1]["download_url"], link)
+        self.assertEqual(self.request("GET", "/api/discover?author=linkcreator")[1]["levels"]["persistent"]["download_url"], link)
+        self.assertEqual(self.request("GET", link), (200, b"first level"))
+        self.assertEqual(self.request("PUT", path, {**level, "download_url": "/fake"}, token)[0], 403)
+        status, updated = self.request("PUT", path, {**level, "name": "Renamed", "data": "new level"}, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["download_url"], link)
+        renamed = self.request("POST", "/api/auth/update",
+            {"displayName": "newcreator", "currentPassword": "strong-password-123"}, token)
+        self.assertEqual(renamed[0], 200)
+        token = renamed[1]["idToken"]
+        self.assertEqual(self.request("GET", "/api/discover?author=newcreator")[1]["levels"]["persistent"]["download_url"], link)
+        reopened = Store(self.database)
+        self.assertEqual(reopened.download_published_level(link.rsplit("/", 1)[1]), ("new level", "persistent"))
+        self.assertEqual(self.request("GET", path)[1]["downloads"], 2)
+        self.assertEqual(self.request("DELETE", path, token=token)[0], 200)
+        self.assertEqual(self.request("GET", link)[0], 404)
+        replacement = self.request("PUT", path, level, token)[1]["download_url"]
+        self.assertNotEqual(link, replacement)
+        self.assertEqual(self.request("GET", link)[0], 404)
+
+    def test_download_link_backfill(self):
+        token = self.register("legacycreator")["idToken"]
+        self.assertEqual(self.request("PUT", "/levels/legacy.json",
+            {"name": "Legacy", "data": "old data"}, token)[0], 200)
+        # Reconstruct the state of a database from before download links existed.
+        with self.server.store.connect() as db:
+            db.execute("DROP TRIGGER create_level_download_link")
+            db.execute("DROP TABLE level_download_links")
+        reopened = Store(self.database)
+        data = reopened.levels("GET", "legacy", False, False, {}, "")
+        self.assertRegex(data["download_url"], r"^/downloads/[a-f0-9]{32}$")
+        self.assertEqual(Store(self.database).levels("GET", "legacy", False, False, {}, "")["download_url"],
+                         data["download_url"])
+
+    def test_creator_profiles_and_paginated_search(self):
+        creator = self.register("Creator")
+        other = self.register("Other")
+        self.register("Unpublished")
+        for token, level_id, name, version in (
+                (creator["idToken"], "creator-cave", "Crystal Cave", "1"),
+                (creator["idToken"], "creator-new", "Crystal_%", "2"),
+                (other["idToken"], "other-cave", "Dark Cave", "1")):
+            self.assertEqual(self.request("PUT", "/levels/" + level_id + ".json",
+                {"name": name, "data": "level", "api_version_id": version}, token)[0], 200)
+        self.assertEqual(self.request("GET", "/levels/creator-cave/data.json")[0], 200)
+        self.assertEqual(self.request("PUT", "/levels/creator-cave/vote", {"vote": "like"}, other["idToken"])[0], 200)
+        status, profile = self.request("GET", "/api/profiles/creator")
+        self.assertEqual(status, 200)
+        self.assertEqual(profile, {"username": "Creator", "level_count": 2, "downloads": 1, "likes": 1, "dislikes": 0})
+        self.assertEqual(self.request("GET", "/api/profiles/Unpublished")[0], 404)
+        status, result = self.request("GET", "/levels.json?metadata=true&q=CaVe&page_size=1")
+        self.assertEqual(status, 200)
+        self.assertEqual((result["total"], result["page_count"]), (2, 2))
+        self.assertNotIn("data", next(iter(result["levels"].values())))
+        result = self.request("GET", "/api/discover?q=crystal&author=CREATOR")[1]
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(self.request("GET", "/api/discover?q=%25")[1]["total"], 1)
+        self.assertEqual(self.request("GET", "/levels.json?metadata=true&author=creator")[1]["total"], 1)
+        self.assertEqual(self.request("GET", "/api/discover?author=creator&filter=unrated")[1]["total"], 2)
+        for query in ("q=a&q=b", "author=bad%20name", "q=" + "a" * 161):
+            self.assertEqual(self.request("GET", "/api/discover?" + query)[0], 400)
+        self.assertEqual(self.request("GET", "/api/discover?q=%27%20OR%201%3D1")[1]["total"], 0)
+        self.assertEqual(self.request("PUT", "/api/discover", {})[0], 405)
+
     def test_register_login_lookup_logout(self):
         account = self.register()
         token = account["idToken"]

@@ -1,0 +1,77 @@
+cut 8 8
+center
+dialog 900 510
+title "Development History 4/4"
+text "2.3.2 build 239 to 3.0 RC1 - chronological commit subjects." wrap
+text "2d8556c - Composite overlapping water tiles once for uniform blending" wrap
+text "1845833 - Increase vertical overlap at internal water tile joins" wrap
+text "13695d9 - Count coin boxes as five coins in achievement progress" wrap
+text "4b2c44f - Sweep solid movement paths and allow controlled escape from deep wall embeds" wrap
+text "211618f - Allow iOS game audio to mix with background apps" wrap
+text "ac79168 - Silence editor menu music and align high-density editor pointer coordinates" wrap
+text "3bb4feb - Add pause menu music and SFX sliders with icons" wrap
+text "7600dab - Preserve pause slider texture borders like Audio Settings" wrap
+text "dc52bec - Move pause controls below title and use black audio icons without labels" wrap
+text "4444c13 - Remove pause volume percentages and smooth slider rendering" wrap
+text "6cfa736 - Smooth settings audio slider fills and handles" wrap
+text "de06b58 - Add saved independent gameplay and render FPS caps" wrap
+text "51762c1 - Add cleaned transparent audio and iOS pause icons" wrap
+text "46904ef - Make pause panel wider and shorter through menu dimensions" wrap
+text "ace5044 - Integrate original compact terrain quarters into game and editor tiles" wrap
+text "027ef02 - Generate expanded terrain variations from original quarters on level load" wrap
+text "f79a7e1 - Align terrain variant seams and complete inside corner layouts" wrap
+text "c5b2f39 - Remove inconsistent mirrored soil interiors from generated terrain" wrap
+text "d82fa45 - Use a consistent original grass fill across generated terrain shapes" wrap
+text "87616f4 - Align side and bottom terrain soil with interior blocks" wrap
+text "fd0068a - Make terrain side and underside outlines continuous" wrap
+text "6bbca73 - Restore original patterned terrain side and bottom outlines" wrap
+text "0ac7b15 - Match default terrain fills and joins to slope tiles 83–87" wrap
+text "19303ef - Restore original slope textures for tiles 83–87" wrap
+text "29d9bec - Restore exact original packed slope sheet" wrap
+text "ffba55f - Unlock hardmode practice per world with both campaign buttons" wrap
+text "c87d0d9 - Connect terrain to slope infill tiles 85 and 88 in all directions" wrap
+text "f25cd53 - Skin Windows launcher and updater with game menus and keep game unpinnable" wrap
+text "37b82e9 - Add manual prerelease and stable channel update actions" wrap
+text "3c6c377 - Serve Project 3D maze authentication from TimeTravel" wrap
+text "02f8623 - Generate and persist a default maze signing key" wrap
+text "cb86451 - Build Linux releases against glibc 2.31 for broader distro compatibility" wrap
+text "1a5f337 - Upgrade container Autoconf to build modern gperf on glibc 2.31" wrap
+text "fab83f1 - Build modern Python for Meson without raising Linux libc requirements" wrap
+text "d063318 - Keep modern libsystemd build compatible with glibc 2.31" wrap
+text "33ee85d - Build portable D-Bus client without optional systemd service integration" wrap
+text "3f72d05 - Install parser and code-generation tools in Linux release container" wrap
+text "1431f09 - Keep PipeWire audio builds compatible with the Linux release toolchain" wrap
+text "d5cc5d1 - Pin the validated Linux dependency catalog for reproducible compatible builds" wrap
+text "73f02d2 - Allow private PulseAudio runtime directory checks inside Linux sandbox" wrap
+text "f2ad1d9 - Update version from Alpha 5 to Beta" wrap
+text "564fef5 - Add Android discontinuation notice and shared settings navigation sidebar" wrap
+text "afc4e22 - Require offline Android startup confirmation from January 1 2027" wrap
+text "cc7906d - Disable Android retirement mods and add February warning and March quit screen" wrap
+text "6dff564 - Add date checks to prevent game execution" wrap
+text "c6cb581 - Fix date checks for year and month in AndroidEntrypoints" wrap
+text "2e73b77 - Update AndroidEntrypoints.cpp with includes and directives" wrap
+text "f035d95 - Fix date condition check in AndroidEntrypoints.cpp" wrap
+text "5c105ad - Fix comparison operator in date check" wrap
+text "bca5310 - Refactor date checks and return values in AndroidEntrypoints" wrap
+text "e65e1bb - Implement build expiration warning feature" wrap
+text "faffc28 - Reorder includes and add pragma once" wrap
+text "7803525 - Replace ShowExpirationWarning with CheckExpiration" wrap
+text "3baabc5 - Remove SDL.h include from AndroidEntrypoints.cpp" wrap
+text "1e1f646 - Optimize launcher version discovery and picker rendering" wrap
+text "26917be - Simplify shared game rendering, collision and driver discovery code" wrap
+text "5e1375c - Merge pull request #1 from Benno111/optimize/windows-launcher" wrap
+text "54f24f2 - Merge pull request #2 from Benno111/refactor/ponytail-game" wrap
+text "2015127 - Prepare 3.0.0 RC1 and streamline level completion score tally" wrap
+text "47c0def - Add creator profiles and paginated online level search" wrap
+text "b15b17a - Persist public level download links in SQLite" wrap
+text "41ae949 - Cover link migration and account renames in server tests" wrap
+text "8cdbb39 - Add read-only maintenance fallback and public level snapshots" wrap
+text "9e81335 - Handle SQLite WAL snapshot access and close test HTTP connections" wrap
+text "d619baa - Block experimental features in release and release candidate builds" wrap
+text "ca4a3ad - Hide experimental menus entirely in release and RC builds" wrap
+text "14bbe34 - Correct menu parent navigation and unify all Back controls" wrap
+text "055ddde - Add password-encrypted local save backup and protected achievement restore" wrap
+text "0813567 - Preserve legacy slot formats and guard restore during gameplay" wrap
+button "Previous history page" menu update3history3
+snap center bottom
+button "Back" menu update3welcome

@@ -61,6 +61,9 @@ bool replace(const std::filesystem::path& path, const std::vector<unsigned char>
 #endif
 }
 }
+bool writeAtomic(const std::filesystem::path& path, const std::vector<unsigned char>& bytes) {
+    return replace(path, bytes);
+}
 Store::Store(std::filesystem::path root, std::string context, KeyProvider provider)
     : root_(std::move(root)), path_(root_ / "savedata_secret"), context_(std::move(context)), provider_(std::move(provider)) {}
 Store::~Store() { crypto_wipe(encryption_.data(), encryption_.size()); crypto_wipe(signing_.data(), signing_.size()); }

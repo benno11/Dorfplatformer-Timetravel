@@ -14,6 +14,25 @@ services:
     volumes:
       - game-data:/data
       - game-releases:/app/server/releases:ro
+  snapshot:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    command: ["python", "server/maintenance_server.py", "sync"]
+    volumes:
+      # The trusted exporter opens the primary DB in read-only/query-only mode.
+      # SQLite WAL may need to create shared-memory sidecar files in this directory.
+      - game-data:/data
+      - backup-data:/backup
+  backup:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    command: ["python", "server/maintenance_server.py", "serve"]
+    volumes:
+      - backup-data:/backup:ro
   admin:
     profiles: ["admin"]
     build:
@@ -46,7 +65,9 @@ services:
       - caddy-config:/config
     depends_on:
       - game
+      - backup
 volumes:
+  backup-data:
   game-data:
   caddy-data:
   caddy-config:

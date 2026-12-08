@@ -33,7 +33,7 @@
 #include "UiScale.h"
 #include "ButtonAnimation.h"
 
-FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
+FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool welcomeOnly) {
     bool& running = *ctx.running;
     bool& fullscreen = *ctx.fullscreen;
     bool& vsyncEnabled = *ctx.vsyncEnabled;
@@ -546,6 +546,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
         slim.updateDynamicResolution = ctx.updateDynamicResolution;
         slim.saveClientSettings = ctx.saveClientSettings;
         slim.restartGame = ctx.restartGame;
+        slim.localBackupPath = ctx.localBackupPath;
+        slim.localBackup = ctx.localBackup;
         slim.gameLogEnabled = ctx.gameLogEnabled; slim.saveLogcatToFile = ctx.saveLogcatToFile;
         slim.applyLoggingSettings = ctx.applyLoggingSettings;
         slim.getLogLines = ctx.getLogLines; slim.getLogPath = ctx.getLogPath; slim.getLogcatStatus = ctx.getLogcatStatus;
@@ -611,6 +613,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly) {
     }
     if (ctx.applyAudioVolumes) ctx.applyAudioVolumes();
     if (ctx.applyMenuMusicToggle) ctx.applyMenuMusicToggle();
+    if (ctx.showWelcome3 && *ctx.showWelcome3) {
+        auto previousSession = ctx.menuSession;
+        ctx.menuSession = CreateSlimMenuSession();
+        runScriptMenu("update3welcome");
+        ctx.menuSession = std::move(previousSession);
+        if (!running) return FrontendAction::Quit;
+        if (ctx.dismissWelcome3) ctx.dismissWelcome3();
+    }
+    if (welcomeOnly) { cleanupMenuAssets(); return FrontendAction::StartGame; }
     const std::string resumeMenu = PendingSlimMenu(ctx.menuSession);
     if (!resumeMenu.empty()) {
         if (runScriptMenu(resumeMenu)) return FrontendAction::StartGame;
