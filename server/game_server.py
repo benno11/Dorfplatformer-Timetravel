@@ -72,6 +72,8 @@ def normalize_command(command):
 
 
 class Store:
+    record_downloads = True
+
     def __init__(self, path):
         self.path = str(path)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -369,7 +371,8 @@ class Store:
         with self.connect() as db:
             # Resolve and count under one transaction; deleted IDs cannot be reused
             # to make an old link download another creator's content.
-            db.execute("BEGIN IMMEDIATE")
+            if self.record_downloads:
+                db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT levels.id,levels.data,levels.api_version
                 FROM level_download_links links JOIN levels ON levels.id=links.level_id
                 WHERE links.link_id=?""", (link_id,)).fetchone()
@@ -378,8 +381,9 @@ class Store:
             version = numeric_version_id(row["api_version"])
             if client_version is not None and (version is None or version > client_version):
                 raise ApiError(426, "This level requires a newer game version.")
-            db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
-                ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (row["id"],))
+            if self.record_downloads:
+                db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
+                    ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (row["id"],))
             return row["data"], row["id"]
 
     def public_profile(self, username):
@@ -462,8 +466,9 @@ class Store:
                 if not compatible(row["api_version"]):
                     raise ApiError(426, "This level requires a newer or unrecognized game version. Please update the game.")
                 if data_only:
-                    db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
-                        ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (level_id,))
+                    if self.record_downloads:
+                        db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
+                            ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (level_id,))
                     return row["data"]
                 return self.level_data(row)
             if not level_id or data_only:
@@ -812,6 +817,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # Legacy level URLs are public reads; credentials are only accepted in headers/body.
             if self.command == "GET" and path == "/health":
+                with self.server.store.connect() as db:
+                    db.execute("SELECT id FROM users LIMIT 1").fetchone()
                 self.send(200, {"status": "ok", "api_version": 1})
                 return
             if self.command == "GET" and path == "/api.json":

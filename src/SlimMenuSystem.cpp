@@ -112,6 +112,7 @@ struct OnlineLevelPage {
     int page = 0;
     int pageCount = 1;
     int total = 0;
+    bool maintenance = false;
 };
 
 struct CharacterFileDialog {
@@ -988,6 +989,7 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const
     result.page = response.at("page").get<int>();
     result.pageCount = std::max(1, response.at("page_count").get<int>());
     result.total = std::max(0, response.at("total").get<int>());
+    result.maintenance = response.value("maintenance", false);
     auto& out = result.levels;
     const std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
     for (auto it = j.begin(); it != j.end(); ++it) {
@@ -2886,7 +2888,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         runtime.onlineTotal = result.total;
                         runtime.vars["online_level_page"] = std::to_string(result.page);
                         runtime.onlineLevelsKey = onlinePageKey(runtime, ctx);
-                        runtime.vars["online_level_status"].clear();
+                        runtime.vars["online_level_status"] = result.maintenance ?
+                            "Main server under maintenance. Published levels are read-only." : "";
                     }
                 } catch (const std::exception& error) {
                     SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Online menu load failed: %s", error.what());

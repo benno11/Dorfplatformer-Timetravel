@@ -14,6 +14,23 @@ services:
     volumes:
       - game-data:/data
       - game-releases:/app/server/releases:ro
+  snapshot:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    command: ["python", "server/maintenance_server.py", "sync"]
+    volumes:
+      - game-data:/data:ro
+      - backup-data:/backup
+  backup:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    command: ["python", "server/maintenance_server.py", "serve"]
+    volumes:
+      - backup-data:/backup:ro
   admin:
     profiles: ["admin"]
     build:
@@ -46,7 +63,9 @@ services:
       - caddy-config:/config
     depends_on:
       - game
+      - backup
 volumes:
+  backup-data:
   game-data:
   caddy-data:
   caddy-config:
