@@ -67,11 +67,16 @@ class ServerTests(unittest.TestCase):
         self.assertRegex(link, r"^/downloads/[a-f0-9]{32}$")
         self.assertEqual(self.request("GET", path)[1]["download_url"], link)
         self.assertEqual(self.request("GET", "/api/discover?author=linkcreator")[1]["levels"]["persistent"]["download_url"], link)
-        self.assertEqual(self.request("GET", link), (200, "first level"))
+        self.assertEqual(self.request("GET", link), (200, b"first level"))
         self.assertEqual(self.request("PUT", path, {**level, "download_url": "/fake"}, token)[0], 403)
         status, updated = self.request("PUT", path, {**level, "name": "Renamed", "data": "new level"}, token)
         self.assertEqual(status, 200)
         self.assertEqual(updated["download_url"], link)
+        renamed = self.request("POST", "/api/auth/update",
+            {"displayName": "newcreator", "currentPassword": "strong-password-123"}, token)
+        self.assertEqual(renamed[0], 200)
+        token = renamed[1]["idToken"]
+        self.assertEqual(self.request("GET", "/api/discover?author=newcreator")[1]["levels"]["persistent"]["download_url"], link)
         reopened = Store(self.database)
         self.assertEqual(reopened.download_published_level(link.rsplit("/", 1)[1]), ("new level", "persistent"))
         self.assertEqual(self.request("GET", path)[1]["downloads"], 2)
@@ -80,6 +85,20 @@ class ServerTests(unittest.TestCase):
         replacement = self.request("PUT", path, level, token)[1]["download_url"]
         self.assertNotEqual(link, replacement)
         self.assertEqual(self.request("GET", link)[0], 404)
+
+    def test_download_link_backfill(self):
+        token = self.register("legacycreator")["idToken"]
+        self.assertEqual(self.request("PUT", "/levels/legacy.json",
+            {"name": "Legacy", "data": "old data"}, token)[0], 200)
+        # Reconstruct the state of a database from before download links existed.
+        with self.server.store.connect() as db:
+            db.execute("DROP TRIGGER create_level_download_link")
+            db.execute("DROP TABLE level_download_links")
+        reopened = Store(self.database)
+        data = reopened.levels("GET", "legacy", False, False, {}, "")
+        self.assertRegex(data["download_url"], r"^/downloads/[a-f0-9]{32}$")
+        self.assertEqual(Store(self.database).levels("GET", "legacy", False, False, {}, "")["download_url"],
+                         data["download_url"])
 
     def test_creator_profiles_and_paginated_search(self):
         creator = self.register("Creator")
