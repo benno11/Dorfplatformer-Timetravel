@@ -28,6 +28,8 @@ bool SaveGameSnapshot(int slotIndex, bool hardmode, const nlohmann::json& snapsh
 bool HasGameSnapshot(int slotIndex, bool hardmode = false);
 bool ClearHardmodeSnapshot(int slotIndex);
 void MigrateLegacyGameProgression(int slotIndex);
+// Upgrade existing legacy slots only; never create missing slots or overwrite invalid data.
+bool UpgradeGameSaveSlots();
 std::string HardmodeLevelPath(int level);
 int HardmodeLevelFromPath(const std::string& path);
 bool IsCampaignLevelPath(const std::string& path);

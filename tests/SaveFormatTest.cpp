@@ -66,6 +66,11 @@ int main() {
             require((static_cast<unsigned char>(encoded[3]) >> 4) == area && decoded &&
                 (*decoded)["resume_level"] == expectedLevel, "Resume resets time period to the area start");
         }
+        auto finalWorld = input;
+        finalWorld["resume_world"] = 7; finalWorld["resume_level"] = 12;
+        const auto finalDecoded = SaveFormat::decode(SaveFormat::encode(finalWorld));
+        require(finalDecoded && (*finalDecoded)["resume_world"] == 7 && (*finalDecoded)["resume_level"] == 3,
+            "World seven has only one valid area; encoding cannot create an unreadable save");
         require(!SaveFormat::decode(bytes + "{}"), "Trailing snapshots rejected");
         std::cout << "Save format layout, nibbles, resume points, legacy and invalid data passed\n";
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

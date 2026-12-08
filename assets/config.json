@@ -1,6 +1,9 @@
 {
   "version": "3.0.0 RC1",
-  "version_id": 29,
+  "version_id": 498,
+  "build_id_overrides": {
+    "3.0.0 RC1": 498
+  },
   "update_channel": "stable",
   "movement": {
     "accel_in_water": 600.0,

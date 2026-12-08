@@ -1,0 +1,11 @@
+cut 8 8
+center
+title "Profile"
+text "${profile_username}"
+text "${profile_status}"
+text "Published levels: ${profile_level_count}"
+text "Downloads: ${profile_downloads}"
+text "Likes: ${profile_likes} / Dislikes: ${profile_dislikes}"
+button "View Published Levels" level_creator "${profile_username}"
+snap center bottom
+button "Back" menu "${profile_back}"

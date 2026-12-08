@@ -67,7 +67,7 @@ class ServerTests(unittest.TestCase):
         self.assertRegex(link, r"^/downloads/[a-f0-9]{32}$")
         self.assertEqual(self.request("GET", path)[1]["download_url"], link)
         self.assertEqual(self.request("GET", "/api/discover?author=linkcreator")[1]["levels"]["persistent"]["download_url"], link)
-        self.assertEqual(self.request("GET", link), (200, b"first level"))
+        self.assertEqual(self.request("GET", link, token=token), (200, b"first level"))
         self.assertEqual(self.request("PUT", path, {**level, "download_url": "/fake"}, token)[0], 403)
         status, updated = self.request("PUT", path, {**level, "name": "Renamed", "data": "new level"}, token)
         self.assertEqual(status, 200)
@@ -78,8 +78,8 @@ class ServerTests(unittest.TestCase):
         token = renamed[1]["idToken"]
         self.assertEqual(self.request("GET", "/api/discover?author=newcreator")[1]["levels"]["persistent"]["download_url"], link)
         reopened = Store(self.database)
-        self.assertEqual(reopened.download_published_level(link.rsplit("/", 1)[1]), ("new level", "persistent"))
-        self.assertEqual(self.request("GET", path)[1]["downloads"], 2)
+        self.assertEqual(reopened.download_published_level(link.rsplit("/", 1)[1], token=token), ("new level", "persistent"))
+        self.assertEqual(self.request("GET", path)[1]["downloads"], 1)
         self.assertEqual(self.request("DELETE", path, token=token)[0], 200)
         self.assertEqual(self.request("GET", link)[0], 404)
         replacement = self.request("PUT", path, level, token)[1]["download_url"]
@@ -103,19 +103,22 @@ class ServerTests(unittest.TestCase):
     def test_creator_profiles_and_paginated_search(self):
         creator = self.register("Creator")
         other = self.register("Other")
-        self.register("Unpublished")
+        unpublished = self.register("Unpublished")
         for token, level_id, name, version in (
                 (creator["idToken"], "creator-cave", "Crystal Cave", "1"),
                 (creator["idToken"], "creator-new", "Crystal_%", "2"),
                 (other["idToken"], "other-cave", "Dark Cave", "1")):
             self.assertEqual(self.request("PUT", "/levels/" + level_id + ".json",
                 {"name": name, "data": "level", "api_version_id": version}, token)[0], 200)
-        self.assertEqual(self.request("GET", "/levels/creator-cave/data.json")[0], 200)
+        self.assertEqual(self.request("GET", "/levels/creator-cave/data.json", token=other["idToken"])[0], 200)
         self.assertEqual(self.request("PUT", "/levels/creator-cave/vote", {"vote": "like"}, other["idToken"])[0], 200)
         status, profile = self.request("GET", "/api/profiles/creator")
         self.assertEqual(status, 200)
         self.assertEqual(profile, {"username": "Creator", "level_count": 2, "downloads": 1, "likes": 1, "dislikes": 0})
         self.assertEqual(self.request("GET", "/api/profiles/Unpublished")[0], 404)
+        self.assertEqual(self.request("GET", "/api/profile")[0], 401)
+        self.assertEqual(self.request("GET", "/api/profile", token=unpublished["idToken"]),
+                         (200, {"username": "Unpublished", "level_count": 0, "downloads": 0, "likes": 0, "dislikes": 0}))
         status, result = self.request("GET", "/levels.json?metadata=true&q=CaVe&page_size=1")
         self.assertEqual(status, 200)
         self.assertEqual((result["total"], result["page_count"]), (2, 2))
@@ -163,7 +166,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(level["downloads"], 0)
         self.assertEqual(level["likes"], 0)
         self.assertEqual(level["dislikes"], 0)
-        self.assertEqual(self.request("GET", "/levels/player-demo/data.json")[1], data["data"])
+        self.assertEqual(self.request("GET", "/levels/player-demo/data.json", token=token)[1], data["data"])
         self.assertEqual(self.request("GET", "/levels/player-demo.json")[1]["downloads"], 1)
         self.assertEqual(self.request("GET", "/levels.json?shallow=true")[1], {"player-demo": True})
         listed = self.request("GET", "/levels.json")[1]["player-demo"]
@@ -188,14 +191,14 @@ class ServerTests(unittest.TestCase):
                     self.assertTrue(all("data" not in level for level in levels.values()))
             for version in (2, 10, 28, 29):
                 for suffix in (".json", "/data.json"):
-                    status, result = self.request("GET", f"/levels/v{version}" + suffix, headers=headers)
+                    status, result = self.request("GET", f"/levels/v{version}" + suffix, headers=headers, token=token)
                     self.assertEqual(status, 200 if version <= build else 426)
                     if status == 426:
                         self.assertNotIn("data-", json.dumps(result))
         # Rejected downloads do not count as successful downloads.
         with self.server.store.connect() as db:
             counts = dict(db.execute("SELECT level_id,downloads FROM level_stats"))
-        self.assertEqual(counts, {"v2": 3, "v10": 3, "v28": 2, "v29": 1})
+        self.assertEqual(counts, {"v2": 1, "v10": 1, "v28": 1, "v29": 1})
 
     def test_upload_uses_compiled_build_and_reupload_updates_compatibility(self):
         token = self.register()["idToken"]
@@ -305,8 +308,15 @@ class ServerTests(unittest.TestCase):
         liker = self.register("liker")["idToken"]
         disliker = self.register("disliker")["idToken"]
         self.request("PUT", "/levels/voted.json", {"name": "Voted", "data": "level"}, owner)
-        self.assertEqual(self.request("GET", "/levels/voted/data.json")[0], 200)
-        self.assertEqual(self.request("GET", "/levels/voted/data.json")[0], 200)
+        self.assertEqual(self.request("GET", "/levels/voted/data.json", token=liker)[0], 200)
+        self.assertEqual(self.request("GET", "/levels/voted/data.json", token=liker)[0], 200)
+        link = self.request("GET", "/levels/voted.json")[1]["download_url"]
+        self.assertEqual(self.request("GET", link, token=liker)[0], 200)
+        self.assertEqual(self.request("GET", link)[0], 200)
+        self.assertEqual(self.request("GET", "/levels/voted.json")[1]["downloads"], 1)
+        self.assertEqual(self.request("PUT", "/levels/voted.json", {"name": "Voted", "data": "updated"}, owner)[0], 200)
+        self.assertEqual(self.request("GET", link, token=liker), (200, b"updated"))
+        self.assertEqual(self.request("GET", link, token=disliker)[0], 200)
         self.assertEqual(self.request("PUT", "/levels/voted/vote", {"vote": "like"})[0], 401)
         self.assertEqual(self.request("PUT", "/levels/voted/vote", {"vote": "like"}, liker)[1],
                          {"level_id": "voted", "downloads": 2, "likes": 1, "dislikes": 0})

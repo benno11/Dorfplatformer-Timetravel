@@ -908,7 +908,11 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
             std::string versionText = std::string("v") + (ctx.versionString.empty() ? "dev" : ctx.versionString);
             const std::string copyrightText = "Copyright (c) Benno111 2024 - 2026";
-            const int footerScale = std::max(2, (int)std::lround(2.0f * menuCanvasScale() * mainMenuScale()));
+            int footerScale = std::max(PLATFORMER_IOS ? 1 : 2, (int)std::lround(2.0f * menuCanvasScale() * mainMenuScale()));
+            if (PLATFORMER_IOS) {
+                while (footerScale > 1 && MeasureTextWidth(footerScale, versionText) +
+                       MeasureTextWidth(footerScale, copyrightText) > ctx.baseScreenW - 32) --footerScale;
+            }
             const int footerY = (int)std::lround(menuCanvasOriginY() + 496.0f * menuCanvasScale());
             const int edgePad = std::max(8, (int)std::lround(12.0f * menuCanvasScale()));
             DrawGameText(ctx.ren, edgePad, footerY, footerScale, versionText);

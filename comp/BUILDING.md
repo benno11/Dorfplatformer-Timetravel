@@ -65,3 +65,15 @@ module, preserving all audio backends while supporting Ubuntu 20.04’s GCC 9.
 Linux CI pins vcpkg to `ba33ef1a2fb3c6519e819cd767bb8fd1677f1323`,
 the dependency set validated with this toolchain. Update that pin only after
 rebuilding both editions and checking their ELF runtime requirements.
+
+## Build ID overrides
+
+The Build Game workflow stamps the same numeric `version_id` into every platform and edition before compiling or packaging. Precedence is:
+
+1. Optional `build_id_override` input when manually running Build Game (or the `BUILD_ID_OVERRIDE` environment variable when running the stamping script locally).
+2. An exact version-name entry in `assets/config.json` under `build_id_overrides`.
+3. The workflow run number supplied to `comp/set-build-id.py`.
+
+`3.0.0 RC1` defaults to build ID **498**; the checked-in config also uses 498 for local builds. Valid IDs are integers from 1 through 2100000000. For a subsequent release, configure a higher build ID if the workflow run number has not yet exceeded 498, so platform upgrades and update manifests remain monotonic.
+
+Local example: `BUILD_ID_OVERRIDE=499 python3 comp/set-build-id.py 19`.
