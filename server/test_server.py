@@ -56,6 +56,31 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200, result)
         return result
 
+    def test_persistent_download_links(self):
+        account = self.register("linkcreator")
+        token = account["idToken"]
+        path = "/levels/persistent.json"
+        level = {"name": "First", "data": "first level", "api_version_id": "1"}
+        status, uploaded = self.request("PUT", path, level, token)
+        self.assertEqual(status, 200)
+        link = uploaded["download_url"]
+        self.assertRegex(link, r"^/downloads/[a-f0-9]{32}$")
+        self.assertEqual(self.request("GET", path)[1]["download_url"], link)
+        self.assertEqual(self.request("GET", "/api/discover?author=linkcreator")[1]["levels"]["persistent"]["download_url"], link)
+        self.assertEqual(self.request("GET", link), (200, "first level"))
+        self.assertEqual(self.request("PUT", path, {**level, "download_url": "/fake"}, token)[0], 403)
+        status, updated = self.request("PUT", path, {**level, "name": "Renamed", "data": "new level"}, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["download_url"], link)
+        reopened = Store(self.database)
+        self.assertEqual(reopened.download_published_level(link.rsplit("/", 1)[1]), ("new level", "persistent"))
+        self.assertEqual(self.request("GET", path)[1]["downloads"], 2)
+        self.assertEqual(self.request("DELETE", path, token=token)[0], 200)
+        self.assertEqual(self.request("GET", link)[0], 404)
+        replacement = self.request("PUT", path, level, token)[1]["download_url"]
+        self.assertNotEqual(link, replacement)
+        self.assertEqual(self.request("GET", link)[0], 404)
+
     def test_creator_profiles_and_paginated_search(self):
         creator = self.register("Creator")
         other = self.register("Other")

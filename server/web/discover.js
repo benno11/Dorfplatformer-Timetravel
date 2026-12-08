@@ -37,6 +37,12 @@ async function load() {
             link.href = "/discover?author=" + encodeURIComponent(level.owner);
             item.append(link, document.createTextNode(" · " + level.downloads + " downloads · +" + level.likes + " / -" + level.dislikes +
                 " · difficulty " + (level.difficulty ?? "unrated") + " · build " + level.api_version_id));
+            if (typeof level.download_url === "string" && /^\/downloads\/[a-f0-9]{32}$/.test(level.download_url)) {
+                const download = document.createElement("a");
+                download.href = level.download_url;
+                download.textContent = "Download";
+                item.append(document.createTextNode(" · "), download);
+            }
             el("results").append(item);
         }
         el("status").textContent = result.total + " results · page " + (page + 1) + "/" + pageCount;

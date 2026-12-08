@@ -93,6 +93,15 @@ class Store:
                     name TEXT NOT NULL, data TEXT NOT NULL, api_version TEXT NOT NULL,
                     uploaded_at INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS levels_owner ON levels(user_id);
+                CREATE TABLE IF NOT EXISTS level_download_links(
+                    level_id TEXT PRIMARY KEY REFERENCES levels(id) ON DELETE CASCADE,
+                    link_id TEXT NOT NULL UNIQUE);
+                CREATE TRIGGER IF NOT EXISTS create_level_download_link
+                    AFTER INSERT ON levels
+                    BEGIN
+                        INSERT INTO level_download_links(level_id,link_id)
+                        VALUES(NEW.id, lower(hex(randomblob(16))));
+                    END;
                 CREATE TABLE IF NOT EXISTS moderators(
                     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
                 CREATE TABLE IF NOT EXISTS level_difficulties(
@@ -127,6 +136,10 @@ class Store:
             # Seed this policy once for new and existing installations. Later
             # operator unblocks and custom reasons must survive server restarts.
             db.execute("BEGIN IMMEDIATE")
+            # Existing databases and imported levels receive a stable public link.
+            db.execute("""INSERT INTO level_download_links(level_id,link_id)
+                SELECT id,lower(hex(randomblob(16))) FROM levels
+                WHERE NOT EXISTS (SELECT 1 FROM level_download_links WHERE level_id=levels.id)""")
             if db.execute("PRAGMA user_version").fetchone()[0] < 6:
                 reason = "Versions older than 2.3.1 are no longer supported. Update to 2.3.1 or later."
                 created_at = int(time.time())
@@ -336,12 +349,13 @@ class Store:
 
     @staticmethod
     def level_select_sql(fields):
-        return f"""SELECT {fields},users.username,d.difficulty,
+        return f"""SELECT {fields},users.username,d.difficulty,links.link_id,
                 COALESCE(s.downloads,0) AS downloads,
                 COALESCE(v.likes,0) AS likes,
                 COALESCE(v.dislikes,0) AS dislikes
             FROM levels
             JOIN users ON users.id=levels.user_id
+            JOIN level_download_links links ON links.level_id=levels.id
             LEFT JOIN level_difficulties d ON d.level_id=levels.id
             LEFT JOIN level_stats s ON s.level_id=levels.id
             LEFT JOIN (
@@ -350,6 +364,23 @@ class Store:
                     SUM(CASE WHEN value=-1 THEN 1 ELSE 0 END) AS dislikes
                 FROM level_votes GROUP BY level_id
             ) v ON v.level_id=levels.id"""
+
+    def download_published_level(self, link_id, client_version=None):
+        with self.connect() as db:
+            # Resolve and count under one transaction; deleted IDs cannot be reused
+            # to make an old link download another creator's content.
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT levels.id,levels.data,levels.api_version
+                FROM level_download_links links JOIN levels ON levels.id=links.level_id
+                WHERE links.link_id=?""", (link_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "Download link not found.")
+            version = numeric_version_id(row["api_version"])
+            if client_version is not None and (version is None or version > client_version):
+                raise ApiError(426, "This level requires a newer game version.")
+            db.execute("""INSERT INTO level_stats(level_id,downloads) VALUES(?,1)
+                ON CONFLICT(level_id) DO UPDATE SET downloads=downloads+1""", (row["id"],))
+            return row["data"], row["id"]
 
     def public_profile(self, username):
         # Only creators who have already published a level have a public profile.
@@ -454,7 +485,7 @@ class Store:
                                      (user["id"], int(time.time()))).fetchone()
             if restriction:
                 raise ApiError(403, "Uploads suspended: " + restriction["reason"])
-            protected = {"difficulty", "downloads", "likes", "dislikes"}
+            protected = {"difficulty", "downloads", "likes", "dislikes", "download_url", "link_id"}
             spoofed = protected.intersection(body)
             if spoofed:
                 raise ApiError(403, "Level stats and ratings are server-owned fields.")
@@ -478,14 +509,17 @@ class Store:
                 (level_id, user["id"], name.strip(), data, str(version), int(time.time())))
             if existing and existing["data"] != data:
                 db.execute("DELETE FROM level_difficulties WHERE level_id=?", (level_id,))
-            return {"level_id": level_id, "owner": user["username"], "ok": True}
+            link = db.execute("SELECT link_id FROM level_download_links WHERE level_id=?", (level_id,)).fetchone()
+            return {"level_id": level_id, "owner": user["username"], "ok": True,
+                    "download_url": "/downloads/" + link["link_id"]}
 
     @staticmethod
     def level_data(row, include_data=True):
         result = {"level_id": row["id"], "owner": row["username"], "name": row["name"],
                   "difficulty": row["difficulty"], "api_version_id": row["api_version"],
                   "uploaded_at": row["uploaded_at"], "downloads": row["downloads"],
-                  "likes": row["likes"], "dislikes": row["dislikes"]}
+                  "likes": row["likes"], "dislikes": row["dislikes"],
+                  "download_url": "/downloads/" + row["link_id"]}
         if include_data:
             result["data"] = row["data"]
         return result
@@ -651,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
         # Never log request URLs, credentials or session tokens.
         logging.info("request from %s", self.client_address[0])
 
-    def send(self, status, value, content_type="application/json; charset=utf-8", *, csp=None):
+    def send(self, status, value, content_type="application/json; charset=utf-8", *, csp=None, attachment=None):
         payload = json.dumps(value, ensure_ascii=False).encode() if content_type.startswith("application/json") else value
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -660,6 +694,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="' + attachment + '"')
         if csp:
             self.send_header("Content-Security-Policy", csp)
         self.end_headers()
@@ -818,6 +854,20 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command != "PUT":
                     raise ApiError(405, "Use PUT to vote.")
                 self.send(200, self.server.store.vote_level(vote[1], self.body(), token))
+                return
+            download = re.fullmatch(r"/downloads/([a-f0-9]{32})", path)
+            if download:
+                if self.command != "GET":
+                    raise ApiError(405, "Use GET to download a published level.")
+                agent = self.headers.get("User-Agent", "")
+                self.server.store.check_client_version(agent)
+                build = (client_build_id(agent) or 1) if agent.startswith("DF-New/") else None
+                data, level_id = self.server.store.download_published_level(download[1], build)
+                # IDs are normally restricted at upload/import; do not put arbitrary
+                # legacy database strings into a response header.
+                filename = level_id if LEVEL_ID.fullmatch(level_id) else "level"
+                self.send(200, data.encode("utf-8"), "application/octet-stream",
+                          attachment=filename + ".bnnlvl")
                 return
             profile = re.fullmatch(r"/api/profiles/([A-Za-z0-9_-]{3,48})", path)
             if profile:
