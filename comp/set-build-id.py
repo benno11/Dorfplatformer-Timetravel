@@ -32,15 +32,20 @@ def main() -> int:
         print("Usage: python3 build/set-build-id.py <build_number>", file=sys.stderr)
         return 2
 
-    try:
-        build_id = int(sys.argv[1])
-    except ValueError:
-        print(f"Invalid build id: {sys.argv[1]!r}", file=sys.stderr)
-        return 2
-
     config_path = resolve_config_path()
     with config_path.open("r", encoding="utf-8") as fh:
         data = json.load(fh)
+
+    raw_id = os.environ.get("BUILD_ID_OVERRIDE") or data.get("build_id_overrides", {}).get(data.get("version"), sys.argv[1])
+    try:
+        if type(raw_id) is not int and not (isinstance(raw_id, str) and raw_id.isascii() and raw_id.isdecimal()):
+            raise ValueError
+        build_id = int(raw_id)
+        if not 1 <= build_id <= 2100000000:
+            raise ValueError
+    except ValueError:
+        print(f"Invalid build id: {raw_id!r}; expected an integer from 1 to 2100000000", file=sys.stderr)
+        return 2
 
     data["version_id"] = build_id
     branch = os.environ.get("GITHUB_REF_NAME", "")
