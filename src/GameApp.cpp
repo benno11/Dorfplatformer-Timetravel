@@ -106,6 +106,7 @@
 #include "CrashReporter.h"
 #include "SecretSave.h"
 #include "LocalSaveBackup.h"
+#include "UpdateWelcome.h"
 #include "GameSandbox.h"
 #include "SandboxUpdates.h"
 #include "SandboxPointers.h"
@@ -1743,6 +1744,34 @@ int RunGameApp(int argc, char** argv) {
             "Achievements and account changes cannot be saved until this is resolved.", nullptr);
     };
     bool serverSwapNoticeShown = false;
+    UpdateWelcome::State welcome3State = UpdateWelcome::State::Unknown;
+    // Inspect existing user data before creating settings or a new protected save.
+    // The bundled settings template is not proof of a prior installation.
+    bool priorInstall = false;
+    for (const auto& path : {std::filesystem::path(clientSettingsPath), std::filesystem::path(localClientSettingsPath)}) {
+        try {
+            if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path))) continue;
+            const auto prior = nlohmann::json::parse(ReadTextFile(path.string()));
+            if (!prior.is_object()) continue;
+            if (prior.contains("build_uuid") && prior["build_uuid"].is_string() &&
+                !prior["build_uuid"].get_ref<const std::string&>().empty()) priorInstall = true;
+            if (prior.contains("welcome_3_state") && prior["welcome_3_state"].is_string()) {
+                const auto state = UpdateWelcome::decode(prior["welcome_3_state"].get_ref<const std::string&>());
+                if (welcome3State == UpdateWelcome::State::Unknown) welcome3State = state;
+            }
+        } catch (...) {}
+    }
+    const auto existingUserFile = [](const std::filesystem::path& path) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec));
+    };
+    for (int i = 0; i < kSaveSlotCount; ++i)
+        priorInstall = priorInstall || existingUserFile(GameSaveSlotPath(i));
+    priorInstall = priorInstall || existingUserFile(std::filesystem::path(appSaveRootPath) / "savedata_secret") ||
+        existingUserFile(std::filesystem::path(appSaveRootPath) / "progression.json") ||
+        existingUserFile(saveGameRootPath / "hardmode_run.json");
+    welcome3State = UpdateWelcome::initial(PLATFORMER_CLIENT_VERSION, welcome3State, priorInstall);
+    bool showWelcome3 = UpdateWelcome::shouldShow(PLATFORMER_CLIENT_VERSION, welcome3State);
     std::string logcatStatus;
     auto applyLoggingSettings = [&]() {
         gameLog.setEnabled(enableGameLog);
@@ -1824,6 +1853,7 @@ int RunGameApp(int argc, char** argv) {
         j["logging"] = {{"game_log_enabled", enableGameLog}, {"save_logcat_to_file", saveLogcatToFile}};
         j["custom_character"] = CharacterCreator::save(characterAppearance);
         j["build_uuid"] = buildUuid;
+        if (welcome3State != UpdateWelcome::State::Unknown) j["welcome_3_state"] = UpdateWelcome::encode(welcome3State);
         const bool savedFullscreen = PLATFORMER_MOBILE ? true : fullscreen;
         nlohmann::json settings;
         settings["ui"] = {
@@ -2675,6 +2705,12 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.applyAudioVolumes = applyAudioVolumes;
     frontendCtx.applyMenuMusicToggle = applyMenuMusicToggle;
     frontendCtx.saveClientSettings = saveClientSettings;
+    frontendCtx.showWelcome3 = &showWelcome3;
+    frontendCtx.dismissWelcome3 = [&]() {
+        showWelcome3 = false;
+        welcome3State = UpdateWelcome::State::Done;
+        saveClientSettings();
+    };
 #if !defined(_WIN32)
     SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
 #endif
@@ -2812,6 +2848,8 @@ int RunGameApp(int argc, char** argv) {
     std::function<bool()> saveGameToDisk;
     IosQuickResume::Store quickResume(appSaveRootPath, Edition::storageName);
     auto pendingQuickResume = PLATFORMER_IOS && privateDataInitialized ? quickResume.load() : std::optional<nlohmann::json>{};
+    // An iOS restored gameplay session normally skips the frontend entirely.
+    if (running && showWelcome3 && pendingQuickResume) (void)runFrontendMenu(frontendCtx, false, true);
     while (running) {
         if (pendingQuickResume) {
             const auto path = pendingQuickResume->at("snapshot").at("level_path").get<std::string>();

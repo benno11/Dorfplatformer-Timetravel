@@ -1,0 +1,78 @@
+cut 8 8
+center
+dialog 900 510
+title "Development History 3/4"
+text "2.3.2 build 239 to 3.0 RC1 - chronological commit subjects." wrap
+text "59deeb5 - Update GameApp.cpp" wrap
+text "2e6d7e3 - Close pause Settings fallback scope before level completion rendering" wrap
+text "c0f8aea - Remove pause Settings gear overlay and unused texture loading" wrap
+text "50ea662 - Update GameApp.cpp" wrap
+text "c1b1b59 - Align active object wrap copies with tile-grid coordinates" wrap
+text "25dbee5 - Keep legacy object X positions aligned with normalized tile grids" wrap
+text "dacaa1b - Add a debug free camera with independent panning controls" wrap
+text "1b4c9db - Add a mobile debug free-camera button and touch panning" wrap
+text "9bead1c - Repair level 39 object coordinates and remove its duplicate shield" wrap
+text "6aff33e - Automatically detect and repair verified bundled object coordinate corruption" wrap
+text "5d975aa - Validate legacy upgrade boundaries and publish decoded levels atomically" wrap
+text "d7292f8 - Stream all music and sound effects from file-backed audio sources" wrap
+text "e2c5cd3 - Bounce loose coins on springs and bumpers" wrap
+text "3212480 - Show sandbox update progress and skip runtime installation on updates" wrap
+text "aa273f0 - Bounce player upward when opening reward boxes" wrap
+text "22bd783 - Add persistent achievement for collecting every campaign coin" wrap
+text "d46f3bb - Add achievement requirement menus, textured sliders and docked menu layouts" wrap
+text "4000e18 - Move menu definitions into MenuScript templates and animated view files" wrap
+text "6a23b8b - update the menus" wrap
+text "e48d7b0 - Place snap areas independently and expose achievement requirements" wrap
+text "0867057 - Clip menu content within independent horizontal snap columns" wrap
+text "b7f009f - Stretch game and menu canvases to fill the output resolution" wrap
+text "5a40074 - Import menu updates, enable Save and Play, and fix even brushes" wrap
+text "3b49d4a - Improve short hair movement and reset side lengths" wrap
+text "0246e9d - Schedule build 400 prerelease for November 17 at 02 CET" wrap
+text "fd4dac8 - Batch coin achievement saves and name Alpha 4 Bugfix 1 builds" wrap
+text "5ad3e00 - Require World 5 switches before entering the good ending route" wrap
+text "430fa30 - Require all Worlds 1-5 buttons for the good ending route" wrap
+text "90604e0 - Use consistent back hair dynamics at every length" wrap
+text "cc27a6a - Keep simulated short hair visible outside the player bounds" wrap
+text "56b32c9 - Avoid false crushing when standing beside cycling blocks" wrap
+text "fc0ce5e - Give the far background layer a distinct parallax speed" wrap
+text "fbe9859 - Restore iOS toolchain builds and package validation" wrap
+text "b7cfe98 - Use portable file listing in iOS packaging smoke test" wrap
+text "9ce09c8 - Isolate iOS smoke fixtures from production build settings" wrap
+text "a4147dd - Resolve iOS bundle paths and align packaging executable names" wrap
+text "83db7b5 - Compile the iOS asset catalog as a bundle resource" wrap
+text "395fc21 - Validate binary Info.plist files produced by Xcode" wrap
+text "a15021c - Align iOS asset requirements with current menus and levels" wrap
+text "f306055 - Fix iOS Retina rendering, resource lookup, audio session and HTTPS trust" wrap
+text "2af1414 - Enable PNG JPEG and MP3 decoders in packaged SDL dependencies" wrap
+text "d18b49e - Keep iOS private-save keys stable across app updates" wrap
+text "7cd66e0 - Add safe-area pause buttons to iOS gameplay and editor" wrap
+text "96fab6f - Configure iOS to suspend instead of exiting in background" wrap
+text "4b0d4bc - Suspend iOS event loops and streaming audio while backgrounded" wrap
+text "849b5d6 - Publish a verified SideStore source through GitHub Pages" wrap
+text "dcbcd66 - Read draft SideStore releases before their tags are published" wrap
+text "bbade6e - Preserve device-reset and quit events across iOS sleep" wrap
+text "85ac391 - Restore iOS gameplay sessions with durable quick-resume snapshots" wrap
+text "5a2cb50 - Protect private saves during iOS quick resume and mute loading" wrap
+text "14381c3 - Fade gameplay music and effects out on pause and back on resume" wrap
+text "f4d8d5c - Restore spawn lock state without resetting saved player position" wrap
+text "58da006 - Keep interface sounds audible during gameplay pause fades" wrap
+text "e41b5da - Publish separate nightly and weekly prerelease SideStore sources" wrap
+text "f4d8dbc - Expose menu platform variables and omit iOS updater button" wrap
+text "0ff94d5 - Follow manual iOS prerelease pins in the SideStore source" wrap
+text "428a213 - Match parallax layer sizes and render iOS at native resolution" wrap
+text "1f9e5ae - Apply shared background sizing and native iOS resolution to main menu" wrap
+text "1294eed - Scale menus down to fit smaller screen canvases" wrap
+text "c0e8074 - Apply screen scaling to gameplay and restore settings window sizing" wrap
+text "e135a63 - Prevent block seams with pixel coverage and isolated atlas sampling" wrap
+text "449d9fe - dddd" wrap
+text "3d51bd0 - Remove slider button surround and animate only the handle" wrap
+text "f2a21cc - blah blah" wrap
+text "27952ea - readd ios Required iOS source assets" wrap
+text "4fb2040 - iommu" wrap
+text "b49f0de - Add solid default autotiles 100 through 103 and neighbor rules" wrap
+text "2aee3fc - Shift new autotile neighbor checks and separate production and test builds" wrap
+text "c55695a - Use tiles 100 through 103 for grass transitions into walls" wrap
+button "Previous history page" menu update3history2
+button "Next history page" menu update3history4
+snap center bottom
+button "Back" menu update3welcome

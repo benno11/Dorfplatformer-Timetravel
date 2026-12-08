@@ -1,0 +1,77 @@
+cut 8 8
+center
+dialog 900 510
+title "Development History 1/4"
+text "2.3.2 build 239 to 3.0 RC1 - chronological commit subjects." wrap
+text "e90fb84 - assets used for 3.0.0 menu replacements" wrap
+text "2f50391 - 3.0.0 inital code chainges" wrap
+text "5f9f3ba - 3.0.0 commit2" wrap
+text "29302d3 - reworking the build system" wrap
+text "1fcb5ad - go" wrap
+text "610790a - Update android-build.yml" wrap
+text "360fa00 - Update android-build.yml" wrap
+text "313d2fa - s" wrap
+text "e9b8f20 - j" wrap
+text "188a771 - Update android-build.yml" wrap
+text "74cf784 - Update SlimMenuSystem.cpp" wrap
+text "ca6a13b - textfix" wrap
+text "4291ec0 - mobile fixes" wrap
+text "61e2d5c - Update TextRenderer.cpp" wrap
+text "664621c - k" wrap
+text "dc158c1 - Update CMakeLists.txt" wrap
+text "6c26f28 - Update CMakeLists.txt" wrap
+text "b78d215 - g" wrap
+text "c1a9c83 - h" wrap
+text "3776e7a - g" wrap
+text "2fc7bf3 - fdf" wrap
+text "d8e8f81 - f" wrap
+text "88467ba - disable lives for custom levels" wrap
+text "314cb4c - Update LevelSelect.cpp" wrap
+text "b3e370a - werftghhgdsadf" wrap
+text "4e148e2 - Warn players to update main levels" wrap
+text "af1e26a - Merge pull request #43 from benno11/fix-mobile-server-connection-bug" wrap
+text "42b985a - 3.0.0 alpha 1" wrap
+text "fb800d7 - update all levels in the game" wrap
+text "7067f98 - remove the assets from android ver" wrap
+text "982465b - fixes" wrap
+text "4fe5df0 - kabooom" wrap
+text "df5675a - llastfun" wrap
+text "1110e19 - server update" wrap
+text "1b6477f - rework hardmode levels" wrap
+text "46234f4 - update low" wrap
+text "d244db8 - oiiio" wrap
+text "012d405 - update level 56" wrap
+text "214da6a - loiuyetd" wrap
+text "cc66c49 - speed garbage" wrap
+text "32f5e59 - Update PlayerController.cpp" wrap
+text "9b000a5 - vfffs" wrap
+text "441e772 - platforms" wrap
+text "2678c50 - fhrgioedgh0erigvhio" wrap
+text "f9ba8a4 - update the water effect" wrap
+text "e02e016 - Update GameApp.cpp" wrap
+text "9f6903f - system" wrap
+text "b1fcc15 - mark the update 3.0.0 alpah1 as complete" wrap
+text "de727c1 - updator update" wrap
+text "db76682 - Update PlayerController.cpp" wrap
+text "d1591e5 - tfkifhk" wrap
+text "8ab6fb6 - Update ShellChraker.h" wrap
+text "2053501 - Update PlayerController.cpp" wrap
+text "b3a608b - Update ShellChraker.h" wrap
+text "5bddca6 - i" wrap
+text "c732252 - secrets yay" wrap
+text "abf6d55 - buffing" wrap
+text "f8bd1f6 - howpowwow" wrap
+text "da3e8f5 - bumper fix" wrap
+text "9832c3b - improvements" wrap
+text "a514238 - new editor features" wrap
+text "8c9da00 - texure fixes" wrap
+text "c01f224 - gds" wrap
+text "3e072f1 - remove the readme" wrap
+text "1589d50 - jgods" wrap
+text "14f1d40 - bugy" wrap
+text "921c9c3 - text shoothing" wrap
+text "516f31b - fixed buggy patch" wrap
+text "c19ccac - uhhh" wrap
+button "Next history page" menu update3history2
+snap center bottom
+button "Back" menu update3welcome

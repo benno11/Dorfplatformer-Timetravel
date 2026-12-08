@@ -83,6 +83,8 @@ struct FrontendMenuContext {
     std::function<void()> applyMenuMusicToggle;
     std::function<void()> updateDynamicResolution;
     std::function<void()> saveClientSettings;
+    bool* showWelcome3 = nullptr;
+    std::function<void()> dismissWelcome3;
     std::function<void()> restartGame;
     std::string localBackupPath;
     std::function<std::string(bool, const std::string&)> localBackup;
@@ -103,5 +105,5 @@ struct FrontendMenuContext {
     std::function<void()> pollUpdaterAutoRelaunch;
 };
 
-FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly = false);
+FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly = false, bool welcomeOnly = false);
 

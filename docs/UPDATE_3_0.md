@@ -1,0 +1,349 @@
+# Update 3.0: changes since 2.3.2
+
+Baseline: 2.3.2 build 239 (6afe6e419dc1c1070c6bac4258f922cd00cd4dd4). Comparison head: 0813567cdbef398ebb67f6a0b39d7c1449267e00. This is a user-facing summary followed by the complete 276 commit subjects, not a guarantee that every intermediate experiment remains enabled. Some subjects are abbreviated or represent reverted work.
+
+## WELCOME TO UPDATE 3.0
+
+- You have upgraded from an earlier installation. This overview covers changes since 2.3.2 (build 239) through the current 3.0 release candidate.
+- Scroll down to read the changes. A full chronological development log is available below. Your local save slots are retained.
+
+## GAMEPLAY AND CAMPAIGN
+
+- Campaign levels and Hardmode levels have been revised, including level-specific fixes and difficulty adjustments.
+- Custom levels no longer use the campaign life limit. World 6 time variants depend on saved area switches; the good ending requires all Worlds 1-5 switches.
+- Hardmode practice unlocks per world after both campaign buttons are activated. Activated buttons persist after death.
+- New and improved level triggers, directional and diagonal camera exclusion zones, invisible boss barriers and shared cycling block movement.
+- Improved floor and wall collision, swept movement, safe escape from wall embeds, moving-block crushing fixes, wrapped actor rendering and object alignment.
+- Updated springs, bumpers, shell and loose coin behavior, reward-box bounce, death animations, water effects and time-period completion tint.
+- Score payouts now use a shared coin-first tally with a steady 1,200 points per second, paced sound effects and overflow protection.
+
+## MENUS AND CONTROLS
+
+- Rebuilt title, pause, settings and level menus using the Slim UI menu scripts, textured controls, animated buttons and docked layout.
+- New settings sidebar, working parent Back navigation across keyboard, controller and touchscreen, and responsive scrolling columns.
+- Copyable About information, build identity, SDL revision, hardware details, sandbox version and updater progress.
+- New pause audio sliders, smooth slider animation, independent gameplay and rendering FPS caps, native text resolution, screen scaling and mobile safe-area controls.
+- Debug free-camera panning and improved debug overlay scaling; mobile debug camera controls are supported in applicable builds.
+
+## LEVEL EDITOR AND GRAPHICS
+
+- Textured editor with brushes, adjustable brush sizes, autosave, object settings, versioned parameter triggers, layers and Save and Play.
+- Touch handling, panning, palette scrolling and high-density pointer alignment improved; editor music is silenced.
+- New solid autotiles 100-103, expanded terrain variations from original compact quarter tiles, grass-to-wall transitions, improved slope joins and inside corners.
+- Repaired tile seams and atlas sampling, corrected legacy object positions and verified level-upgrade corruption; automatic repair and atomic decoded-level publishing.
+- Improved water compositing and internal joins, background parallax sizing and speed, native-resolution rendering and viewport wrap alignment.
+
+## SAVES, ACHIEVEMENTS AND SECURITY
+
+- Global achievements, compact toast notifications, achievement requirements and persistent campaign coin tracking. Coin boxes count as five coins.
+- Three save slots use compact four-byte saves with legacy conversion. Protected achievements and account data use device-bound encryption and signatures.
+- New local password-encrypted backup and restore for all save slots and protected achievements. Online login tokens stay on the device.
+- Process sandbox, checked pointer interfaces, signed Windows EXE/DLL pairs, build integrity checks and sandbox-owned update checks.
+- iOS device keys persist across updates; background suspension, durable quick-resume snapshots, spawn-lock restoration and protected-save handling were improved.
+
+## ONLINE LEVELS AND ACCOUNTS
+
+- Self-hosted level service and account migration; old accounts do not transfer, but local saves and levels remain.
+- Online level search by name, ID, creator and difficulty, paginated results, creator profiles and published-level statistics.
+- Permanent database-backed download links survive server restarts, renames and reuploads; deleting a level invalidates the link.
+- Maintenance fallback serves read-only published levels when the primary service is unavailable. Accounts, uploads and voting are disabled during maintenance.
+- Project 3D maze sign-in support with a persisted signing key; version compatibility and moderation controls remain server-side.
+
+## AUDIO AND PERFORMANCE
+
+- File-backed streaming music and sound effects, pause fade-out and resume fade-in, audible interface feedback during pause, and iOS background audio mixing.
+- Faster Windows launcher version discovery, cleaner shared tile rendering, collision helpers and SDL driver discovery; improved completion processing.
+- Improved native-resolution UI rendering, terrain batching and platform compatibility. Individual fixes are listed in the full development history.
+
+## UPDATES, MODS AND PLATFORMS
+
+- Full and Lite editions, separate icons and packages. Lite limits worlds, scores, online content, mods and some achievements.
+- Native mod API and SDK, mod manager, Android ZIP imports, example Auto Hop package, menu and gameplay extensions, restart, icons and logging.
+- Experimental character customization, hair simulation, attributes, textures and imports were developed during 3.0 alpha/beta. Release and RC builds disable and hide these experiments.
+- Stable, prerelease and nightly channels, manual release selection, updated Windows launcher and updater artwork, architecture-specific Android packages and SideStore sources.
+- Windows installer rebuild and signature validation; Linux releases target glibc 2.31 with compatible dependencies; iOS packaging, Retina, audio and HTTPS trust fixes.
+- Android support retirement notices and staged restrictions are included: offline confirmation from January 2027, February warning, and March end-of-support gate.
+- Some features depend on platform, edition, build type, or updated server deployment.
+
+## DEVELOPMENT HISTORY
+
+- All 276 commit subjects between 2.3.2 build 239 and the pre-welcome 3.0 RC branch are included in four local history pages, including intermediate fixes and reversions. Some older commits have abbreviated subjects.
+
+## Complete commit history
+
+- [e90fb84](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e90fb845fda129dc8438b088348beb8b4407f6fb) assets used for 3.0.0 menu replacements
+- [2f50391](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2f50391eeac6e0d4461fce6a709417002ac1bee2) 3.0.0 inital code chainges
+- [5f9f3ba](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5f9f3baf6a614cc4ceea7fc8bc9a7cba13b83d9f) 3.0.0 commit2
+- [29302d3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/29302d38b6688ce6005a28cd39765f55d7f66d8d) reworking the build system
+- [1fcb5ad](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1fcb5ad9eb6bbbd75c72a700662833c6a2f97570) go
+- [610790a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/610790ab510d6203cf1d4bee8601f9c7788d26a6) Update android-build.yml
+- [360fa00](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/360fa0011a22513320fc3eec7eacd731e17c775f) Update android-build.yml
+- [313d2fa](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/313d2fa9e60f3b454fab59c8cd0a7ef7b17ce7e2) s
+- [e9b8f20](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e9b8f20f354db9f9a5f8297d9bc60d621c6fc09c) j
+- [188a771](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/188a771c19f955cbfb8efcad51cf83929e0685ff) Update android-build.yml
+- [74cf784](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/74cf784f73fa426ed573623f5b7a00f438579551) Update SlimMenuSystem.cpp
+- [ca6a13b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ca6a13b227b0c62bf21a69e22a8d702d2569f530) textfix
+- [4291ec0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4291ec087591addb2c1484303729a8dcca0b0c86) mobile fixes
+- [61e2d5c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/61e2d5caf3270c5d0938c29ea1d84266d2e75f50) Update TextRenderer.cpp
+- [664621c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/664621c2441ced62a5d33c9557cb1985ed4c6048) k
+- [dc158c1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/dc158c172d4ce3df31bb3b07c41e27f4248d5ad4) Update CMakeLists.txt
+- [6c26f28](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6c26f286b32ff6e9096afc8109546447018a1295) Update CMakeLists.txt
+- [b78d215](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b78d215345c6a2f485809e8c9b5bc4680d95176e) g
+- [c1a9c83](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c1a9c83345b03904114b51b0fafa6ac2d94633de) h
+- [3776e7a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3776e7adffa8e3d3435d1f54be853a7d5ec4f659) g
+- [2fc7bf3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2fc7bf39dc41f5ff4f4e2663ff1fbfe6b0af162f) fdf
+- [d8e8f81](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d8e8f819adcdd7155b0e4f04ab12d38b027385fc) f
+- [88467ba](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/88467ba5c7e67c9cc3ad24089fe12accb4ece634) disable lives for custom levels
+- [314cb4c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/314cb4c8ecf6804570aba629fe6cd49592020af1) Update LevelSelect.cpp
+- [b3e370a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b3e370a3d18cfae008cc91863126a0fe8bd76df4) werftghhgdsadf
+- [4e148e2](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4e148e2d06f438f1f4eb43c552da2f5191c5ddc5) Warn players to update main levels
+- [af1e26a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/af1e26a855840ae7971359e5cb8421112367e0f7) Merge pull request #43 from benno11/fix-mobile-server-connection-bug
+- [42b985a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/42b985aef3dbed1e2c508fb85fd6e4ebebccd11e) 3.0.0 alpha 1
+- [fb800d7](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fb800d760ec4857aeb4cd111e086ef109c0dbd72) update all levels in the game
+- [7067f98](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/7067f985cba87b0eb004902542f935511d51e64a) remove the assets from android ver
+- [982465b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/982465b9010b5aa6a2d175bfd1e1a86333ad5ca4) fixes
+- [4fe5df0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4fe5df0b93f8f41b1ea70eee5746b74f0fb124af) kabooom
+- [df5675a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/df5675a30088478979e7b91e6bf2a6dd395ab53b) llastfun
+- [1110e19](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1110e19870a3d335ba002bb09ab0629b449abe67) server update
+- [1b6477f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1b6477ff00c0d02b72e7227624bf880d9e8ce00e) rework hardmode levels
+- [46234f4](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/46234f4455d916eafbaca68f598c1ebed37ed7b1) update low
+- [d244db8](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d244db85bbc971260e980d7d27dacd70a5b59733) oiiio
+- [012d405](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/012d405ebbabd0213fe00ced37ae662833e6fc16) update level 56
+- [214da6a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/214da6a96c18e5ec076f8081e4bb36a3ca920fde) loiuyetd
+- [cc66c49](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/cc66c49ab34f9b279c4f0e35718243b6c9a1401a) speed garbage
+- [32f5e59](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/32f5e59c43e13deb662b51eb39de4fcc3641ff4b) Update PlayerController.cpp
+- [9b000a5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9b000a5cc1c719869005540520b6b2e8456de74c) vfffs
+- [441e772](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/441e772d600d35c0759fe0bb685c7c347201c10d) platforms
+- [2678c50](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2678c50ad53159f15f53ef9ce5af6a6ae348b665) fhrgioedgh0erigvhio
+- [f9ba8a4](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f9ba8a48481f6f496819a032d39d719917f0cfc8) update the water effect
+- [e02e016](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e02e01644b3e4221b89e3f4602e57362347e21a3) Update GameApp.cpp
+- [9f6903f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9f6903f8d4c880f33c8606a07b87b9fab74b9a3d) system
+- [b1fcc15](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b1fcc150bddfbd070c0ca3c80b61eeb781513abf) mark the update 3.0.0 alpah1 as complete
+- [de727c1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/de727c1bf5d1968ce5a81807ab255e10a0cb6e4b) updator update
+- [db76682](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/db76682a1cfad1128eb786056b8c4c6965b41931) Update PlayerController.cpp
+- [d1591e5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d1591e5b8ae3b0c269165413c085dc1c0c409b7e) tfkifhk
+- [8ab6fb6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8ab6fb6cabc8ed8a12ea5a1db51e87e02fde8f87) Update ShellChraker.h
+- [2053501](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2053501768500a37c427ecf4251c868f8e319f1f) Update PlayerController.cpp
+- [b3a608b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b3a608b6311390cb3e8f7ee3250ff04a1e168ea4) Update ShellChraker.h
+- [5bddca6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5bddca670137ea1da7d77be591dde47e3e042ef2) i
+- [c732252](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c73225278f8df6b21c6ee773ebfd1c7b72154778) secrets yay
+- [abf6d55](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/abf6d557fbf2acc7b31ffd806f0a1d6c43c7c8ae) buffing
+- [f8bd1f6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f8bd1f68e081d20cf2cbfbc8e9a557c5a91697ba) howpowwow
+- [da3e8f5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/da3e8f55eeee9157ac32f38b56f20df85e49e219) bumper fix
+- [9832c3b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9832c3b813358be099fa5e86c33dcc49daef528b) improvements
+- [a514238](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/a51423838be4d0a3e8de6926dd87167f12641643) new editor features
+- [8c9da00](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8c9da00ef9297f12f65716545db76194f09eb028) texure fixes
+- [c01f224](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c01f224998d92db2958038765fbe58773f6514ca) gds
+- [3e072f1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3e072f1c67190f0be0bd7f1fcfc77e4078bcb2d6) remove the readme
+- [1589d50](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1589d50f3cd7c1799efb16d839bbedbf786bedb8) jgods
+- [14f1d40](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/14f1d408d2489a59af97ef874c0ea6dafc6e585c) bugy
+- [921c9c3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/921c9c393f4f8f31218a9d6cf9944ae0deb50386) text shoothing
+- [516f31b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/516f31b9e5b842a4edde7e21a5dcc65fd8a0722c) fixed buggy patch
+- [c19ccac](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c19ccaca8a6a2036d071d1968fa142479bfd2838) uhhh
+- [2f2abe4](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2f2abe405dcab0be260e74cf2bdbf3cf777adbc7) bb
+- [c8d94ac](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c8d94ac486af1e4a9ad036e83dcbfda539c217df) gdxgf
+- [8d00321](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8d00321c63cf700cb8ce25217edb9baa8ace71b6) uhhgfg
+- [ad60023](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ad60023acd46b29ea1b427f85437efa29b788ffd) hide experiments
+- [c8be215](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c8be215274fa548ce2c27398a44ac6b424ac62b1) rmexp
+- [2cf448e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2cf448efa4bf5f77fe3f5356fc5da6eb8132270e) Update GameApp.cpp
+- [ea4d480](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ea4d480607cfab34094cd6f91088f64d26880afa) Update GameApp.cpp
+- [96ea91d](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/96ea91d6685e0edf7c383c1ae89f700ea84775d2) Update GameApp.cpp
+- [84b6216](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/84b6216b89e403a947210f0e0278993d04233b5c) e
+- [e72dc3c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e72dc3caf220b53f9d322f8f88cb3f89cad3e54c) Update WindowsLauncher.cpp
+- [a388f79](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/a388f79ab8d8ac27441185845a45dbb37bf3d33d) Update CharacterAppearance.h
+- [f16592b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f16592bdcd023426c0db19ed46693a081d1f2b72) add side hair
+- [211cba6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/211cba617188c934febb4a12fac2f7f7d47dd4bd) d
+- [48f4994](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/48f4994c8bafc53610ab34bb99a6917f010ef773) 3.0.0 alpha 3
+- [8bfca91](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8bfca9134fc55496e5132e0160ae694021173fe5) Remove legacy menus replaced by Slim UI
+- [70f85f9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/70f85f93fb78a6ad0afc46908a9b72c8e570aedd) Enable debugger behavior in Android debug APKs
+- [efb7328](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/efb7328746881dce968e87f4125246d9f1392f2b) Fix wrapped backgrounds and debug overlay scaling
+- [2783fa7](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2783fa7b6a6edecb62c9ce64c1f01424db8c5adc) Change tint color for completed scene in time period 3
+- [75f2eda](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/75f2eda2f26b1efbb5b223cebe7fdf7239e01fcb) Change tint color for completed scene in time period 3
+- [ef50752](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ef50752e28250b4a8b3277e79d5022934c67b25c) Add check for debugger attachment to stop running
+- [9ee1959](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9ee1959dd7514f1d57291e99320e9fdb21c1767f) Add invisible boss barriers and update level 40
+- [730ba58](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/730ba586a01ab1c3f1bd2477b5301201e77a836e) Disable running flag when debugger is attached
+- [cc2940d](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/cc2940d6445e3f0ae08b4c217f757ab51535bebc) Add enforced Lite edition and restrict World Select
+- [9d25470](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9d254708cd68579862c52459e68e8208fa7033c7) Build Full and Lite editions in GitHub Actions
+- [6966442](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/69664423c2732408901f8fe24f9b68debdc726d5) Disable Lite scoring and cap full score payout at 1200 per second
+- [d2d4741](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d2d47414a546d510ca5960ae4ab37ef0c38d9ae5) Keep score payouts steady with paced tally sound effects
+- [10e61c4](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/10e61c40dfeafd1fc28427bce00471d65ff9dda8) Ensure score payouts reach exactly 1200 points each second
+- [833988f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/833988f33911a8dfcd3b7ce6fdac07e1d4c7be1b) Use supplied artwork for Lite edition app and package icons
+- [57ab992](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/57ab99212c8e219e755f4515eb9d7b3ed5186145) Animate menu buttons and add copyable About values with per-frame score payouts
+- [652b20b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/652b20b37c2af7fe77dfa9416bfba66a7c52a95a) Add configurable level parameter trigger objects with versioned values
+- [6b3c01e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6b3c01e896b7a78267aac693636a86b8aef6719c) Texture the editor and add autosave, object configuration, and layers
+- [804eb8d](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/804eb8db8f2117b806d1c94e207db6831f8ac0e5) Add level upgrades, editor brushes, pause settings gear, and death animation
+- [18b8cc0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/18b8cc0ef5c3e09d37f6257513da83622a81f73c) Always rebuild Windows installers instead of publishing stale binaries
+- [c908502](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c908502922ba16bd2a8418cabff2b3662cb207dd) Set explicit Windows installer output and fail CI on build errors
+- [7f4a633](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/7f4a63305b96fe35f3aae4b47e718331901e0092) Adjust brush size increment in LevelSelect.cpp
+- [9060f96](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9060f969131d772fbc36857e9b787d66e572abfc) Add stable native mod API, mod manager, SDK, and Android ZIP imports
+- [ef6d1fe](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ef6d1fe81574a5a477fd6df74445daddd2550b1b) Include exported Auto Hop mod package and download instructions
+- [c07343a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c07343a45b1fe246acead5ffaef3544ddf6c0c3a) Add ready-to-import Auto Hop binary archive
+- [7ece634](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/7ece63439afd288345f95c97b0cb24a0beb7c80c) Change tint color for completed scene in time period 3
+- [4d62022](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4d62022212eb48972b8d29ff3a433bef7f974140) Add global achievements and green toast notifications; fix installer edition and water filter
+- [539a578](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/539a578f8be04495670f4c39e00587d5c311394d) Add achievements menu with global unlock status in Full and Lite
+- [389d953](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/389d9531b595f5486747eabd40e91b2df6981525) Use four-byte save format with automatic legacy conversion and Lite achievement filtering
+- [197c924](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/197c924736982001355f5e6fecc99a66bdf48540) Preserve activated buttons when respawning after death
+- [fc8908e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fc8908e4ad854058589ede915f26347871a0465f) Select World 6 time variant from saved area button requirements
+- [c162641](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c162641bb6ad6ab799e9a3ddd4e75f923a5bcff8) Add camera exclusion object with directional viewport avoidance
+- [15a89f6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/15a89f60ce044c7847f8bc8f237e432a085cf8a4) Slide camera smoothly along combined exclusion boundaries
+- [8f941a5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8f941a529dde51eb9252129d73aa8641cf850b01) Add diagonal camera exclusions and fix wrapped actor visibility
+- [0db31b3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/0db31b37b0a6e046c6af25a937f02e4c2758478b) Extend mod SDK with menu and gameplay APIs, restart, icons and logging
+- [f168ff8](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f168ff885cfa45b12d6c5e2177820441bd2ced6c) Encrypt private profile data and add process sandbox with checked pointer API
+- [c1176d9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c1176d99371f714e995bf3563e67b08c006aefa7) Verify signed EXE and DLL build pairs and fix MSVC environment reads
+- [b105c89](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b105c890ebda5010fffee461d63b4f5d64b96c5a) Fix unity build collisions in secret saves and Windows text rendering
+- [0976aec](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/0976aec5dc15981f69dec2bb8ce01543b36add9c) Move update checks into sandbox, show sandbox version and fix x86 XFG
+- [8e0aafe](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8e0aafee06198093c74537dbe44bfa72109ff976) Update config.json for version 3.0.0 Alpha 4
+- [1d25716](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1d257167d06fad33f460b3e30ce1d71f8357daba) update all ingame levels
+- [b6a8c23](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b6a8c23698a04f2b65dbdda368591cb65037525a) Add persistent nightly and weekly prerelease update channels
+- [4f7b585](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4f7b585f610e44aeb5d1c3dac44a48be063db06a) Merge pull request #45 from benno11/agent/update-channels
+- [d93e994](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d93e99478b3c3eeb04c02f1eb8d14cf492523c8a) Publish Android release APKs with architecture-specific update URLs
+- [883f183](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/883f183a22812fc95cce123e7af0310b1293d6ac) Merge pull request #46 from benno11/agent/fix-android-channel-packages
+- [bd877ae](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/bd877aec584065364ea5d32237166fd9fc39e99e) Disable incremental linking for signed Windows build pairs
+- [ef642ef](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ef642ef0c322a119b05f4822f01bc2cec4d21c72) Merge pull request #47 from benno11/agent/fix-x86-pair-section
+- [a903e79](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/a903e798492c147c2e2913f4fc350e4a3b01845b) Allow selecting a published main build as the current prerelease
+- [bd4b6f2](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/bd4b6f2d9b9e1f4e0d5f24a612eddd1736477518) some resource work
+- [dec6a89](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/dec6a898b25e4e095a3425a4bb194c4721a70a74) Merge branch 'main' of https://github.com/benno11/Dorfplatformer-Timetravel
+- [99dba5a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/99dba5a81dbc39abfcf2ac08cc79cec58eb8a906) Move block 48 vertically on a shared eight-second 60 Hz cycle
+- [9735913](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9735913eeeaf176984605de0b3fa9c05a56eee95) Shrink pause buttons and place Settings on the left with pause artwork
+- [fa35568](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fa355685655b1d1ed823cfffd06a75146f12399c) Play sound effects for gameplay activation, buttons and request failures
+- [ee253b6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ee253b67bf4ab01321ea933a04e6927fd78dafd6) Prevent Windows min/max macros from breaking network sound tests
+- [01219cd](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/01219cdfed637bf257b3adea3150d3efd901554d) Restyle achievement toasts as compact browser notifications
+- [3ded6ba](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3ded6ba1431ff650715816427472d924fefe68e6) complete the settings menu texure work
+- [59deeb5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/59deeb51ac40f3befb6338932a5b737b8e973bbb) Update GameApp.cpp
+- [2e6d7e3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2e6d7e39ca1140b93a6e58856673be40fc8001fd) Close pause Settings fallback scope before level completion rendering
+- [c0f8aea](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c0f8aea6452a3f0143bd0f3acea342a5b9ec692e) Remove pause Settings gear overlay and unused texture loading
+- [50ea662](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/50ea66236305f31b1526b9a643b038598f81966d) Update GameApp.cpp
+- [c1b1b59](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c1b1b59f9e1a03dc868ed6253fac0fcf7d0b045d) Align active object wrap copies with tile-grid coordinates
+- [25dbee5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/25dbee5aca08348bc3ae72893587bf833168948d) Keep legacy object X positions aligned with normalized tile grids
+- [dacaa1b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/dacaa1be9facfaaf135a1ed0ce8bcbc85b7f72d0) Add a debug free camera with independent panning controls
+- [1b4c9db](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1b4c9dbce534898c3c9167d51eaf036966df3959) Add a mobile debug free-camera button and touch panning
+- [9bead1c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9bead1cdd626bf9bc1db6dab3abe4c698e692a28) Repair level 39 object coordinates and remove its duplicate shield
+- [6aff33e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6aff33ec61ba408e8fa58e0e4eaaaa14ee653c22) Automatically detect and repair verified bundled object coordinate corruption
+- [5d975aa](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5d975aaf55c18ff7f4a8ecfdd0aaeb04790a475b) Validate legacy upgrade boundaries and publish decoded levels atomically
+- [d7292f8](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d7292f86929ee23de193c7733fb66b1809446a40) Stream all music and sound effects from file-backed audio sources
+- [e2c5cd3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e2c5cd361eae34b200d802eb4ba8604faef6cd55) Bounce loose coins on springs and bumpers
+- [3212480](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/32124803e25c9ea160f5cebb187509f854608337) Show sandbox update progress and skip runtime installation on updates
+- [aa273f0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/aa273f04f5887d1566a7a13bf9cde5205b06e286) Bounce player upward when opening reward boxes
+- [22bd783](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/22bd7837a52d3daa99f39c88afe12e9bb14d483f) Add persistent achievement for collecting every campaign coin
+- [d46f3bb](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d46f3bb40d8713906a5c86bdb17fb9ea48cec5cc) Add achievement requirement menus, textured sliders and docked menu layouts
+- [4000e18](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4000e189fcf1f4f138189acd28480d8d852bb1e8) Move menu definitions into MenuScript templates and animated view files
+- [6a23b8b](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6a23b8ba80cc98c0670ca54af04e7c79c1d68f79) update the menus
+- [e48d7b0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e48d7b036667d3ddacc4b76df63e242ae7a173a7) Place snap areas independently and expose achievement requirements
+- [0867057](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/086705757e47887d4e0630152b37b1479d63617e) Clip menu content within independent horizontal snap columns
+- [b7f009f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b7f009fdf7cf9920a87e08f3220f560168827679) Stretch game and menu canvases to fill the output resolution
+- [5a40074](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5a400744ae82f6d1d99b87660d00901b2ebf5228) Import menu updates, enable Save and Play, and fix even brushes
+- [3b49d4a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3b49d4a173488f9d52453ff5644171f40ab755a2) Improve short hair movement and reset side lengths
+- [0246e9d](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/0246e9da802cd6798b17e9db7b428436b39bf5df) Schedule build 400 prerelease for November 17 at 02 CET
+- [fd4dac8](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fd4dac8cfa9db805dcc966c9aab87b1f9c600767) Batch coin achievement saves and name Alpha 4 Bugfix 1 builds
+- [5ad3e00](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5ad3e00b431a7ffb758f6dda8468667071f0a621) Require World 5 switches before entering the good ending route
+- [430fa30](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/430fa30535d89460302b88865251dec9214a61d5) Require all Worlds 1-5 buttons for the good ending route
+- [90604e0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/90604e05a1cc4c483e48f04b73cb50b7be11b40b) Use consistent back hair dynamics at every length
+- [cc27a6a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/cc27a6a574be8bfda62009d9fd624baba4a93245) Keep simulated short hair visible outside the player bounds
+- [56b32c9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/56b32c9571defffaf9427708f7748812bd3c83ee) Avoid false crushing when standing beside cycling blocks
+- [fc0ce5e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fc0ce5e6060cbc593c3702ee27a1b193e468a5d9) Give the far background layer a distinct parallax speed
+- [fbe9859](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fbe9859ea9fd3f81cea94492da0537413cbf4ad1) Restore iOS toolchain builds and package validation
+- [b7cfe98](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b7cfe9811ac2e5bb089ec151cde2a66236b8740f) Use portable file listing in iOS packaging smoke test
+- [9ce09c8](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9ce09c8dad84fa71ed4ffea65c2bac3b7546521d) Isolate iOS smoke fixtures from production build settings
+- [a4147dd](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/a4147dd10af15ac8211126163ac936f7da660dbe) Resolve iOS bundle paths and align packaging executable names
+- [83db7b5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/83db7b530529c0474b3194972392d94c775b2d63) Compile the iOS asset catalog as a bundle resource
+- [395fc21](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/395fc21efb43b4752a426bf6c8b2131a48e7c70d) Validate binary Info.plist files produced by Xcode
+- [a15021c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/a15021c93171372bf97b48660e070497dfbe5a9c) Align iOS asset requirements with current menus and levels
+- [f306055](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f306055240ed19d0f2beb85ecc0a11f3525ebbd0) Fix iOS Retina rendering, resource lookup, audio session and HTTPS trust
+- [2af1414](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2af1414ba00d86269814856c14f189c41d157499) Enable PNG JPEG and MP3 decoders in packaged SDL dependencies
+- [d18b49e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d18b49e0d2dae27da16c5a62c3d9e5751151938f) Keep iOS private-save keys stable across app updates
+- [7cd66e0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/7cd66e0f0f4334223750a37b5faf15e2564cecde) Add safe-area pause buttons to iOS gameplay and editor
+- [96fab6f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/96fab6fa09288c3c831b45d66c626a78d433cd73) Configure iOS to suspend instead of exiting in background
+- [4b0d4bc](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4b0d4bcabbd3af5e7800b29fbba53800cd6dbcf7) Suspend iOS event loops and streaming audio while backgrounded
+- [849b5d6](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/849b5d6b36f223bc91628f23bcad067aca78eef8) Publish a verified SideStore source through GitHub Pages
+- [dcbcd66](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/dcbcd6625127a48ee478d5e68287c359a9fbb2fb) Read draft SideStore releases before their tags are published
+- [bbade6e](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/bbade6e7bc99d83cebbc31cb22a98f9f9b666070) Preserve device-reset and quit events across iOS sleep
+- [85ac391](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/85ac391ddc914bceb2a61874048e45c8ad5c91b6) Restore iOS gameplay sessions with durable quick-resume snapshots
+- [5a2cb50](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5a2cb500bbe7994495615d110e1b2ae2455a2ace) Protect private saves during iOS quick resume and mute loading
+- [14381c3](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/14381c3b8fac2e66ff60ddaa1d26eafcb0e34db6) Fade gameplay music and effects out on pause and back on resume
+- [f4d8d5c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f4d8d5c99c9cb6722c285e7e3b18ffa1fc4bd7eb) Restore spawn lock state without resetting saved player position
+- [58da006](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/58da00616b539af392a93c5a3f46fe033ade8347) Keep interface sounds audible during gameplay pause fades
+- [e41b5da](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e41b5da68a7431240c0cca428ae0aacc40a3540c) Publish separate nightly and weekly prerelease SideStore sources
+- [f4d8dbc](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f4d8dbc34d43e73b4ae382f906272ec9609b531f) Expose menu platform variables and omit iOS updater button
+- [0ff94d5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/0ff94d5d79cda5b7dfb6339f07a65c1416eb9ed2) Follow manual iOS prerelease pins in the SideStore source
+- [428a213](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/428a21325f2e13cdad8354c3b2ddad37ff6aeba3) Match parallax layer sizes and render iOS at native resolution
+- [1f9e5ae](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1f9e5ae6dd9ae9779cbda6ba5ca84e3a45ebdc6f) Apply shared background sizing and native iOS resolution to main menu
+- [1294eed](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1294eedabc4cb1eb7b573172577f6bd3ace99479) Scale menus down to fit smaller screen canvases
+- [c0e8074](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c0e8074c2613a6357670d56ebad99ee30556e219) Apply screen scaling to gameplay and restore settings window sizing
+- [e135a63](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e135a6334369edcd87cf859fec9735bf36183ee5) Prevent block seams with pixel coverage and isolated atlas sampling
+- [449d9fe](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/449d9fe4700eca955482ab4bad7a5f4b52d10912) dddd
+- [3d51bd0](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3d51bd0c049e2e59f4a67830c11f8965e866e71e) Remove slider button surround and animate only the handle
+- [f2a21cc](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f2a21cc33e58084d018c5be5192115f708d3f90e) blah blah
+- [27952ea](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/27952eaaeb3bb0fb62b2513116f4fb686444c510) readd ios Required iOS source assets
+- [4fb2040](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4fb2040d19fe3bf977b7b6fcd922c8c2eb182b55) iommu
+- [b49f0de](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b49f0de2ecb915e96ab42f33557c51f558518416) Add solid default autotiles 100 through 103 and neighbor rules
+- [2aee3fc](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2aee3fc8cd0d25dfaf7a5290e06188e1b2f680ca) Shift new autotile neighbor checks and separate production and test builds
+- [c55695a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c55695a9a780444fc67a7cc862eb0afe16667f0e) Use tiles 100 through 103 for grass transitions into walls
+- [2d8556c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2d8556c7233f07777489992b00c2ee9a1ed100d8) Composite overlapping water tiles once for uniform blending
+- [1845833](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1845833d2db391f32c93973ce271f3819d6f77eb) Increase vertical overlap at internal water tile joins
+- [13695d9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/13695d94520cfa5ab4a4298891c00b5e83bd0420) Count coin boxes as five coins in achievement progress
+- [4b2c44f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4b2c44f74a0269d72c7c902709215ca4abed9e26) Sweep solid movement paths and allow controlled escape from deep wall embeds
+- [211618f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/211618f39a7403a22176899db6caa475d9961591) Allow iOS game audio to mix with background apps
+- [ac79168](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ac79168d1c8c7525d295a82efce8188a6f489768) Silence editor menu music and align high-density editor pointer coordinates
+- [3bb4feb](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3bb4feb04120985a072b21e951ddde850737a3da) Add pause menu music and SFX sliders with icons
+- [7600dab](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/7600dabc0faf280a9fcd64ce3958d8a1e0b198b1) Preserve pause slider texture borders like Audio Settings
+- [dc52bec](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/dc52bec6842209ee4218d1700760f4a36ff411e7) Move pause controls below title and use black audio icons without labels
+- [4444c13](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/4444c138eb9b7a65db555c4e1d286402e19fc86f) Remove pause volume percentages and smooth slider rendering
+- [6cfa736](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6cfa736fbc97a514dbb4fdea26dcb52093c24d60) Smooth settings audio slider fills and handles
+- [de06b58](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/de06b587d0e55f6da54f1802201557e57a04fe6a) Add saved independent gameplay and render FPS caps
+- [51762c1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/51762c10c65cad6e49da65bc38c29aa92cbde793) Add cleaned transparent audio and iOS pause icons
+- [46904ef](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/46904efc57cd29e3d0f8b3334d788e2189109d4b) Make pause panel wider and shorter through menu dimensions
+- [ace5044](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ace50440785f35a7707856472ddff32382288d5c) Integrate original compact terrain quarters into game and editor tiles
+- [027ef02](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/027ef02d546ee0b9904b583fdcd35818ac2e2f98) Generate expanded terrain variations from original quarters on level load
+- [f79a7e1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f79a7e1d27c329a8858126338ef470683895d31c) Align terrain variant seams and complete inside corner layouts
+- [c5b2f39](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c5b2f3978171370478aa1e712226f86dda9e2627) Remove inconsistent mirrored soil interiors from generated terrain
+- [d82fa45](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d82fa45262c4c7e7a528df3bd0274d92a23a3ed4) Use a consistent original grass fill across generated terrain shapes
+- [87616f4](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/87616f457bcbd31dee8d920f57c17d2ce599df1c) Align side and bottom terrain soil with interior blocks
+- [fd0068a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fd0068ae0ef7c84ed9353f80532393a160fe4d7e) Make terrain side and underside outlines continuous
+- [6bbca73](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6bbca7353dfc17147f975a6154084e3a278e2de5) Restore original patterned terrain side and bottom outlines
+- [0ac7b15](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/0ac7b154db91047c12cfb3fd4d13507631163a60) Match default terrain fills and joins to slope tiles 83–87
+- [19303ef](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/19303ef92b2b2d4e85b1cc6bd98d841bc99d8a00) Restore original slope textures for tiles 83–87
+- [29d9bec](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/29d9bec28cf960239655e7d54b046732c7c06f2f) Restore exact original packed slope sheet
+- [ffba55f](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ffba55fab13d009a5ca0764c868eb6288bb4f081) Unlock hardmode practice per world with both campaign buttons
+- [c87d0d9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c87d0d90aa4f3af8e2b6e7bb890533415b56fdaa) Connect terrain to slope infill tiles 85 and 88 in all directions
+- [f25cd53](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f25cd53a02387a0c59abe91e0ef8081359415f5f) Skin Windows launcher and updater with game menus and keep game unpinnable
+- [37b82e9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/37b82e95317ed50f40abf48fab5b6ff18d8b5260) Add manual prerelease and stable channel update actions
+- [3c6c377](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3c6c3772fc843e9b6c33d1a8e2e0f7afcaddf48c) Serve Project 3D maze authentication from TimeTravel
+- [02f8623](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/02f8623cc3d0014f7152eadc3a050e74e6911059) Generate and persist a default maze signing key
+- [cb86451](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/cb8645188ec34dcf104e096715c4d65edf5ed832) Build Linux releases against glibc 2.31 for broader distro compatibility
+- [1a5f337](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1a5f337ad269a85df67bc7c5f7e3f2879f376dc5) Upgrade container Autoconf to build modern gperf on glibc 2.31
+- [fab83f1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/fab83f1fb39d234c45b610090e55d792ee659cd3) Build modern Python for Meson without raising Linux libc requirements
+- [d063318](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d063318d9e008a5f13733f396bdc4c73cef9e6aa) Keep modern libsystemd build compatible with glibc 2.31
+- [33ee85d](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/33ee85d8505e8f469ac300a5ea8f1e76b12f0866) Build portable D-Bus client without optional systemd service integration
+- [3f72d05](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3f72d0579d6cdb2e6e8aea5ed853bc3335fe62e6) Install parser and code-generation tools in Linux release container
+- [1431f09](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1431f09acd34f97dcb05c28248a7c5cf5646d246) Keep PipeWire audio builds compatible with the Linux release toolchain
+- [d5cc5d1](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d5cc5d1810eacf22649819d4b31ca8ade12c8253) Pin the validated Linux dependency catalog for reproducible compatible builds
+- [73f02d2](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/73f02d2d391ea336dd3aab53a82a0b200f3028cc) Allow private PulseAudio runtime directory checks inside Linux sandbox
+- [f2ad1d9](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f2ad1d97ea13128e78430c4d8192d457544256ca) Update version from Alpha 5 to Beta
+- [564fef5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/564fef5f0d474b0393b472a14aa406c178cbea7b) Add Android discontinuation notice and shared settings navigation sidebar
+- [afc4e22](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/afc4e2250a69cd5fad3a270caf5cacdb3af2d87a) Require offline Android startup confirmation from January 1 2027
+- [cc7906d](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/cc7906d09083b35d750c670d5c84806f3ac7a0b2) Disable Android retirement mods and add February warning and March quit screen
+- [6dff564](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/6dff564ac3b7d751e2024e1c56ce7ff0cda6b36d) Add date checks to prevent game execution
+- [c6cb581](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/c6cb581e8b4ae65e21d55bab7ef45fadac144025) Fix date checks for year and month in AndroidEntrypoints
+- [2e73b77](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/2e73b77850fc88e067bdb4dd3cb44d0a518d2d86) Update AndroidEntrypoints.cpp with includes and directives
+- [f035d95](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/f035d954e58a3fb0c8d25cebb1688e704d29b41e) Fix date condition check in AndroidEntrypoints.cpp
+- [5c105ad](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5c105adce54e5c818b4d36c5c672bbc81c03914f) Fix comparison operator in date check
+- [bca5310](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/bca5310c29c57bc0974701dd754afcf8f1dc79c1) Refactor date checks and return values in AndroidEntrypoints
+- [e65e1bb](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/e65e1bbcd2ad6d4c20a00e505ba8e79a089b5b4a) Implement build expiration warning feature
+- [faffc28](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/faffc281cf2d9e1ff1e66b88b7e01501ff3145fe) Reorder includes and add pragma once
+- [7803525](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/78035256f2e51f52a52b40a5c88f4585fcf58b09) Replace ShowExpirationWarning with CheckExpiration
+- [3baabc5](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/3baabc5d928e7e6053abf6fbefa27722b7fd3f47) Remove SDL.h include from AndroidEntrypoints.cpp
+- [1e1f646](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/1e1f6468e988f63a2c5eaad9672919400444db5d) Optimize launcher version discovery and picker rendering
+- [26917be](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/26917bed7a0aa9c90ae904b44906eeaac1d0e6f9) Simplify shared game rendering, collision and driver discovery code
+- [5e1375c](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/5e1375cc0b59b40d52e4d99e44b5284465bbd99b) Merge pull request #1 from Benno111/optimize/windows-launcher
+- [54f24f2](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/54f24f26143d73365186a74e2e8906e99ea90334) Merge pull request #2 from Benno111/refactor/ponytail-game
+- [2015127](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/20151278d60d9a43d691b9115bc228f3a95c8bba) Prepare 3.0.0 RC1 and streamline level completion score tally
+- [47c0def](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/47c0deff991259dfb6d7713e4799cfa145208d7a) Add creator profiles and paginated online level search
+- [b15b17a](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/b15b17ad849960fe40535b9bc210169f36a0b423) Persist public level download links in SQLite
+- [41ae949](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/41ae9496bc84fa2a6b3fe0b6d1edad80b18d609d) Cover link migration and account renames in server tests
+- [8cdbb39](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/8cdbb39ef247e192aa629a8340a33e4760c37169) Add read-only maintenance fallback and public level snapshots
+- [9e81335](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/9e8133589477a165e5949f4beed334f88471b57f) Handle SQLite WAL snapshot access and close test HTTP connections
+- [d619baa](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/d619baa8ee5e9331a7e5145ae127aa1548dede1f) Block experimental features in release and release candidate builds
+- [ca4a3ad](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/ca4a3ad1eade8b4762ad7f8d8b45dc019e327470) Hide experimental menus entirely in release and RC builds
+- [14bbe34](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/14bbe34894f5d7a9927026d22e62aabef0f60f23) Correct menu parent navigation and unify all Back controls
+- [055ddde](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/055dddee8e944bb84e9c9152fa0c372cedda5258) Add password-encrypted local save backup and protected achievement restore
+- [0813567](https://github.com/Benno111/Dorfplatformer-Timetravel/commit/0813567cdbef398ebb67f6a0b39d7c1449267e00) Preserve legacy slot formats and guard restore during gameplay

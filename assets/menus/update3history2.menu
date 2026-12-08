@@ -1,0 +1,78 @@
+cut 8 8
+center
+dialog 900 510
+title "Development History 2/4"
+text "2.3.2 build 239 to 3.0 RC1 - chronological commit subjects." wrap
+text "2f2abe4 - bb" wrap
+text "c8d94ac - gdxgf" wrap
+text "8d00321 - uhhgfg" wrap
+text "ad60023 - hide experiments" wrap
+text "c8be215 - rmexp" wrap
+text "2cf448e - Update GameApp.cpp" wrap
+text "ea4d480 - Update GameApp.cpp" wrap
+text "96ea91d - Update GameApp.cpp" wrap
+text "84b6216 - e" wrap
+text "e72dc3c - Update WindowsLauncher.cpp" wrap
+text "a388f79 - Update CharacterAppearance.h" wrap
+text "f16592b - add side hair" wrap
+text "211cba6 - d" wrap
+text "48f4994 - 3.0.0 alpha 3" wrap
+text "8bfca91 - Remove legacy menus replaced by Slim UI" wrap
+text "70f85f9 - Enable debugger behavior in Android debug APKs" wrap
+text "efb7328 - Fix wrapped backgrounds and debug overlay scaling" wrap
+text "2783fa7 - Change tint color for completed scene in time period 3" wrap
+text "75f2eda - Change tint color for completed scene in time period 3" wrap
+text "ef50752 - Add check for debugger attachment to stop running" wrap
+text "9ee1959 - Add invisible boss barriers and update level 40" wrap
+text "730ba58 - Disable running flag when debugger is attached" wrap
+text "cc2940d - Add enforced Lite edition and restrict World Select" wrap
+text "9d25470 - Build Full and Lite editions in GitHub Actions" wrap
+text "6966442 - Disable Lite scoring and cap full score payout at 1200 per second" wrap
+text "d2d4741 - Keep score payouts steady with paced tally sound effects" wrap
+text "10e61c4 - Ensure score payouts reach exactly 1200 points each second" wrap
+text "833988f - Use supplied artwork for Lite edition app and package icons" wrap
+text "57ab992 - Animate menu buttons and add copyable About values with per-frame score payouts" wrap
+text "652b20b - Add configurable level parameter trigger objects with versioned values" wrap
+text "6b3c01e - Texture the editor and add autosave, object configuration, and layers" wrap
+text "804eb8d - Add level upgrades, editor brushes, pause settings gear, and death animation" wrap
+text "18b8cc0 - Always rebuild Windows installers instead of publishing stale binaries" wrap
+text "c908502 - Set explicit Windows installer output and fail CI on build errors" wrap
+text "7f4a633 - Adjust brush size increment in LevelSelect.cpp" wrap
+text "9060f96 - Add stable native mod API, mod manager, SDK, and Android ZIP imports" wrap
+text "ef6d1fe - Include exported Auto Hop mod package and download instructions" wrap
+text "c07343a - Add ready-to-import Auto Hop binary archive" wrap
+text "7ece634 - Change tint color for completed scene in time period 3" wrap
+text "4d62022 - Add global achievements and green toast notifications; fix installer edition and water filter" wrap
+text "539a578 - Add achievements menu with global unlock status in Full and Lite" wrap
+text "389d953 - Use four-byte save format with automatic legacy conversion and Lite achievement filtering" wrap
+text "197c924 - Preserve activated buttons when respawning after death" wrap
+text "fc8908e - Select World 6 time variant from saved area button requirements" wrap
+text "c162641 - Add camera exclusion object with directional viewport avoidance" wrap
+text "15a89f6 - Slide camera smoothly along combined exclusion boundaries" wrap
+text "8f941a5 - Add diagonal camera exclusions and fix wrapped actor visibility" wrap
+text "0db31b3 - Extend mod SDK with menu and gameplay APIs, restart, icons and logging" wrap
+text "f168ff8 - Encrypt private profile data and add process sandbox with checked pointer API" wrap
+text "c1176d9 - Verify signed EXE and DLL build pairs and fix MSVC environment reads" wrap
+text "b105c89 - Fix unity build collisions in secret saves and Windows text rendering" wrap
+text "0976aec - Move update checks into sandbox, show sandbox version and fix x86 XFG" wrap
+text "8e0aafe - Update config.json for version 3.0.0 Alpha 4" wrap
+text "1d25716 - update all ingame levels" wrap
+text "b6a8c23 - Add persistent nightly and weekly prerelease update channels" wrap
+text "4f7b585 - Merge pull request #45 from benno11/agent/update-channels" wrap
+text "d93e994 - Publish Android release APKs with architecture-specific update URLs" wrap
+text "883f183 - Merge pull request #46 from benno11/agent/fix-android-channel-packages" wrap
+text "bd877ae - Disable incremental linking for signed Windows build pairs" wrap
+text "ef642ef - Merge pull request #47 from benno11/agent/fix-x86-pair-section" wrap
+text "a903e79 - Allow selecting a published main build as the current prerelease" wrap
+text "bd4b6f2 - some resource work" wrap
+text "dec6a89 - Merge branch 'main' of https://github.com/benno11/Dorfplatformer-Timetravel" wrap
+text "99dba5a - Move block 48 vertically on a shared eight-second 60 Hz cycle" wrap
+text "9735913 - Shrink pause buttons and place Settings on the left with pause artwork" wrap
+text "fa35568 - Play sound effects for gameplay activation, buttons and request failures" wrap
+text "ee253b6 - Prevent Windows min/max macros from breaking network sound tests" wrap
+text "01219cd - Restyle achievement toasts as compact browser notifications" wrap
+text "3ded6ba - complete the settings menu texure work" wrap
+button "Previous history page" menu update3history1
+button "Next history page" menu update3history3
+snap center bottom
+button "Back" menu update3welcome
