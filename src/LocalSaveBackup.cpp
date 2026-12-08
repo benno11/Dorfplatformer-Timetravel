@@ -106,13 +106,14 @@ bool capture(const Slots& slots, const Json& protectedSave, const std::string& e
             std::optional<Bytes> bytes;
             if (!readSlot(path, bytes) || (bytes && !validSlot(*bytes))) return false;
             if (bytes) {
-                // Older JSON slots can contain legacy credentials. Preserve
-                // compact saves verbatim, but scrub private legacy fields.
-                if (bytes->size() != SaveFormat::headerSize) {
-                    auto doc = SaveFormat::decode(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+                // Preserve both compact and older binary save formats exactly.
+                // Legacy JSON files are scrubbed of private account fields.
+                const std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+                if (bytes->size() != SaveFormat::headerSize && raw.substr(0, SaveFormat::magic.size()) != SaveFormat::magic) {
+                    auto doc = SaveFormat::decode(raw);
                     SecretData::scrubLegacy(*doc);
-                    const auto compact = SaveFormat::encode(*doc);
-                    bytes = Bytes(compact.begin(), compact.end());
+                    const auto cleaned = doc->dump();
+                    bytes = Bytes(cleaned.begin(), cleaned.end());
                 }
                 saved.push_back(Json::binary(std::move(*bytes)));
             } else saved.push_back(nullptr);
@@ -177,7 +178,16 @@ bool restore(const Slots& slots, SecretData::Store& store, const Json& currentPr
         for (size_t i = 0; i < slots.size(); ++i) {
             if (!readSlot(slots[i], previous[i])) { error = "Could not read current slots."; return false; }
             const auto& item = value.at("slots").at(i);
-            if (!item.is_null()) next[i] = Bytes(item.get_binary().begin(), item.get_binary().end());
+            if (!item.is_null()) {
+                const auto& bytes = item.get_binary();
+                const std::string_view raw(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                if (bytes.size() != SaveFormat::headerSize && raw.substr(0, SaveFormat::magic.size()) != SaveFormat::magic) {
+                    auto doc = SaveFormat::decode(raw);
+                    SecretData::scrubLegacy(*doc);
+                    const auto cleaned = doc->dump();
+                    next[i] = Bytes(cleaned.begin(), cleaned.end());
+                } else next[i] = Bytes(bytes.begin(), bytes.end());
+            }
         }
     } catch (...) { error = "Could not prepare restore."; return false; }
     size_t written = 0;

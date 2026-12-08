@@ -8,8 +8,12 @@ void check(bool ok, const char* message) {
     if (!ok) { std::cerr << message << '\n'; std::exit(1); }
 }
 int main() {
-    const auto root = std::filesystem::temp_directory_path() / "df-local-backup-test";
-    std::filesystem::remove_all(root);
+    std::array<unsigned char, 16> random{};
+    check(SecretData::randomBytes(random.data(),random.size()), "random test directory");
+    std::string suffix;
+    constexpr char hex[] = "0123456789abcdef";
+    for (auto byte : random) { suffix += hex[byte >> 4]; suffix += hex[byte & 15]; }
+    const auto root = std::filesystem::temp_directory_path() / ("df-local-backup-test-" + suffix);
     std::filesystem::create_directories(root);
     Slots slots{root / "one", root / "two", root / "three"};
     const Json protectedSave = {{"version",1}, {"achievements",{{"unlocked",Json::array({"complete_level"})}}},
@@ -32,14 +36,18 @@ int main() {
     check(!valid(decoded,"lite"), "edition mismatch");
     auto provider = [](bool, SecretData::Key& key) { key.fill(7); return true; };
     SecretData::Store secret(root,"full",provider);
-    check(secret.save(protectedSave), "save current protected");
+    auto destinationProtected = protectedSave;
+    destinationProtected["achievements"] = {{"unlocked",Json::array()}};
+    destinationProtected["account"]["auth_token"] = "destination-session";
+    check(secret.save(destinationProtected), "save current protected");
     check(SecretData::writeAtomic(slots[1], Bytes(encoded.begin(),encoded.end())), "write extra slot");
     std::string error;
-    check(restore(slots,secret,protectedSave,decoded,"full",error), "restore");
+    check(restore(slots,secret,destinationProtected,decoded,"full",error), "restore");
     check(!std::filesystem::exists(slots[1]), "empty slot not restored");
     Json actual;
     check(secret.load(actual) == SecretData::Store::Result::Loaded, "load protected");
-    check(actual == protectedSave, "protected achievements or current session lost");
+    check(actual["achievements"] == protectedSave["achievements"], "protected achievements lost");
+    check(actual["account"] == destinationProtected["account"], "current session lost");
     check(write(root/"backup.dfbackup",captured,password), "write file");
     check(read(root/"backup.dfbackup",password,decoded), "read file");
     std::filesystem::remove_all(root);

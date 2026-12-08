@@ -2579,6 +2579,17 @@ int RunGameApp(int argc, char** argv) {
     FrontendMenuContext frontendCtx{};
     frontendCtx.mods = &nativeMods;
     frontendCtx.restartGame = [&]() { saveClientSettings(); restartRequested = true; running = false; };
+    frontendCtx.gameLogEnabled = &enableGameLog;
+    frontendCtx.saveLogcatToFile = &saveLogcatToFile;
+    frontendCtx.applyLoggingSettings = applyLoggingSettings;
+    frontendCtx.getLogLines = [&]() { return gameLog.lines(); };
+    frontendCtx.getLogPath = [&]() { return gameLog.path(); };
+    frontendCtx.getLogcatStatus = [&]() { return logcatStatus; };
+    frontendCtx.drawNotifications = drawAchievementToast;
+    frontendCtx.achievements = &achievements;
+    frontendCtx.campaignCoinCatalog = &campaignCoinCatalog;
+    MigrateLegacyGameProgression(activeSaveSlotIndex);
+    GameProgression progression = LoadGameProgression(activeSaveSlotIndex);
     const auto localBackupPath = std::filesystem::path(appSaveRootPath) / "backups" / "game.dfbackup";
     frontendCtx.localBackupPath = localBackupPath.u8string();
     frontendCtx.localBackup = [&](bool restore, const std::string& password) -> std::string {
@@ -2607,17 +2618,6 @@ int RunGameApp(int argc, char** argv) {
         IosQuickResume::Store(appSaveRootPath, Edition::storageName).clear();
         return "Backup restored. All three slots and protected achievements restored.";
     };
-    frontendCtx.gameLogEnabled = &enableGameLog;
-    frontendCtx.saveLogcatToFile = &saveLogcatToFile;
-    frontendCtx.applyLoggingSettings = applyLoggingSettings;
-    frontendCtx.getLogLines = [&]() { return gameLog.lines(); };
-    frontendCtx.getLogPath = [&]() { return gameLog.path(); };
-    frontendCtx.getLogcatStatus = [&]() { return logcatStatus; };
-    frontendCtx.drawNotifications = drawAchievementToast;
-    frontendCtx.achievements = &achievements;
-    frontendCtx.campaignCoinCatalog = &campaignCoinCatalog;
-    MigrateLegacyGameProgression(activeSaveSlotIndex);
-    GameProgression progression = LoadGameProgression(activeSaveSlotIndex);
     frontendCtx.progression = &progression;
     frontendCtx.win = win;
     frontendCtx.ren = ren;
@@ -5487,6 +5487,8 @@ int RunGameApp(int argc, char** argv) {
             auto settingsCtx = frontendCtx;
             settingsCtx.gameTarget = gameTarget;
             settingsCtx.menuSession.reset();
+            // Restoring while a live level is paused could overwrite restored slots.
+            settingsCtx.localBackup = {};
             const auto result = runFrontendMenu(settingsCtx, true);
             if (result == FrontendAction::Quit) { running = false; continue; }
             saveClientSettings();
