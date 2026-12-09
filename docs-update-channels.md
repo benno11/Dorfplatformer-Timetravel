@@ -45,3 +45,21 @@ python3 -m unittest discover -s comp -p test_update_channels.py
 c++ -std=c++17 -Isrc -Ithird_party tests/UpdateManifestTest.cpp -o /tmp/update_manifest_test
 /tmp/update_manifest_test
 ```
+
+## SideStore source selection
+
+Run **Publish SideStore source** in GitHub Actions and choose the
+`selection_mode` input:
+
+- `updater` (default): read the current `prerelease-ios-arm64-full` and
+  `nightly-ios-arm64-full` updater manifests, download the exact referenced
+  public device IPA for each, and verify the release commit, asset size and
+  SHA-256 digest. The SideStore sources retain their existing URLs. The IPA's
+  Info.plist supplies the actual app version and build number. A prerelease
+  build-number mismatch fails publication; older nightly manifests which
+  contain the workflow run number instead of an overridden build ID produce
+  a warning and use the real bundle version.
+- `automatic`: retain the original workflow-run and weekly snapshot selection.
+
+Scheduled and build-triggered publications use `updater` mode. No updater
+channel or stable release is modified by this workflow.

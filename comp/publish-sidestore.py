@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -116,10 +117,81 @@ def publish_ipa(run, module, output, channel):
             gh('release', 'edit', tag, '--repo', REPO, '--draft=false')
         print(f'{channel}: verified iOS build {build}')
 
+def updater_package(manifest):
+    """Resolve the exact immutable iOS package chosen by the game updater."""
+    if manifest.get('target') != 'ios-arm64' or manifest.get('edition') != 'full':
+        raise ValueError('Updater manifest is not for the full iOS device build')
+    try:
+        url = manifest['installer_urls']['ios']['arm64']
+    except (KeyError, TypeError) as error:
+        raise ValueError('Updater manifest has no iOS device package') from error
+    pattern = (r'https://github\.com/' + re.escape(REPO)
+               + r'/releases/download/(draft-main-\d+|build-\d+-\d+-ios-arm64-full)/platformer-ios-device\.ipa')
+    match = re.fullmatch(pattern, url, re.IGNORECASE) if isinstance(url, str) else None
+    if not match:
+        raise ValueError('Updater package must be a build-specific public device IPA')
+    return match[1], url
+
+
+def verify_updater_asset(ipa, release, manifest, commit):
+    _, url = updater_package(manifest)
+    if release.get('draft') or commit != manifest.get('commit'):
+        raise ValueError('Updater package release is private or points to a different commit')
+    asset = next((a for a in release['assets'] if a['name'] == ipa.name), None)
+    if not asset or asset.get('browser_download_url', '').lower() != url.lower():
+        raise ValueError('Updater package is missing from its release')
+    digest = 'sha256:' + hashlib.sha256(ipa.read_bytes()).hexdigest()
+    if asset.get('digest') != digest or asset.get('size') != ipa.stat().st_size:
+        raise ValueError('Updater IPA does not match the published GitHub asset digest or size')
+
+
+def check_updater_build(manifest, tag, actual, channel):
+    """Only legacy nightly manifests may contain a run number instead of a build ID."""
+    expected = str(manifest['version_id'])
+    if actual == expected:
+        return False
+    legacy = re.fullmatch(r'build-(\d+)-\d+-ios-arm64-full', tag)
+    if channel == 'nightly' and legacy and legacy[1] == expected:
+        return True
+    raise ValueError(f'Updater build {expected} does not match IPA build {actual}')
+
+
+def publish_updater(module, output, channel):
+    tag = f'{channel}-ios-arm64-full'
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        gh('release', 'download', tag, '--repo', REPO, '--pattern', 'update-manifest.json', '--dir', directory)
+        manifest = json.loads((root / 'update-manifest.json').read_text())
+        source_tag, url = updater_package(manifest)
+        release = api(f'releases/tags/{source_tag}')
+        commit = api(f'commits/{source_tag}')['sha']
+        gh('release', 'download', source_tag, '--repo', REPO, '--pattern', 'platformer-ios-device.ipa', '--dir', directory)
+        ipa = root / 'platformer-ios-device.ipa'
+        verify_updater_asset(ipa, release, manifest, commit)
+        # Reuse the updater's public build-specific URL: do not mirror an IPA
+        # under a build number that could have been reused by another run.
+        source = module.generate(ipa, url, manifest['built_at'], output, channel)
+        version = source['apps'][0]['versions'][0]
+        if check_updater_build(manifest, source_tag, version['buildVersion'], channel):
+            print(f"::warning::Nightly updater reports workflow run {manifest['version_id']}; "
+                  f"the exact published IPA contains build {version['buildVersion']}. Using its real bundle version.")
+        print(f"{channel}: verified updater IPA build {version['buildVersion']} from {source_tag}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--selection-mode', choices=['updater', 'automatic'], default='updater',
+                        help='Follow updater manifests or use legacy workflow-based selection')
     args = parser.parse_args()
+    if args.selection_mode == 'updater':
+        spec = importlib.util.spec_from_file_location('sidestore', Path(__file__).with_name('sidestore-source.py'))
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        output = Path(args.output)
+        for channel in ('prerelease', 'nightly'):
+            publish_updater(module, output / channel, channel)
+        module.landing(output, ['prerelease', 'nightly'])
+        return
     cutoff = boundary(dt.datetime.now(dt.timezone.utc))
     # Paginate so weeks with many builds cannot hide the weekly candidate.
     pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{REPO}/actions/workflows/android-build.yml/runs?branch=main&per_page=100'))

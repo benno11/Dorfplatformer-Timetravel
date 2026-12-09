@@ -118,3 +118,56 @@ class ReleaseSelectionRegression(unittest.TestCase):
             self.assertFalse(publisher.release_has_ipa(run))
         with patch.object(publisher, 'release_info', return_value=dict(assets=assets, targetCommitish='a'*40)):
             self.assertTrue(publisher.release_has_ipa(run))
+
+
+class UpdaterSelection(unittest.TestCase):
+    def manifest(self, tag='draft-main-498', build=498):
+        return dict(version_id=build, commit='a'*40, target='ios-arm64', edition='full',
+                    built_at='2026-12-08T22:00:00Z',
+                    installer_urls={'ios': {'arm64': f'https://github.com/{publisher.REPO}/releases/download/{tag}/platformer-ios-device.ipa'}})
+
+    def test_selects_exact_public_package_from_updater(self):
+        manifest = self.manifest()
+        self.assertEqual(publisher.updater_package(manifest), ('draft-main-498', manifest['installer_urls']['ios']['arm64']))
+        self.assertEqual(publisher.updater_package(self.manifest('build-505-1-ios-arm64-full', 505))[0],
+                         'build-505-1-ios-arm64-full')
+
+    def test_rejects_mutable_channel_alias_and_non_device_assets(self):
+        for tag in ('nightly-ios-arm64-full', 'prerelease-ios-arm64-full', '../evil'):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                publisher.updater_package(self.manifest(tag))
+        for url in ('https://example.com/game.ipa',
+                    f'https://github.com/{publisher.REPO}/releases/download/draft-main-498/platformer-ios-simulator.ipa'):
+            manifest = self.manifest()
+            manifest['installer_urls']['ios']['arm64'] = url
+            with self.assertRaises(ValueError):
+                publisher.updater_package(manifest)
+
+    def test_checks_release_digest_size_commit_and_publication(self):
+        import hashlib
+        data = b'ipa'
+        manifest = self.manifest()
+        asset = dict(name='platformer-ios-device.ipa', size=len(data),
+                     digest='sha256:' + hashlib.sha256(data).hexdigest(),
+                     browser_download_url=manifest['installer_urls']['ios']['arm64'])
+        release = dict(draft=False, assets=[asset])
+        with tempfile.TemporaryDirectory() as directory:
+            ipa = Path(directory) / asset['name']
+            ipa.write_bytes(data)
+            publisher.verify_updater_asset(ipa, release, manifest, 'a'*40)
+            for bad_release, bad_commit in (({**release, 'draft': True}, 'a'*40),
+                    ({**release, 'assets': [{**asset, 'size': 1}]}, 'a'*40),
+                    ({**release, 'assets': [{**asset, 'digest': 'sha256:'+'0'*64}]}, 'a'*40),
+                    (release, 'b'*40)):
+                with self.assertRaises(ValueError):
+                    publisher.verify_updater_asset(ipa, bad_release, manifest, bad_commit)
+
+    def test_build_override_is_only_tolerated_for_legacy_nightly_metadata(self):
+        self.assertFalse(publisher.check_updater_build(self.manifest(), 'draft-main-498', '498', 'prerelease'))
+        with self.assertRaises(ValueError):
+            publisher.check_updater_build(self.manifest(), 'draft-main-498', '499', 'prerelease')
+        self.assertTrue(publisher.check_updater_build(self.manifest('build-505-1-ios-arm64-full', 505),
+                                                     'build-505-1-ios-arm64-full', '498', 'nightly'))
+        with self.assertRaises(ValueError):
+            publisher.check_updater_build(self.manifest('build-505-1-ios-arm64-full', 505),
+                                          'build-505-1-ios-arm64-full', '498', 'prerelease')
