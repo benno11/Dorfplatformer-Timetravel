@@ -117,7 +117,7 @@ public sealed class LauncherStore(string roaming, string local)
         var p = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
         var c = Path.TrimEndingDirectorySeparator(Path.GetFullPath(child));
         return string.Equals(p, c, StringComparison.OrdinalIgnoreCase) ||
-            c.StartsWith(p + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            c.StartsWith(Path.EndsInDirectorySeparator(p) ? p : p + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
     private static void RequireNoLinks(string path)
     {
@@ -139,10 +139,13 @@ public sealed class LauncherStore(string roaming, string local)
         foreach (var e in new[] { Edition.Full, Edition.Lite })
         {
             var root = Discover(e);
-            if (root.Length > 0 && (Within(root, target) || Within(target, root)))
+            if (root == "") root = DefaultInstallRoot(e);
+            if (Within(root, target) || Within(target, root))
                 throw new InvalidOperationException("Save folders must be separate from game installations.");
         }
         Directory.CreateDirectory(target);
+        for (var ancestor = new DirectoryInfo(target); ancestor != null; ancestor = ancestor.Parent)
+            RequireNoLinks(ancestor.FullName);
         RequirePlainTree(target);
         WriteAtomic(SavePreference(edition), target);
         return target;
@@ -150,7 +153,7 @@ public sealed class LauncherStore(string roaming, string local)
     public void ResetSaveDirectory(Edition edition) => WriteAtomic(SavePreference(edition), "");
     public static void EnsureGamesClosed()
     {
-        foreach (var name in new[] { "platformer", "platformer-lite", "df-updater", "df-tray" })
+        foreach (var name in new[] { "platformer", "platformer-lite", "df-launcher", "df-updater", "df-tray" })
         {
             var processes = Process.GetProcessesByName(name);
             try

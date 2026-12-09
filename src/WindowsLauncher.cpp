@@ -214,7 +214,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     // Explicit requests must never silently launch a different build.
     std::optional<InstalledVersion> directVersion;
-    if (!requestedVersionId.empty()) {
+    if (argv && hasArg(argc, argv, L"--version-id")) {
         directVersion = LauncherVersions::findNumeric(rootDir, requestedVersionId);
         if (!directVersion) {
             if (argv) LocalFree(argv);

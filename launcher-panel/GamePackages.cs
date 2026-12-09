@@ -37,7 +37,7 @@ public sealed class GamePackages
         string file = $"platformer-{arch}-windows{(edition == Edition.Lite ? "-lite" : "")}-installer.exe";
         string text = url.GetString() ?? "";
         if (!text.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) ||
-            !Regex.IsMatch(text[Prefix.Length..], @"^[A-Za-z0-9._-]+/" + Regex.Escape(file) + "$") ||
+            !Regex.IsMatch(text[Prefix.Length..], @"^(draft-main-[0-9]+|build-[0-9]+-[0-9]+-windows-" + arch + "-" + edition.Key + ")/" + Regex.Escape(file) + "$") ||
             !Uri.TryCreate(text, UriKind.Absolute, out var uri))
             throw new InvalidDataException("Installer is not the expected official edition package.");
         var id = manifest.GetProperty("version_id").ToString();
@@ -71,6 +71,7 @@ public sealed class GamePackages
     {
         LauncherStore.EnsureGamesClosed();
         var relative = build.Installer.AbsoluteUri[Prefix.Length..].Split('/');
+        if (relative.Length != 2) throw new InvalidDataException("Invalid package URL.");
         using var metadata = JsonDocument.Parse(await Http.GetStringAsync(
             $"https://api.github.com/repos/{Repo}/releases/tags/{Uri.EscapeDataString(relative[0])}"));
         var release = metadata.RootElement;
@@ -82,6 +83,8 @@ public sealed class GamePackages
             digestValue.GetString() is not string digest || !Regex.IsMatch(digest, "^sha256:[a-fA-F0-9]{64}$"))
             throw new InvalidDataException("No verified release asset checksum is available.");
         var expectedSize = asset.GetProperty("size").GetInt64();
+        if (expectedSize <= 0 || !string.Equals(asset.GetProperty("browser_download_url").GetString(), build.Installer.AbsoluteUri, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Release metadata does not match the selected package.");
         var directory = Path.Combine(Path.GetTempPath(), "df-install-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var file = Path.Combine(directory, relative[1]);

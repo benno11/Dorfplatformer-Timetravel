@@ -54,6 +54,10 @@ try
     Check(GamePackages.ParseManifest(manifest.RootElement, Edition.Lite, "x64").Id == "499", "Lite package selection");
     try { GamePackages.ParseManifest(manifest.RootElement, Edition.Full, "x64"); throw new Exception("Cross-edition installer accepted"); }
     catch (InvalidDataException) { }
+    var wrongUrl = json.Replace("draft-main-499", "..");
+    using var invalidManifest = System.Text.Json.JsonDocument.Parse(wrongUrl);
+    try { GamePackages.ParseManifest(invalidManifest.RootElement, Edition.Lite, "x64"); throw new Exception("Path traversal accepted"); }
+    catch (InvalidDataException) { }
     Console.WriteLine("Launcher panel storage checks passed.");
 }
 finally { Directory.Delete(temp, true); }

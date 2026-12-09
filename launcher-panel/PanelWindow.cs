@@ -24,6 +24,7 @@ public sealed class PanelWindow : Window
     private readonly Button install = new() { Content = "Install / update" };
     private readonly ComboBox archBox = new() { Header = "Package architecture", MinWidth = 180 };
     private bool ready;
+    private bool busy;
     private Edition CurrentEdition => editionBox.SelectedIndex == 1 ? Edition.Lite : Edition.Full;
 
     public PanelWindow()
@@ -44,6 +45,7 @@ public sealed class PanelWindow : Window
         {
             try
             {
+                if (busy) return;
                 var edition = CurrentEdition;
                 var picker = new FolderPicker();
                 picker.FileTypeFilter.Add("*");
@@ -58,7 +60,7 @@ public sealed class PanelWindow : Window
             catch (Exception ex) { status.Text = ex.Message; }
         };
         var refresh = new Button { Content = "Detect / refresh" };
-        refresh.Click += (_, _) => Refresh();
+        refresh.Click += (_, _) => { if (!busy) Refresh(); };
         folders.Children.Add(browse); folders.Children.Add(refresh);
         page.Children.Add(folders);
         page.Children.Add(buildBox);
@@ -80,6 +82,7 @@ public sealed class PanelWindow : Window
         {
             try
             {
+                if (busy) return;
                 var edition = CurrentEdition; var root = rootBox.Text; var id = Selected().Id;
                 if (!await Confirm("Uninstall build " + id + "?", "Only this installed version will be removed. Save files are not deleted.")) return;
                 LauncherStore.RemoveBuild(root, edition, id);
@@ -92,6 +95,7 @@ public sealed class PanelWindow : Window
             try
             {
                 var edition = CurrentEdition; var root = rootBox.Text;
+                if (busy) return;
                 if (!await Confirm("Uninstall " + edition.Name + "?", "The game's own uninstaller will open. Existing save directories are left intact.")) return;
                 using var process = Process.Start(LauncherStore.UninstallInfo(root, edition));
                 if (process != null) await process.WaitForExitAsync();
@@ -126,6 +130,7 @@ public sealed class PanelWindow : Window
         {
             try
             {
+                if (busy) return;
                 var edition = CurrentEdition;
                 LauncherStore.EnsureGamesClosed();
                 var picker = new FolderPicker();
@@ -161,7 +166,8 @@ public sealed class PanelWindow : Window
 
     private async Task RunPackageAction(bool apply)
     {
-        var content = (UIElement)Content;
+        if (busy) return;
+        busy = true;
         try
         {
             var edition = CurrentEdition;
@@ -169,6 +175,7 @@ public sealed class PanelWindow : Window
             var arch = archBox.SelectedItem as string ?? GamePackages.Architecture;
             check.IsEnabled = install.IsEnabled = false;
             editionBox.IsEnabled = false;
+            setDefault.IsEnabled = launch.IsEnabled = removeBuild.IsEnabled = uninstallEdition.IsEnabled = false;
             status.Text = "Checking official update manifest…";
             var package = await GamePackages.CheckAsync(edition, channel, arch);
             var root = store.Discover(edition);
@@ -184,17 +191,25 @@ public sealed class PanelWindow : Window
             if (!updating && Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
                 throw new InvalidOperationException("The default installation folder is not empty. Browse to an existing installation or clear the conflict manually.");
             LauncherStore.EnsureGamesClosed();
-            store.SetChannel(edition, channel);
             await GamePackages.InstallAsync(package, root, updating, new Progress<string>(message => status.Text = message));
             if (!LauncherStore.IsInstallation(root, edition) || !LauncherStore.Builds(root).Any(b => b.Id == package.Id))
                 throw new InvalidOperationException("Installer completed but the expected build was not detected. Refresh the installation list.");
             store.RememberRoot(edition, root);
+            store.SetChannel(edition, channel);
             LauncherStore.SetDefault(root, edition, package.Id);
+            busy = false;
             Refresh();
             status.Text = $"Installed build {package.Id}.";
         }
         catch (Exception ex) { status.Text = ex.Message; }
-        finally { check.IsEnabled = install.IsEnabled = editionBox.IsEnabled = true; }
+        finally
+        {
+            busy = false;
+            check.IsEnabled = install.IsEnabled = editionBox.IsEnabled = true;
+            var present = buildBox.ItemsSource is IReadOnlyList<InstalledBuild> list && list.Count > 0;
+            setDefault.IsEnabled = launch.IsEnabled = uninstallEdition.IsEnabled = present;
+            removeBuild.IsEnabled = present && ((IReadOnlyList<InstalledBuild>)buildBox.ItemsSource).Count > 1;
+        }
     }
 
     private InstalledBuild Selected() => buildBox.SelectedItem as InstalledBuild
@@ -202,6 +217,7 @@ public sealed class PanelWindow : Window
 
     private void Perform(Action action)
     {
+        if (busy) return;
         try { action(); }
         catch (Exception ex) { status.Text = ex.Message; }
     }
