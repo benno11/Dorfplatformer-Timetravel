@@ -17,7 +17,7 @@ class BuildIdTest(unittest.TestCase):
             script = root / "comp" / "set-build-id.py"
             shutil.copyfile(Path(__file__).with_name(script.name), script)
             config = root / "assets" / "config.json"
-            original = {"version": version, "version_id": 29, "build_id_overrides": {"3.0.0 RC1": 498}, "update_channel": "stable"}
+            original = {"version": version, "version_id": 29, "build_id_overrides": {"3.0.0 RC1": 498, "3.0.0 RC2": 499}, "update_channel": "stable"}
             config.write_text(json.dumps(original), encoding="utf-8")
             env = dict(os.environ, BUILD_ID_OVERRIDE=override, GITHUB_REF_NAME=branch, PLATFORMER_LITE_EDITION=lite)
             result = subprocess.run([sys.executable, str(script), run_number], env=env, capture_output=True, text=True)
@@ -33,8 +33,13 @@ class BuildIdTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config["version_id"], 501)
 
+    def test_rc2_default_ignores_workflow_number(self):
+        result, config, _ = self.run_stamp(version="3.0.0 RC2", run_number="506")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(config["version_id"], 499)
+
     def test_other_versions_use_workflow_number(self):
-        result, config, _ = self.run_stamp(version="3.0.0 RC2", run_number="499")
+        result, config, _ = self.run_stamp(version="3.0.0 RC3", run_number="499")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config["version_id"], 499)
 

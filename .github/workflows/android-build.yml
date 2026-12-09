@@ -117,6 +117,17 @@ jobs:
           generate_release_notes: true
           overwrite_files: true
 
+  launcher_panel:
+    name: Standalone launcher configuration panel
+    needs: prepare_release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/launcher-panel.yml
+    with:
+      release_tag: ${{ needs.prepare_release.outputs.release_tag }}
+      release_name: ${{ needs.prepare_release.outputs.release_name }}
+      build_id_override: ${{ inputs.build_id_override || '' }}
+
   desktop:
     name: Desktop (${{ matrix.triplet }}, ${{ matrix.edition }})
     concurrency:

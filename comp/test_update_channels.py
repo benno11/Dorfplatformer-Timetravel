@@ -10,6 +10,22 @@ c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
 
 class ChannelsTest(unittest.TestCase):
+    def test_effective_build_id_is_used_in_manifest(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / 'device.ipa'
+            package.write_bytes(b'ipa')
+            with patch.dict(c.os.environ, GITHUB_RUN_NUMBER='506', GITHUB_SHA='commit'), \
+                 patch.object(c, 'read_build_config', return_value={'version':'3.0.0 RC2', 'version_id':499}), \
+                 patch.object(c, 'release'), patch.object(c, 'gh'), \
+                 patch.object(c, 'read_manifest', return_value={'version_id':505}), \
+                 patch.object(c, 'upload_manifest') as upload:
+                c.publish('ios-arm64', 'full', package)
+            self.assertEqual(upload.call_count, 2)
+            manifest = upload.call_args.args[1]
+            self.assertEqual(manifest['version_id'], 499)
+            self.assertEqual(manifest['workflow_run_number'], 506)
+
     def test_weekly_anchor(self):
         self.assertIsNone(c.boundary(c.ANCHOR - dt.timedelta(seconds=1)))
         for days, expected in [(0, 0), (6, 0), (7, 7), (13, 7), (14, 14)]:

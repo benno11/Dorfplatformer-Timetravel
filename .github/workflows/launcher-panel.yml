@@ -1,0 +1,69 @@
+name: Build launcher configuration panel
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        default: ''
+      release_name:
+        type: string
+        default: ''
+      build_id_override:
+        type: string
+        default: ''
+permissions:
+  contents: write
+jobs:
+  panel:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: microsoft/setup-msbuild@v2
+      - name: Test launcher integration contract
+        run: dotnet run --project launcher-panel-tests/LauncherPanel.Tests.csproj -c Release
+      - name: Publish self-contained WinUI 3 panel
+        shell: pwsh
+        env:
+          BUILD_ID_OVERRIDE: ${{ inputs.build_id_override }}
+        run: |
+          python comp/set-build-id.py "$env:GITHUB_RUN_NUMBER"
+          if ($LASTEXITCODE -ne 0) { throw 'Build ID stamping failed' }
+          $config = Get-Content assets/config.json -Raw | ConvertFrom-Json
+          $version = "3.0.0.$($config.version_id)"
+          $arch = "${{ matrix.arch }}"
+          $publish = Join-Path $env:GITHUB_WORKSPACE 'dist/launcher-panel/publish'
+          msbuild launcher-panel/LauncherPanel.csproj /restore /t:Publish /p:Configuration=Release "/p:Platform=$arch" "/p:RuntimeIdentifier=win-$arch" "/p:Version=$version" "/p:PublishDir=$publish"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$publish/DFLauncherPanel.exe")) { throw 'WinUI publish failed' }
+          "PANEL_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build independent installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          & $iscc "/DPanelArch=${{ matrix.arch }}" "/DPanelVersion=$env:PANEL_VERSION" launcher-panel/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Panel installer failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-panel-${{ matrix.arch }}
+          path: dist/launcher-panel/installer/*.exe
+          if-no-files-found: error
+      - name: Attach independent installer to game draft
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ inputs.release_name }}
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: dist/launcher-panel/installer/*.exe

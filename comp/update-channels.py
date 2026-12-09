@@ -77,6 +77,10 @@ def package_map(target, edition, packages):
     return result
 
 
+def read_build_config():
+    return json.loads(Path('assets/config.json').read_text())
+
+
 def publish(target, edition, packages):
     downloads = package_map(target, edition, packages)
     run = os.environ['GITHUB_RUN_NUMBER']
@@ -87,13 +91,14 @@ def publish(target, edition, packages):
     gh('release', 'upload', tag, *(str(package) for package in downloads.values()),
        '--repo', REPO, '--clobber')
     os_name, arch = target.split('-')
-    config = json.loads(Path('assets/config.json').read_text())
-    manifest = {'version': config['version'], 'version_id': int(run),
+    config = read_build_config()
+    build_id = int(config['version_id'])
+    manifest = {'version': config['version'], 'version_id': build_id, 'workflow_run_number': int(run),
                 'sandbox_version': Path('src/SandboxVersion.h').read_text().split('version[] = "')[1].split('"')[0], 'commit': commit,
                 'built_at': dt.datetime.now(UTC).isoformat(), 'target': target, 'edition': edition,
                 'installer_urls': {os_name: {architecture: f'https://github.com/{REPO}/releases/download/{tag}/{package.name}'
                                            for architecture, package in downloads.items()}},
-                'notes': f'{key}, build {run}'}
+                'notes': f'{key}, build {build_id}'}
     upload_manifest(tag, manifest)
     channel = f'nightly-{key}'
     release(channel, commit)
@@ -101,7 +106,8 @@ def publish(target, edition, packages):
         previous = read_manifest(channel)
     except (subprocess.CalledProcessError, StopIteration):
         previous = {}
-    if int(previous.get('version_id', -1)) <= int(run):
+    if (int(previous.get('workflow_run_number', previous.get('version_id', -1))) <= int(run)
+            and ('workflow_run_number' not in previous or int(previous['version_id']) <= build_id)):
         upload_manifest(channel, manifest)
 
 

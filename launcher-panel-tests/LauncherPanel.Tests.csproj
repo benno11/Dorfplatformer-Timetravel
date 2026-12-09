@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup>
+  <OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework>
+  <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+ </PropertyGroup>
+ <ItemGroup><Compile Include="../launcher-panel/LauncherStore.cs" Link="LauncherStore.cs"/></ItemGroup>
+</Project>
