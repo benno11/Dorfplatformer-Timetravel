@@ -36,6 +36,24 @@ try
     try { store.SetChannel(Edition.Full, "unknown"); throw new Exception("Invalid channel accepted"); }
     catch (ArgumentException) { }
     Check(store.Channel(Edition.Full) == "nightly" && LauncherStore.DefaultBuild(full) == "499", "Invalid writes preserve previous values");
+    var parent = Path.Combine(temp, "custom-saves");
+    var fullSave = store.SetSaveDirectory(Edition.Full, parent);
+    var liteSave = store.SetSaveDirectory(Edition.Lite, parent);
+    Check(fullSave != liteSave && store.SaveDirectory(Edition.Full) == fullSave, "Separate custom save directories");
+    File.WriteAllText(Path.Combine(fullSave, "save.dat"), "keep");
+    store.ResetSaveDirectory(Edition.Full);
+    Check(store.SaveDirectory(Edition.Full) == "" && File.Exists(Path.Combine(fullSave, "save.dat")), "Reset preserves saves");
+    LauncherStore.RemoveBuild(full, Edition.Full, "499");
+    Check(LauncherStore.DefaultBuild(full) == "1000" && !Directory.Exists(Path.Combine(full, "versions", "499")), "Uninstall switches default and deletes only selected build");
+    Check(Directory.Exists(Path.Combine(lite, "versions", "499")) && File.Exists(Path.Combine(fullSave, "save.dat")), "Other edition and saves preserved");
+    try { LauncherStore.RemoveBuild(full, Edition.Full, "1000"); throw new Exception("Last version removed"); }
+    catch (InvalidOperationException) { }
+    var json = System.Text.Json.JsonSerializer.Serialize(new { version = "3.0.0 RC2", version_id = 499,
+        edition = "lite", installer_urls = new { windows = new { x64 = "https://github.com/benno11/Dorfplatformer-Timetravel/releases/download/draft-main-499/platformer-x64-windows-lite-installer.exe" } } });
+    using var manifest = System.Text.Json.JsonDocument.Parse(json);
+    Check(GamePackages.ParseManifest(manifest.RootElement, Edition.Lite, "x64").Id == "499", "Lite package selection");
+    try { GamePackages.ParseManifest(manifest.RootElement, Edition.Full, "x64"); throw new Exception("Cross-edition installer accepted"); }
+    catch (InvalidDataException) { }
     Console.WriteLine("Launcher panel storage checks passed.");
 }
 finally { Directory.Delete(temp, true); }

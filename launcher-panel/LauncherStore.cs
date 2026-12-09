@@ -24,6 +24,9 @@ public sealed class LauncherStore(string roaming, string local)
     public static readonly string[] Channels = ["stable", "prerelease", "nightly"];
     private string PanelRoot => Path.Combine(local, "Benno111", "DFLauncherPanel");
     private string Preference(Edition edition) => Path.Combine(roaming, "Benno111", edition.Storage, "update-channel.txt");
+    private string SavePreference(Edition edition) => Path.Combine(roaming, "Benno111", edition.Storage, "save-directory.txt");
+    public string SaveDirectory(Edition edition) => Read(SavePreference(edition));
+    public string DefaultInstallRoot(Edition edition) => Path.Combine(local, "Programs", edition.Name);
     private string RootFile(Edition edition) => Path.Combine(PanelRoot, edition.Key + "-root.txt");
     private static string Read(string path) => File.Exists(path) ? File.ReadAllText(path).Trim() : "";
     private static void WriteAtomic(string path, string value)
@@ -108,6 +111,89 @@ public sealed class LauncherStore(string roaming, string local)
         start.ArgumentList.Add("--version-id");
         start.ArgumentList.Add(id);
         return start;
+    }
+    public static bool Within(string parent, string child)
+    {
+        var p = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
+        var c = Path.TrimEndingDirectorySeparator(Path.GetFullPath(child));
+        return string.Equals(p, c, StringComparison.OrdinalIgnoreCase) ||
+            c.StartsWith(p + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+    private static void RequireNoLinks(string path)
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Linked folders are not supported for managed deletion or saves.");
+    }
+    private static void RequirePlainTree(string path)
+    {
+        RequireNoLinks(path);
+        foreach (var item in Directory.EnumerateFileSystemEntries(path))
+        {
+            RequireNoLinks(item);
+            if (Directory.Exists(item)) RequirePlainTree(item);
+        }
+    }
+    public string SetSaveDirectory(Edition edition, string parent)
+    {
+        var target = Path.GetFullPath(Path.Combine(parent, edition.Storage));
+        foreach (var e in new[] { Edition.Full, Edition.Lite })
+        {
+            var root = Discover(e);
+            if (root.Length > 0 && (Within(root, target) || Within(target, root)))
+                throw new InvalidOperationException("Save folders must be separate from game installations.");
+        }
+        Directory.CreateDirectory(target);
+        RequirePlainTree(target);
+        WriteAtomic(SavePreference(edition), target);
+        return target;
+    }
+    public void ResetSaveDirectory(Edition edition) => WriteAtomic(SavePreference(edition), "");
+    public static void EnsureGamesClosed()
+    {
+        foreach (var name in new[] { "platformer", "platformer-lite", "df-updater", "df-tray" })
+        {
+            var processes = Process.GetProcessesByName(name);
+            try
+            {
+                if (processes.Length > 0)
+                    throw new InvalidOperationException("Close both game editions, their tray companion and any updater before making installation changes.");
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+    }
+    public static void RemoveBuild(string root, Edition edition, string id)
+    {
+        ValidateBuild(root, edition, id);
+        EnsureGamesClosed();
+        var remaining = Builds(root).Where(b => b.Id != id).ToArray();
+        if (remaining.Length == 0)
+            throw new InvalidOperationException("Use the edition's uninstaller to remove its last build.");
+        var versions = Path.Combine(root, "versions");
+        var target = Path.Combine(versions, id);
+        RequireNoLinks(root);
+        RequireNoLinks(versions);
+        RequirePlainTree(target);
+        var previous = DefaultBuild(root);
+        var quarantine = Path.Combine(versions, ".removed-" + Guid.NewGuid().ToString("N"));
+        // Switch the default before removing its directory; rename prevents partial
+        // removal from being mistaken for a valid installed build.
+        if (previous == id) WriteAtomic(Path.Combine(root, "current_version.txt"), remaining[0].Id);
+        try { Directory.Move(target, quarantine); }
+        catch
+        {
+            if (previous == id) WriteAtomic(Path.Combine(root, "current_version.txt"), previous);
+            throw;
+        }
+        Directory.Delete(quarantine, true);
+    }
+    public static ProcessStartInfo UninstallInfo(string root, Edition edition)
+    {
+        if (!IsInstallation(root, edition)) throw new InvalidOperationException("Installation not found.");
+        EnsureGamesClosed();
+        var exe = Path.Combine(root, "unins000.exe");
+        if (!File.Exists(exe)) throw new InvalidOperationException("Use Windows Installed apps to uninstall this edition.");
+        RequireNoLinks(exe);
+        return new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = root };
     }
     private static void ValidateBuild(string root, Edition edition, string id)
     {

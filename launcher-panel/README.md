@@ -29,3 +29,27 @@ msbuild launcher-panel/LauncherPanel.csproj /restore /t:Publish /p:Configuration
 
 The WinUI application is unpackaged and self-contained, including .NET and
 Windows App SDK runtime files. Build CI uses the existing Inno Setup tooling.
+
+## RC2 installation manager
+
+The native df-launcher.exe is now a UI-free bootstrapper. It launches the
+configured build, or the latest installed build if the default is missing.
+Explicit --version-id requests fail if the build is missing. Legacy --tray
+shortcuts still work, but the normal launcher no longer starts the tray.
+
+The WinUI application can check each edition's stable/prerelease/nightly
+manifest, download a matching official Windows x86/x64 installer, verify its
+published GitHub SHA-256 digest and size, install it without starting the
+game, select a default and remove individual older numeric builds. Stable Lite
+is only offered if its own official manifest is published. Use the edition's
+registered uninstaller for the last version. Install and removal operations
+require both games and any tray/updater processes to be closed. Existing
+install roots are reused; fresh installs use the standard per-user location.
+The current Inno application IDs support one registered installation per edition.
+
+The save override is per edition. Selecting a parent creates a dedicated
+DorfplatformerTimetravel or DorfplatformerTimetravelLite child directory.
+No existing saves are migrated or removed. The Windows sandbox broker reads
+the override and keeps its AppContainer and path checks; the game's regular
+per-edition preferences remain accessible. Older game binaries that predate
+RC2 will not honor this override.

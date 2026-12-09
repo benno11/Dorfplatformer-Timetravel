@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
+#include <fstream>
 #include <cerrno>
 #include <cstring>
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -325,15 +326,31 @@ int windowsLaunch() {
     std::filesystem::path game=std::filesystem::path(exe).parent_path();
     char* pref=SDL_GetPrefPath("Benno111",Edition::storageName);
     if(!pref)return -1;
-    auto save=std::filesystem::u8path(pref); SDL_free(pref);
-    std::error_code ec;std::filesystem::create_directories(save,ec);if(ec)return -1;
-    if(!safeRoots(game,save)||!noReparsePoints(game)||!noReparsePoints(save))return -1;
+    auto preferences=std::filesystem::u8path(pref); SDL_free(pref);
+    auto save=preferences;
+    // The launcher stores the per-edition override outside the game payload.
+    // Only the trusted broker grants access; the child still needs its real token.
+    std::ifstream overrideFile(preferences/"save-directory.txt",std::ios::binary);
+    if(overrideFile) {
+        std::string value; std::getline(overrideFile,value);
+        if(!value.empty()&&value.back()=='\r')value.pop_back();
+        if(!value.empty()) {
+            auto custom=std::filesystem::u8path(value);
+            if(!custom.is_absolute()||_wcsicmp(custom.filename().c_str(),std::filesystem::u8path(Edition::storageName).c_str())!=0)return -1;
+            save=custom;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(save,ec);if(ec)return -1;
+    if(!safeRoots(game,save)||containedPath(game,save)||!noReparsePoints(game)||!noReparsePoints(save))return -1;
+    if(!safeRoots(game,preferences)||!noReparsePoints(preferences))return -1;
     const wchar_t* profile=Edition::lite?L"Benno111.DorfplatformerTimetravel.Lite":L"Benno111.DorfplatformerTimetravel.Full";
     PSID sid=nullptr;
     HRESULT hr=CreateAppContainerProfile(profile,profile,L"Game files and network access only",nullptr,0,&sid);
     if(hr==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))hr=DeriveAppContainerSidFromAppContainerName(profile,&sid);
     if(FAILED(hr)||!sid)return -1;
-    bool ok=grant(sid,game,false)&&grant(sid,save,true);
+    // Retain the existing per-edition preference access for the shared updater.
+    bool ok=grant(sid,game,false)&&grant(sid,preferences,true)&&grant(sid,save,true);
     if(std::filesystem::exists(game/L"assets/levels"))ok=ok&&grant(sid,game/L"assets/levels",true);
     for(auto name:{L"client_settings.json",L"client_settings_lite.json"})
         if(std::filesystem::exists(game/name))ok=ok&&grant(sid,game/name,true);

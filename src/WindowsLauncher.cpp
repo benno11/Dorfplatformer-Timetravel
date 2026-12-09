@@ -1,7 +1,6 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
-#include "WindowsMenuSkin.h"
 #include "LauncherVersions.h"
 
 #include <algorithm>
@@ -15,12 +14,6 @@
 
 namespace {
 constexpr const wchar_t* kLauncherAppUserModelId = L"Benno111.DorfplatformerTimetravel.Launcher";
-constexpr int kControlVersionList = 1001;
-constexpr int kControlLaunch = 1002;
-constexpr int kControlSetDefault = 1003;
-constexpr int kControlCancel = 1004;
-constexpr int kControlHeader = 1005;
-
 using LauncherVersions::InstalledVersion;
 
 std::wstring quoteWindowsArg(const std::wstring& value) {
@@ -96,54 +89,13 @@ std::string readCurrentVersionId(const std::filesystem::path& rootDir) {
     return trimCopy(value);
 }
 
-void writeCurrentVersionId(const std::filesystem::path& rootDir, const std::string& versionId) {
-    std::ofstream out(rootDir / "current_version.txt", std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) return;
-    out << versionId;
-}
-
-std::string jsonStringField(const std::string& text, const std::string& key) {
-    const std::string needle = "\"" + key + "\"";
-    size_t pos = text.find(needle);
-    if (pos == std::string::npos) return std::string();
-    pos = text.find(':', pos + needle.size());
-    if (pos == std::string::npos) return std::string();
-    pos = text.find('"', pos + 1);
-    if (pos == std::string::npos) return std::string();
-    std::string out;
-    bool escaped = false;
-    for (size_t i = pos + 1; i < text.size(); ++i) {
-        const char ch = text[i];
-        if (escaped) {
-            out.push_back(ch);
-            escaped = false;
-            continue;
-        }
-        if (ch == '\\') {
-            escaped = true;
-            continue;
-        }
-        if (ch == '"') break;
-        out.push_back(ch);
-    }
-    return out;
-}
-
-std::string readInstalledVersionLabel(const std::filesystem::path& versionDir) {
-    std::string version = jsonStringField(readTextFile(versionDir / "assets" / "config.json"), "version");
-    if (version.empty()) {
-        version = jsonStringField(readTextFile(versionDir / "config.json"), "version");
-    }
-    return version;
-}
-
 std::string findHighestInstalledVersionId(const std::filesystem::path& rootDir) {
     const auto versions = LauncherVersions::scan(rootDir);
     return versions.empty() ? std::string() : versions.front().id;
 }
 
 void showError(const std::wstring& message) {
-    MessageBoxW(nullptr, message.c_str(), L"Dorfplatformer Launcher", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    OutputDebugStringW((L"Dorfplatformer Launcher: " + message + L"\n").c_str());
 }
 
 bool hasArg(int argc, wchar_t** argv, const wchar_t* expected) {
@@ -183,260 +135,6 @@ std::vector<std::wstring> forwardedGameArgs(int argc, wchar_t** argv) {
     return args;
 }
 
-void launchTrayHelperIfNeeded(const std::filesystem::path& rootDir, const std::string& preferredVersionId = std::string()) {
-    HANDLE existingMutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\DFNewTrayAppMutex");
-    if (existingMutex) {
-        CloseHandle(existingMutex);
-        return;
-    }
-
-    std::string versionId = preferredVersionId;
-    if (versionId.empty()) {
-        versionId = readCurrentVersionId(rootDir);
-    }
-    if (versionId.empty()) {
-        versionId = findHighestInstalledVersionId(rootDir);
-    }
-    if (versionId.empty()) {
-        return;
-    }
-
-    const std::filesystem::path trayExe = rootDir / "versions" / utf8ToWide(versionId) / "df-tray.exe";
-    if (!std::filesystem::exists(trayExe)) {
-        return;
-    }
-
-    std::wstring cmdLine = quoteWindowsArg(trayExe.wstring());
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
-    mutableCmd.push_back(L'\0');
-    const BOOL started = CreateProcessW(
-        trayExe.c_str(),
-        mutableCmd.data(),
-        nullptr,
-        nullptr,
-        FALSE,
-        CREATE_NEW_PROCESS_GROUP,
-        nullptr,
-        trayExe.parent_path().c_str(),
-        &si,
-        &pi);
-    if (!started) {
-        return;
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-}
-
-std::wstring displayLabel(const InstalledVersion& version, const std::string& currentVersionId) {
-    std::wstring label = L"Version ID " + utf8ToWide(version.id);
-    if (!version.version.empty()) {
-        label += L"  -  v" + utf8ToWide(version.version);
-    }
-    if (version.id == currentVersionId) {
-        label += L"  (default)";
-    }
-    return label;
-}
-
-struct PickerState {
-    WindowsMenuSkin::Skin skin;
-    const std::filesystem::path* rootDir = nullptr;
-    const std::vector<InstalledVersion>* versions = nullptr;
-    std::string currentVersionId;
-    int selected = -1;
-    bool accepted = false;
-    bool setDefault = false;
-};
-
-void layoutPicker(HWND hwnd) {
-    RECT rc{};
-    GetClientRect(hwnd, &rc);
-    const int pad = 14;
-    const int buttonW = 112;
-    const int buttonH = 30;
-    const int clientW = (int)rc.right;
-    const int clientH = (int)rc.bottom;
-    const int buttonY = std::max(pad, clientH - pad - buttonH);
-    HWND header = GetDlgItem(hwnd, kControlHeader);
-    HWND list = GetDlgItem(hwnd, kControlVersionList);
-    HWND launch = GetDlgItem(hwnd, kControlLaunch);
-    HWND setDefault = GetDlgItem(hwnd, kControlSetDefault);
-    HWND cancel = GetDlgItem(hwnd, kControlCancel);
-    MoveWindow(header, pad, pad, std::max(1, clientW - pad * 2), 34, TRUE);
-    MoveWindow(list, pad, pad + 38, std::max(1, clientW - pad * 2), std::max(1, buttonY - pad * 2 - 38), TRUE);
-    MoveWindow(launch, clientW - pad - buttonW * 3 - 16, buttonY, buttonW, buttonH, TRUE);
-    MoveWindow(setDefault, clientW - pad - buttonW * 2 - 8, buttonY, buttonW, buttonH, TRUE);
-    MoveWindow(cancel, clientW - pad - buttonW, buttonY, buttonW, buttonH, TRUE);
-}
-
-void updatePickerButtons(HWND hwnd) {
-    HWND list = GetDlgItem(hwnd, kControlVersionList);
-    const LRESULT sel = SendMessageW(list, LB_GETCURSEL, 0, 0);
-    const BOOL enabled = sel != LB_ERR;
-    EnableWindow(GetDlgItem(hwnd, kControlLaunch), enabled);
-    EnableWindow(GetDlgItem(hwnd, kControlSetDefault), enabled);
-}
-
-LRESULT CALLBACK pickerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    PickerState* state = reinterpret_cast<PickerState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    switch (msg) {
-    case WM_CREATE: {
-        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
-        state = static_cast<PickerState*>(create->lpCreateParams);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
-        CreateWindowW(L"STATIC",
-            L"Choose which installed version to launch. Pin the launcher shortcut to keep one stable taskbar entry.",
-            WS_CHILD | WS_VISIBLE,
-            0, 0, 0, 0,
-            hwnd, reinterpret_cast<HMENU>((INT_PTR)kControlHeader), GetModuleHandleW(nullptr), nullptr);
-        HWND list = CreateWindowW(L"LISTBOX", nullptr,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP,
-            0, 0, 0, 0,
-            hwnd, reinterpret_cast<HMENU>((INT_PTR)kControlVersionList), GetModuleHandleW(nullptr), nullptr);
-        CreateWindowW(L"BUTTON", L"Launch",
-            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-            0, 0, 0, 0,
-            hwnd, reinterpret_cast<HMENU>((INT_PTR)kControlLaunch), GetModuleHandleW(nullptr), nullptr);
-        CreateWindowW(L"BUTTON", L"Set + Launch",
-            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-            0, 0, 0, 0,
-            hwnd, reinterpret_cast<HMENU>((INT_PTR)kControlSetDefault), GetModuleHandleW(nullptr), nullptr);
-        CreateWindowW(L"BUTTON", L"Cancel",
-            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-            0, 0, 0, 0,
-            hwnd, reinterpret_cast<HMENU>((INT_PTR)kControlCancel), GetModuleHandleW(nullptr), nullptr);
-        HFONT font = reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-        for (int id : {kControlHeader, kControlVersionList, kControlLaunch, kControlSetDefault, kControlCancel}) {
-            SendMessageW(GetDlgItem(hwnd, id), WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-        }
-        int defaultIndex = 0;
-        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-        if (state && state->versions) {
-            for (int i = 0; i < (int)state->versions->size(); ++i) {
-                const InstalledVersion& version = (*state->versions)[i];
-                const std::wstring label = displayLabel(version, state->currentVersionId);
-                SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-                if (version.id == state->currentVersionId) defaultIndex = i;
-            }
-        }
-        SendMessageW(list, LB_SETCURSEL, defaultIndex, 0);
-        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
-        InvalidateRect(list, nullptr, TRUE);
-        updatePickerButtons(hwnd);
-        layoutPicker(hwnd);
-        return 0;
-    }
-    case WM_ERASEBKGND: {
-        if(state){RECT rect{};GetClientRect(hwnd,&rect);state->skin.background((HDC)wParam,rect);return 1;}
-        break;
-    }
-    case WM_CTLCOLORSTATIC:
-        SetBkMode((HDC)wParam,TRANSPARENT);SetTextColor((HDC)wParam,RGB(255,255,255));
-        return (LRESULT)GetStockObject(NULL_BRUSH);
-    case WM_CTLCOLORLISTBOX:
-        SetBkColor((HDC)wParam,RGB(115,115,115));SetTextColor((HDC)wParam,RGB(255,255,255));
-        SetDCBrushColor((HDC)wParam,RGB(115,115,115));return (LRESULT)GetStockObject(DC_BRUSH);
-    case WM_DRAWITEM:
-        if(state){state->skin.drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam));return TRUE;}
-        break;
-    case WM_SIZE:
-        layoutPicker(hwnd);
-        return 0;
-    case WM_COMMAND: {
-        int id = LOWORD(wParam);
-        const int code = HIWORD(wParam);
-        if (id == kControlVersionList && code == LBN_SELCHANGE) {
-            updatePickerButtons(hwnd);
-            return 0;
-        }
-        if (id == kControlVersionList && code == LBN_DBLCLK) {
-            id = kControlLaunch;
-        }
-        if (id == kControlLaunch || id == kControlSetDefault) {
-            HWND list = GetDlgItem(hwnd, kControlVersionList);
-            const LRESULT sel = SendMessageW(list, LB_GETCURSEL, 0, 0);
-            if (state && state->versions && sel != LB_ERR && sel >= 0 && sel < (LRESULT)state->versions->size()) {
-                state->selected = (int)sel;
-                state->accepted = true;
-                state->setDefault = id == kControlSetDefault;
-                DestroyWindow(hwnd);
-            }
-            return 0;
-        }
-        if (id == kControlCancel) {
-            DestroyWindow(hwnd);
-            return 0;
-        }
-        break;
-    }
-    case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
-    case WM_DESTROY:
-        PostQuitMessage(0);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
-}
-
-std::string pickInstalledVersionId(const std::filesystem::path& rootDir,
-                                   const std::vector<InstalledVersion>& versions,
-                                   const std::string& currentVersionId) {
-    if (versions.empty()) return std::string();
-
-    PickerState state;
-    state.rootDir = &rootDir;
-    state.versions = &versions;
-    state.currentVersionId = currentVersionId;
-
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = pickerWndProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"DFNewLauncherVersionPicker";
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), L"IDI_APP_ICON");
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    RegisterClassW(&wc);
-
-    HWND hwnd = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        wc.lpszClassName,
-        L"Dorfplatformer Launcher",
-        WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        560,
-        360,
-        nullptr,
-        nullptr,
-        wc.hInstance,
-        &state);
-    if (!hwnd) return std::string();
-
-    ShowWindow(hwnd, SW_SHOW);
-    UpdateWindow(hwnd);
-
-    MSG msg{};
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if(msg.message==WM_KEYDOWN && (msg.wParam==VK_RETURN || msg.wParam==VK_ESCAPE)) {
-            int id=msg.wParam==VK_ESCAPE?kControlCancel:GetDlgCtrlID(GetFocus());
-            if(id!=kControlCancel && id!=kControlSetDefault)id=kControlLaunch;
-            SendMessageW(hwnd,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),0);
-        } else if (!IsDialogMessageW(hwnd,&msg)) {TranslateMessage(&msg);DispatchMessageW(&msg);}
-    }
-
-    if (!state.accepted || state.selected < 0 || state.selected >= (int)versions.size()) {
-        return std::string();
-    }
-    if (state.setDefault) {
-        writeCurrentVersionId(rootDir, versions[state.selected].id);
-    }
-    return versions[state.selected].id;
-}
-
 bool launchTrayOnly(const std::filesystem::path& rootDir) {
     HANDLE existingMutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\DFNewTrayAppMutex");
     if (existingMutex) {
@@ -445,7 +143,7 @@ bool launchTrayOnly(const std::filesystem::path& rootDir) {
     }
 
     std::string versionId = readCurrentVersionId(rootDir);
-    if (versionId.empty()) {
+    if (!LauncherVersions::findNumeric(rootDir, versionId)) {
         versionId = findHighestInstalledVersionId(rootDir);
     }
     if (versionId.empty()) {
@@ -507,7 +205,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const std::filesystem::path rootDir = launcherPath.parent_path();
 
     const bool trayOnly = argv && hasArg(argc, argv, L"--tray");
-    const bool forcePicker = argv && hasArg(argc, argv, L"--pick-version");
     const std::string requestedVersionId = argv ? argValue(argc, argv, L"--version-id") : std::string();
     const std::vector<std::wstring> gameArgs = argv ? forwardedGameArgs(argc, argv) : std::vector<std::wstring>();
     if (trayOnly) {
@@ -515,46 +212,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return launchTrayOnly(rootDir) ? 0 : 1;
     }
 
-    const bool showPicker = forcePicker || requestedVersionId.empty();
-    // Direct launches do not need a directory scan, sorting or display metadata.
+    // Explicit requests must never silently launch a different build.
     std::optional<InstalledVersion> directVersion;
-    if (!showPicker && LauncherVersions::numeric(requestedVersionId)) {
+    if (!requestedVersionId.empty()) {
         directVersion = LauncherVersions::findNumeric(rootDir, requestedVersionId);
         if (!directVersion) {
-            directVersion = LauncherVersions::findNumeric(rootDir, readCurrentVersionId(rootDir));
-        }
-    }
-
-    std::vector<InstalledVersion> installedVersions;
-    const InstalledVersion* selectedVersion = directVersion ? &*directVersion : nullptr;
-    if (!selectedVersion) {
-        installedVersions = LauncherVersions::scan(rootDir);
-        if (installedVersions.empty()) {
             if (argv) LocalFree(argv);
-            showError(L"No installed game version was found.");
-            return 1;
+            return 2;
         }
-
-        std::string versionId = requestedVersionId;
-        if (!LauncherVersions::find(installedVersions, versionId)) {
-            versionId = readCurrentVersionId(rootDir);
+    } else {
+        directVersion = LauncherVersions::findNumeric(rootDir, readCurrentVersionId(rootDir));
+        if (!directVersion) {
+            const auto versions = LauncherVersions::scan(rootDir);
+            if (!versions.empty()) directVersion = versions.front();
         }
-        if (!LauncherVersions::find(installedVersions, versionId)) {
-            versionId = installedVersions.front().id;
-        }
-        if (showPicker) {
-            // Config files are only used for labels in the visible picker.
-            for (auto& version : installedVersions) {
-                version.version = readInstalledVersionLabel(version.dir);
-            }
-            versionId = pickInstalledVersionId(rootDir, installedVersions, versionId);
-            if (versionId.empty()) {
-                if (argv) LocalFree(argv);
-                return 0;
-            }
-        }
-        selectedVersion = LauncherVersions::find(installedVersions, versionId);
     }
+    const InstalledVersion* selectedVersion = directVersion ? &*directVersion : nullptr;
     if (!selectedVersion) {
         if (argv) LocalFree(argv);
         showError(L"The selected game version is no longer installed.");
@@ -569,8 +242,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         showError(msg);
         return 1;
     }
-
-    launchTrayHelperIfNeeded(rootDir, selectedVersion->id);
 
     std::wstring cmdLine = quoteWindowsArg(gameExe.wstring());
     for (const std::wstring& arg : gameArgs) {
