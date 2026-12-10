@@ -47,13 +47,15 @@ public:
         SDL_GetTextureBlendMode(source,&oldBlend);
         SDL_SetTextureScaleMode(source,SDL_SCALEMODE_LINEAR);
         SDL_SetTextureBlendMode(source,SDL_BLENDMODE_NONE);
+        // Select SDL3's floating-point overload explicitly: GameSupport.h adds
+        // SDL_Rect overloads that can also be visible in unity build units.
         auto pass=[&](SDL_Texture* from,SDL_Texture* to) {
             if (!SDL_SetRenderTarget(renderer,to)) return false;
             SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
             SDL_SetRenderScale(renderer,1,1);
             SDL_SetRenderViewport(renderer,nullptr);
             SDL_SetRenderClipRect(renderer,nullptr);
-            return SDL_RenderTexture(renderer,from,nullptr,nullptr);
+            return SDL_RenderTexture(renderer,from,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         };
         bool success=pass(source,half_) && pass(half_,blurred_);
         bool restored=SDL_SetRenderTarget(renderer,oldTarget);
@@ -72,7 +74,7 @@ public:
         if (!valid_ || !blurred_) return false;
         SDL_SetTextureBlendMode(blurred_,opacity==255?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND);
         SDL_SetTextureAlphaMod(blurred_,opacity);
-        const bool ok=SDL_RenderTexture(renderer,blurred_,nullptr,nullptr);
+        const bool ok=SDL_RenderTexture(renderer,blurred_,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         SDL_SetTextureAlphaMod(blurred_,255);
         return ok;
     }
