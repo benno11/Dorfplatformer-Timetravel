@@ -39,6 +39,7 @@ struct Item {
     Align vertical = Align::Center;
     bool docked = false;
     int footerRow = 0; // 1..3: fixed footer; 4: full-width top tab strip
+    int footerSlot = -1; // optional explicit left/center/right column (0..2)
 };
 
 struct Layout {
@@ -77,7 +78,18 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     constexpr int gap = 12;
     const SDL_Rect originalBody = result.body;
     std::array<int,4> footerCounts{}, footerUsed{};
-    for (const auto& item : items) if (item.footerRow >= 1 && item.footerRow <= 4) ++footerCounts[item.footerRow-1];
+    std::array<unsigned,4> slotMasks{};
+    std::array<bool,4> explicitSlots{true,true,true,true};
+    for (const auto& item : items) if (item.footerRow >= 1 && item.footerRow <= 4) {
+        const int row=item.footerRow-1;
+        ++footerCounts[row];
+        if(item.footerSlot<0 || item.footerSlot>2) explicitSlots[row]=false;
+        else {
+            const unsigned bit=1u<<item.footerSlot;
+            if(slotMasks[row]&bit) explicitSlots[row]=false;
+            slotMasks[row]|=bit;
+        }
+    }
     const bool footer = originalBody.h>=7 && std::any_of(footerCounts.begin(), footerCounts.begin()+3, [](int count){return count>0;});
     const bool tabs = originalBody.h>=80 && footerCounts[3]>0;
     const auto fixedStrip=[&](const Item& item){return item.footerRow==4?tabs:footer;};
@@ -150,11 +162,19 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
         result.fixed.push_back(fixed);
         result.scrollLimits.push_back(fixed ? 0 : scrollLimits[column]);
         if (fixed && item.footerRow >= 1 && item.footerRow <= 4) {
-            const int row = item.footerRow-1, n = footerCounts[row], k = footerUsed[row]++;
-            const int space = std::min(12,std::max(0,(originalBody.w-n)/std::max(1,n-1)));
-            const int available = std::max(1,originalBody.w-(n-1)*space);
-            const int x0 = originalBody.x + k*available/n + k*space;
-            const int x1 = originalBody.x + (k+1)*available/n + k*space;
+            const int row = item.footerRow-1;
+            const int symmetricInset=std::max(leftPad,rightPad);
+            const int symmetricWidth=result.panel.w-2*symmetricInset;
+            const bool slotted=explicitSlots[row] && symmetricWidth>=3;
+            const int n=slotted?3:footerCounts[row];
+            const int sequential=footerUsed[row]++;
+            const int k=slotted?item.footerSlot:sequential;
+            const int left=slotted?result.panel.x+symmetricInset:originalBody.x;
+            const int width=slotted?symmetricWidth:originalBody.w;
+            const int space=std::min(12,std::max(0,(width-n)/std::max(1,n-1)));
+            const int available=std::max(1,width-(n-1)*space);
+            const int x0=left+k*available/n+k*space;
+            const int x1=left+(k+1)*available/n+k*space;
             const SDL_Rect rect{x0,row==3?originalBody.y:footerTop+row*(footerHeight+footerGap),std::max(1,x1-x0),row==3?tabHeight:footerHeight};
             result.items.push_back(rect);
             result.clips.push_back(rect);

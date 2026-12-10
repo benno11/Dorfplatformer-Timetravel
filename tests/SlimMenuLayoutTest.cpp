@@ -231,6 +231,22 @@ int main() {
         require(tabs.items[4].y+tabs.items[4].h<=tabs.body.y,"Tabs overlap list");
         require(tabs.items[1].y>=tabs.body.y+tabs.body.h,"Footer overlaps tabbed list");
         require(hit(tabs,5,tabs.items[5].x+1,tabs.items[5].y+1,tabs.maxScroll),"Tab cannot be activated after scrolling");
+        // The Play button is centered even when the moderator-only action
+        // is hidden, or when a saved level has no other first-row buttons.
+        for(const auto size : {SDL_Point{640,360},SDL_Point{960,540},SDL_Point{1920,1080}}) {
+            for(int actions=0;actions<=2;++actions) {
+                std::vector<Item> pageItems{{240,54,Align::Center,Align::End,true,1,1}};
+                if(actions>=1)pageItems.push_back({240,54,Align::Center,Align::End,true,1,2});
+                if(actions>=2)pageItems.push_back({240,54,Align::Center,Align::End,true,1,0});
+                pageItems.push_back({240,54,Align::Center,Align::End,true,3});
+                const auto page=build(size.x,size.y,1,Align::Center,Align::Center,pageItems);
+                const auto play=page.items[0];
+                require(std::abs(2*play.x+play.w-(2*page.panel.x+page.panel.w))<=2,"Play is not centered");
+                require(hit(page,0,play.x+play.w/2,play.y+play.h/2,page.maxScroll),"Centered Play is not clickable");
+                if(actions>=1)require(page.items[1].x>=play.x+play.w,"Right action overlaps Play");
+                if(actions>=2)require(page.items[2].x+page.items[2].w<=play.x,"Left action overlaps Play");
+            }
+        }
         const auto dialog=build(960,540,1,Align::Center,Align::Center,{{300,54}},8,8,640,360);
         require(dialog.panel.w==640 && dialog.panel.h==360 && dialog.panel.x==160 && dialog.panel.y==90,
             "Scripted dialogs must be centered at their requested size");

@@ -30,15 +30,17 @@ text "Verified: ${detail_verified}"
 endwhen
 endwhen
 text "${level_detail_status}"
-footer 1
+footer 1 center
 button "Play" start "${detail_path}"
 when detail_online
+footer 1 right
 when detail_downloaded
 button "Update Download" update_online_level "${detail_index}"
 otherwise
 button "Save Level" update_online_level "${detail_index}"
 endwhen
 when account_is_mod
+footer 1 left
 button "Rate Difficulty" rate_online_level "${detail_index}"
 endwhen
 footer 2
@@ -55,7 +57,9 @@ when detail_saved
 footer 2
 button "Remove Saved Copy" remove_saved_level
 otherwise
+footer 1 left
 button "Edit" edit_level "${detail_index}"
+footer 1 right
 button "Rename" rename_level "${detail_index}"
 footer 2
 button "Resize" resize_level "${detail_index}"

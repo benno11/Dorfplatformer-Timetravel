@@ -85,6 +85,7 @@ struct MenuItem {
     std::string iconPath;
     bool docked = false;
     int footerRow = 0;
+    int footerSlot = -1;
     SlimMenuLayout::Align horizontal = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align vertical = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align labelHorizontal = SlimMenuLayout::Align::Center;
@@ -560,18 +561,26 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
             ++i;
         } else if (op == "tabs") {
             style.footerRow = 4;
+            style.footerSlot = -1;
             style.horizontal = SlimMenuLayout::Align::Center;
             style.vertical = SlimMenuLayout::Align::Start;
             style.docked = true;
             ++i;
         } else if (op == "footer" && parts.size() >= 2) {
             style.footerRow = std::clamp(std::atoi(parts[1].c_str()), 1, 3);
+            style.footerSlot = -1;
+            if(parts.size()>=3) {
+                if(parts[2]=="left")style.footerSlot=0;
+                else if(parts[2]=="center")style.footerSlot=1;
+                else if(parts[2]=="right")style.footerSlot=2;
+            }
             style.horizontal = SlimMenuLayout::Align::Center;
             style.vertical = SlimMenuLayout::Align::End;
             style.docked = true;
             ++i;
         } else if (op == "snap" && parts.size() >= 3) {
             style.footerRow = 0;
+            style.footerSlot = -1;
             SlimMenuLayout::Align horizontal, vertical;
             if (SlimMenuLayout::parseSnap(parts[1], parts[2], horizontal, vertical)) {
                 style.horizontal = horizontal; style.vertical = vertical;
@@ -580,6 +589,7 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
             ++i;
         } else if (op == "center") {
             style.footerRow = 0;
+            style.footerSlot = -1;
             style.horizontal = style.vertical = SlimMenuLayout::Align::Center;
             style.docked = false;
             ++i;
@@ -1531,7 +1541,7 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
             continue;
         }
         items.push_back({button ? buttonWidth : MeasureTextWidth(2, item.command == "literal_log" ? item.label : expandVars(item.label, runtime, ctx)),
-                         item.type == MenuItem::Type::Slider ? 80 : (button ? 54 : 24), item.horizontal, item.vertical, item.docked, item.footerRow});
+                         item.type == MenuItem::Type::Slider ? 80 : (button ? 54 : 24), item.horizontal, item.vertical, item.docked, item.footerRow, item.footerSlot});
     }
     return SlimMenuLayout::build(ctx.baseScreenW, ctx.baseScreenH, menu.scale, menu.horizontal, menu.vertical, items, menu.cutTop, menu.cutBottom,menu.dialogWidth,menu.dialogHeight);
 }
