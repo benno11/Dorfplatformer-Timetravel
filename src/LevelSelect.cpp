@@ -1,4 +1,5 @@
 #include "EditorCanvas.h"
+#include "ModalBackdrop.h"
 #include "PauseUiIcons.h"
 #include "DefaultTiles.h"
 #include "GeneratedTerrain.h"
@@ -774,6 +775,9 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     bool running = true;
     const Uint64 inputBlockUntilTicks = SDL_GetTicks() + 1000;
     bool paused = false;
+    ModalBackdrop editorPauseBlur;
+    SDL_Texture* editorPauseScene = nullptr;
+    int pauseSceneW=0,pauseSceneH=0;
     int pauseSel = 0; // Resume, Save & Resume, Save & Exit, Exit
     std::string savedPath;
     std::string saveTargetPath = initialPath.empty() ? buildNamedLocalLevelPath(newLevelName) : initialPath;
@@ -1551,6 +1555,24 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             }
         }
 
+        // The editor normally draws to the window. Only while paused, render
+        // its scene into a temporary target so blur does not require readback.
+        if (paused && winW>0 && winH>0) {
+            if (!editorPauseScene || pauseSceneW!=winW || pauseSceneH!=winH) {
+                if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
+                editorPauseScene=SDL_CreateTexture(ren,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,winW,winH);
+                pauseSceneW=winW; pauseSceneH=winH;
+            }
+        } else {
+            if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
+            editorPauseScene=nullptr; editorPauseBlur.reset();
+        }
+        const bool pauseSceneActive=paused && editorPauseScene && SDL_SetRenderTarget(ren,editorPauseScene);
+        if (pauseSceneActive) {
+            SDL_SetRenderLogicalPresentation(ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
+            SDL_SetRenderScale(ren,1,1);
+            SDL_SetRenderViewport(ren,nullptr); SDL_SetRenderClipRect(ren,nullptr);
+        }
         SDL_SetRenderDrawColor(ren, 18, 20, 26, 255);
         SDL_RenderClear(ren);
         skin.draw(ren, SDL_Rect{panelX - 6, margin - 6, sideW + 12, winH - margin * 2 + 12}, false, true);
@@ -1815,6 +1837,14 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             TouchPauseButton::draw(ren, touchPauseButton, menuScript.control("pause").label,editorIcons.pause());
 
         if (paused) {
+            if (pauseSceneActive) {
+                const bool blurred=editorPauseBlur.capture(ren,editorPauseScene);
+                canvas.prepare();
+                if (!blurred || !editorPauseBlur.draw(ren)) {
+                    SDL_SetTextureBlendMode(editorPauseScene,SDL_BLENDMODE_NONE);
+                    SDL_RenderTexture(ren,editorPauseScene,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
+                }
+            }
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
             SDL_Rect dim{0, 0, winW, winH};
@@ -1843,6 +1873,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         SDL_Delay(16);
     }
 
+    if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
     if (snapshot() != savedSnapshot) saveEditor(false, true);
     if (editorEntities) SDL_DestroyTexture(editorEntities);
     if (blocksTex) SDL_DestroyTexture(blocksTex);

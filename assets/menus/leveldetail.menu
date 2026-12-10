@@ -6,7 +6,7 @@ otherwise
 title "Local Level"
 endwhen
 when detail_available
-snap center top
+center
 text "Name: ${detail_label}"
 when detail_online
 text "${detail_difficulty}" difficulty_badge
@@ -17,7 +17,6 @@ endwhen
 otherwise
 text "Verified: ${detail_verified}"
 endwhen
-center
 text "${level_detail_status}"
 footer 1
 button "Play" start "${detail_path}"

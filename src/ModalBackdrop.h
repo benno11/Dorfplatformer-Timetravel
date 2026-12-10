@@ -35,6 +35,12 @@ public:
             SDL_SetTextureBlendMode(half_,SDL_BLENDMODE_NONE);
         }
         auto* oldTarget=SDL_GetRenderTarget(renderer);
+        const bool viewportSet=SDL_RenderViewportSet(renderer), clipped=SDL_RenderClipEnabled(renderer);
+        SDL_Rect viewport{},clip{};
+        SDL_GetRenderViewport(renderer,&viewport); SDL_GetRenderClipRect(renderer,&clip);
+        float sx=1,sy=1; SDL_GetRenderScale(renderer,&sx,&sy);
+        int logicalW=0,logicalH=0; SDL_RendererLogicalPresentation presentation{};
+        SDL_GetRenderLogicalPresentation(renderer,&logicalW,&logicalH,&presentation);
         SDL_ScaleMode oldScale=SDL_SCALEMODE_NEAREST;
         SDL_BlendMode oldBlend=SDL_BLENDMODE_NONE;
         SDL_GetTextureScaleMode(source,&oldScale);
@@ -51,6 +57,12 @@ public:
         };
         bool success=pass(source,half_) && pass(half_,blurred_);
         bool restored=SDL_SetRenderTarget(renderer,oldTarget);
+        if (restored) {
+            SDL_SetRenderLogicalPresentation(renderer,logicalW,logicalH,presentation);
+            SDL_SetRenderScale(renderer,sx,sy);
+            SDL_SetRenderViewport(renderer,viewportSet?&viewport:nullptr);
+            SDL_SetRenderClipRect(renderer,clipped?&clip:nullptr);
+        }
         SDL_SetTextureScaleMode(source,oldScale);
         SDL_SetTextureBlendMode(source,oldBlend);
         valid_=success && restored;

@@ -219,6 +219,11 @@ int main() {
             const auto r=itemRect(page,19,end);
             require(hit(page,19,r.x+r.w/2,std::min(r.y+r.h/2,page.body.y+page.body.h-1),end),"Last level is unreachable");
         }
+        const std::vector<Item> compactFooter{
+            {300,54}, {240,54,Align::Center,Align::End,true,1},
+            {240,54,Align::Center,Align::End,true,2}, {240,54,Align::Center,Align::End,true,3}};
+        const auto smallFooter=build(120,120,4,Align::Center,Align::Center,compactFooter);
+        require(!smallFooter.fixed[1] && smallFooter.maxScroll>0,"Tiny window footer must fall back to scrolling");
         const auto dialog=build(960,540,1,Align::Center,Align::Center,{{300,54}},8,8,640,360);
         require(dialog.panel.w==640 && dialog.panel.h==360 && dialog.panel.x==160 && dialog.panel.y==90,
             "Scripted dialogs must be centered at their requested size");

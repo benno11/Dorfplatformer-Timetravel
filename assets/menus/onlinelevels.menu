@@ -1,13 +1,11 @@
 cut 8 8
 center
-snap center top
+center
 title "Online Levels"
 text "Filter: ${level_filter_label}  Page ${level_page_number}/${level_page_count}"
 text "${online_level_status}"
 text "Search: ${online_search_label}  Creator: ${online_author_label}"
-button "Search Levels" level_search
-button "Clear Search" level_search_clear
-snap center center
+center
 
 foreach levels
 button "${row.label}" level_detail "online:${row.index}"
@@ -23,11 +21,13 @@ footer 1
 button "Previous Page" level_page online:prev
 button "Refresh" refresh_levels online
 button "Next Page" level_page online:next
+button "Search Levels" level_search
 footer 2
 button "Filter: All" level_filter online:all
 button "Filter: Easy" level_filter online:easy
 button "Filter: Medium" level_filter online:medium
-footer 3
 button "Filter: Hard" level_filter online:hard
+footer 3
 button "Filter: Unrated" level_filter online:unrated
+button "Clear Search" level_search_clear
 button "Back" menu mainedit
