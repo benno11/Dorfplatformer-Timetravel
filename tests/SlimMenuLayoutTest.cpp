@@ -224,6 +224,13 @@ int main() {
             {240,54,Align::Center,Align::End,true,2}, {240,54,Align::Center,Align::End,true,3}};
         const auto smallFooter=build(120,120,4,Align::Center,Align::Center,compactFooter);
         require(!smallFooter.fixed[1] && smallFooter.maxScroll>0,"Tiny window footer must fall back to scrolling");
+        auto tabbed=compactFooter;
+        for(int i=0;i<3;++i)tabbed.push_back({240,48,Align::Center,Align::Start,true,4});
+        const auto tabs=build(960,540,1,Align::Center,Align::Center,tabbed);
+        require(tabs.items[4].y==tabs.items[5].y && tabs.items[5].y==tabs.items[6].y,"Tab strip not horizontal");
+        require(tabs.items[4].y+tabs.items[4].h<=tabs.body.y,"Tabs overlap list");
+        require(tabs.items[1].y>=tabs.body.y+tabs.body.h,"Footer overlaps tabbed list");
+        require(hit(tabs,5,tabs.items[5].x+1,tabs.items[5].y+1,tabs.maxScroll),"Tab cannot be activated after scrolling");
         const auto dialog=build(960,540,1,Align::Center,Align::Center,{{300,54}},8,8,640,360);
         require(dialog.panel.w==640 && dialog.panel.h==360 && dialog.panel.x==160 && dialog.panel.y==90,
             "Scripted dialogs must be centered at their requested size");

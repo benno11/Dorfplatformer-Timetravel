@@ -38,7 +38,7 @@ struct Item {
     Align horizontal = Align::Center;
     Align vertical = Align::Center;
     bool docked = false;
-    int footerRow = 0; // 1..3: full-width fixed footer, independent of snap columns
+    int footerRow = 0; // 1..3: fixed footer; 4: full-width top tab strip
 };
 
 struct Layout {
@@ -76,14 +76,18 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
                    result.panel.w - leftPad - rightPad, result.panel.h - topPad - bottomPad};
     constexpr int gap = 12;
     const SDL_Rect originalBody = result.body;
-    std::array<int,3> footerCounts{}, footerUsed{};
-    for (const auto& item : items) if (item.footerRow >= 1 && item.footerRow <= 3) ++footerCounts[item.footerRow-1];
-    const bool footer = originalBody.h>=7 && std::any_of(footerCounts.begin(), footerCounts.end(), [](int count){return count>0;});
+    std::array<int,4> footerCounts{}, footerUsed{};
+    for (const auto& item : items) if (item.footerRow >= 1 && item.footerRow <= 4) ++footerCounts[item.footerRow-1];
+    const bool footer = originalBody.h>=7 && std::any_of(footerCounts.begin(), footerCounts.begin()+3, [](int count){return count>0;});
+    const bool tabs = originalBody.h>=80 && footerCounts[3]>0;
+    const auto fixedStrip=[&](const Item& item){return item.footerRow==4?tabs:footer;};
     const int footerGap = std::min(8,std::max(0,(originalBody.h-4)/8));
     const int footerHeight = footer ? std::min(54,std::max(1,(originalBody.h*45/100-3*footerGap)/3)) : 0;
     const int footerTop = originalBody.y + originalBody.h - (footer ? 3*footerHeight+2*footerGap : 0);
     SDL_Rect contentBody = originalBody;
     if (footer) contentBody.h = std::max(1,footerTop-originalBody.y-footerGap);
+    const int tabHeight=tabs?std::min(48,std::max(20,contentBody.h/4)):0;
+    if(tabs) {const int reserve=tabHeight+footerGap;contentBody.y+=reserve;contentBody.h=std::max(1,contentBody.h-reserve);}
     // Horizontal snap zones share screen space, but never reserve vertical
     // space in another column. A center-only menu retains its full width.
     std::array<int, 9> dockHeights{}, dockWidths{}, dockCounts{};
@@ -119,7 +123,7 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     result.body = result.columns[(int)Align::Center];
     std::array<std::array<int, 3>, 3> heights{}, counts{}, y{};
     std::array<int, 3> contentHeights{}, scrollLimits{};
-    for (const auto& item : items) if ((!item.docked && !item.footerRow) || (!footer && item.footerRow)) {
+    for (const auto& item : items) if ((!item.docked && !item.footerRow) || (!fixedStrip(item) && item.footerRow)) {
         const int column = (int)item.horizontal, group = (int)item.vertical;
         heights[column][group] += std::max(1, item.height) + (counts[column][group]++ ? gap : 0);
     }
@@ -142,16 +146,16 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     std::array<int, 9> used{};
     for (const auto& item : items) {
         const int column = (int)item.horizontal;
-        const bool fixed = item.footerRow ? footer : item.docked;
+        const bool fixed = item.footerRow ? fixedStrip(item) : item.docked;
         result.fixed.push_back(fixed);
         result.scrollLimits.push_back(fixed ? 0 : scrollLimits[column]);
-        if (footer && item.footerRow >= 1 && item.footerRow <= 3) {
+        if (fixed && item.footerRow >= 1 && item.footerRow <= 4) {
             const int row = item.footerRow-1, n = footerCounts[row], k = footerUsed[row]++;
             const int space = std::min(12,std::max(0,(originalBody.w-n)/std::max(1,n-1)));
             const int available = std::max(1,originalBody.w-(n-1)*space);
             const int x0 = originalBody.x + k*available/n + k*space;
             const int x1 = originalBody.x + (k+1)*available/n + k*space;
-            const SDL_Rect rect{x0,footerTop+row*(footerHeight+footerGap),std::max(1,x1-x0),footerHeight};
+            const SDL_Rect rect{x0,row==3?originalBody.y:footerTop+row*(footerHeight+footerGap),std::max(1,x1-x0),row==3?tabHeight:footerHeight};
             result.items.push_back(rect);
             result.clips.push_back(rect);
             continue;

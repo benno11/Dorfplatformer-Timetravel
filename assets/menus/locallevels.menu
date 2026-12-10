@@ -1,6 +1,11 @@
 cut 8 7
 center
 title "Local Levels"
+tabs
+button "[Local]" menu locallevels
+button "Online" menu onlinelevels
+button "Saved" menu savedlevels
+center
 text "Filter: ${level_filter_label}  Page ${level_page_number}/${level_page_count}"
 text "${local_level_status}"
 text "${level_detail_status}"

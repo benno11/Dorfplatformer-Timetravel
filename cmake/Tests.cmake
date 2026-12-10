@@ -364,6 +364,10 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
   target_link_libraries(local_level_edits_test PRIVATE ${SDL3_LINK_TARGET})
   target_compile_definitions(local_level_edits_test PRIVATE SDL_ENABLE_OLD_NAMES=1)
   add_test(NAME local_level_edits COMMAND local_level_edits_test)
+  add_executable(saved_levels_test tests/SavedLevelsTest.cpp)
+  target_include_directories(saved_levels_test PRIVATE src)
+  target_link_libraries(saved_levels_test PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME saved_levels COMMAND saved_levels_test)
   add_executable(level_format_test
     tests/LevelFormatTest.cpp
     src/LevelLoader.cpp

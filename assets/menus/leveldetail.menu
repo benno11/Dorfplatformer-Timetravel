@@ -3,7 +3,11 @@ center
 when detail_online
 title "Online Level"
 otherwise
+when detail_saved
+title "Saved Level"
+otherwise
 title "Local Level"
+endwhen
 endwhen
 when detail_available
 center
@@ -15,13 +19,25 @@ when detail_has_owner
 text "Creator: ${detail_owner}"
 endwhen
 otherwise
+when detail_saved
+text "${detail_difficulty}" difficulty_badge
+when detail_has_owner
+text "Creator: ${detail_owner}"
+endwhen
+text "Downloaded copy - available offline"
+otherwise
 text "Verified: ${detail_verified}"
+endwhen
 endwhen
 text "${level_detail_status}"
 footer 1
 button "Play" start "${detail_path}"
 when detail_online
+when detail_downloaded
 button "Update Download" update_online_level "${detail_index}"
+otherwise
+button "Save Level" update_online_level "${detail_index}"
+endwhen
 when account_is_mod
 button "Rate Difficulty" rate_online_level "${detail_index}"
 endwhen
@@ -35,12 +51,17 @@ button "Creator Profile" creator_profile "${detail_owner}"
 button "More by Creator" level_creator "${detail_owner}"
 endwhen
 otherwise
+when detail_saved
+footer 2
+button "Remove Saved Copy" remove_saved_level
+otherwise
 button "Edit" edit_level "${detail_index}"
 button "Rename" rename_level "${detail_index}"
 footer 2
 button "Resize" resize_level "${detail_index}"
 button "Upload" upload_level "${detail_index}"
 button "Delete" delete_level "${detail_index}"
+endwhen
 endwhen
 otherwise
 text "Level no longer available."

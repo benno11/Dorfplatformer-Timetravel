@@ -11,6 +11,8 @@
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
+#include "SavedLevels.h"
+#include "LevelLoader.h"
 #include "ModalBackdrop.h"
 #include "MenuScriptTemplate.h"
 #include "ButtonAnimation.h"
@@ -556,6 +558,12 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
                 SDL_Log("SLIM MENU: invalid alignment at %s:%d", menuPath(name).c_str(), lineInfo.lineNo);
             }
             ++i;
+        } else if (op == "tabs") {
+            style.footerRow = 4;
+            style.horizontal = SlimMenuLayout::Align::Center;
+            style.vertical = SlimMenuLayout::Align::Start;
+            style.docked = true;
+            ++i;
         } else if (op == "footer" && parts.size() >= 2) {
             style.footerRow = std::clamp(std::atoi(parts[1].c_str()), 1, 3);
             style.horizontal = SlimMenuLayout::Align::Center;
@@ -990,8 +998,20 @@ std::string levelStatsSuffix(const SlimLevelEntry& level) {
            " -" + std::to_string(level.dislikes) + "]";
 }
 
+std::string levelBrowserMenu(const std::string& prefix) {
+    return prefix=="online"?"onlinelevels":prefix=="saved"?"savedlevels":"locallevels";
+}
+
 std::vector<SlimLevelEntry> filteredGeneratedLevels(const std::string& prefix, SlimRuntime& runtime, const SlimMenuContext& ctx) {
-    const auto& levels = cachedSlimLevels(prefix == "online", runtime, ctx);
+    std::vector<SlimLevelEntry> saved;
+    if(prefix=="saved") {
+        for(const auto& item:SavedLevels::list(SavedLevels::directory(GetAppSaveRootPath()))) {
+            SlimLevelEntry entry{item.path.stem().string(),item.path.string(),item.difficulty};
+            entry.displayName=item.name;entry.owner=item.owner;
+            saved.push_back(std::move(entry));
+        }
+    }
+    const auto& levels = prefix=="saved"?saved:cachedSlimLevels(prefix == "online", runtime, ctx);
     const std::string filterVar = prefix + "_level_filter";
     if (!runtime.vars.count(filterVar)) runtime.vars[filterVar] = "all";
     std::vector<SlimLevelEntry> filtered;
@@ -1002,7 +1022,7 @@ std::vector<SlimLevelEntry> filteredGeneratedLevels(const std::string& prefix, S
 }
 
 std::string cachePathForOnlineLevel(const SlimLevelEntry& level) {
-    const std::filesystem::path dir = std::filesystem::path(GetAppSaveRootPath()) / "user_levels";
+    const auto dir = SavedLevels::directory(GetAppSaveRootPath());
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     std::string safe = level.label;
@@ -1021,12 +1041,20 @@ bool updateOnlineLevelCache(const SlimLevelEntry& level, std::string& outPath) {
     if (body.empty()) return false;
     const std::filesystem::path cachePath = cachePathForOnlineLevel(level);
     const std::filesystem::path tmpPath = cachePath.string() + ".tmp";
+    std::error_code linkError;
+    if(std::filesystem::is_symlink(std::filesystem::symlink_status(cachePath.parent_path(),linkError)))return false;
+    linkError.clear();
+    if(std::filesystem::is_symlink(std::filesystem::symlink_status(tmpPath,linkError)))return false;
     {
         std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) return false;
         out << body;
         out.flush();
         if (!out.good()) return false;
+    }
+    TileMap map; std::vector<ObjectInstance> objects; LevelMeta meta;
+    if(!loadLevelBNNLVL(tmpPath.string(),map,objects,meta)) {
+        std::error_code cleanup; std::filesystem::remove(tmpPath,cleanup); return false;
     }
     std::error_code ec;
     std::filesystem::rename(tmpPath, cachePath, ec);
@@ -1037,6 +1065,7 @@ bool updateOnlineLevelCache(const SlimLevelEntry& level, std::string& outPath) {
         if (ec) return false;
     }
     outPath = cachePath.string();
+    SavedLevels::writeMetadata(cachePath,level.displayName.empty()?level.label:level.displayName,level.owner,level.difficulty);
     return true;
 }
 
@@ -1445,31 +1474,36 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     }
     if (name=="leveldetail") {
         const auto source=v.count("detail_source")?v["detail_source"]:"local";
-        const int index=v.count("detail_index")?std::atoi(v["detail_index"].c_str()):-1;
+        int index=v.count("detail_index")?std::atoi(v["detail_index"].c_str()):-1;
         const auto levels=filteredGeneratedLevels(source,runtime,ctx);
+        if(source=="saved") {
+            const auto found=std::find_if(levels.begin(),levels.end(),[&](const SlimLevelEntry& level){return level.path==v["saved_detail_path"];});
+            index=found==levels.end()?-1:static_cast<int>(found-levels.begin());
+            v["detail_index"]=std::to_string(index);
+        }
         flag("account_is_mod", source=="online" && currentAccountIsMod(runtime,ctx));
         flag("detail_online",source=="online"); flag("detail_available",index>=0&&index<(int)levels.size());
         flag("detail_has_owner",false);
-        v["detail_back"]=source=="online"?"onlinelevels":"locallevels";
+        flag("detail_saved",source=="saved"); flag("detail_downloaded",false);
+        v["detail_back"]=levelBrowserMenu(source);
         if(index>=0&&index<(int)levels.size()) {
             const auto& level=levels[index];
             v["detail_label"]=level.displayName.empty()?level.label:level.displayName; v["detail_path"]=level.path;
             v["detail_owner"]=level.owner;
-            flag("detail_has_owner", source=="online" && !level.owner.empty());
+            flag("detail_has_owner", (source=="online"||source=="saved") && !level.owner.empty());
+            if(source=="online") flag("detail_downloaded",SavedLevels::validFile(cachePathForOnlineLevel(level)));
             v["detail_difficulty"]=level.difficulty>0?std::to_string(level.difficulty):"?";
             v["detail_downloads"]=std::to_string(level.downloads);v["detail_likes"]=std::to_string(level.likes);
             v["detail_dislikes"]=std::to_string(level.dislikes);
-            if(source!="online")v["detail_verified"]=IsLocalLevelVerified(level.path)?"true":"false";
+            if(source=="local")v["detail_verified"]=IsLocalLevelVerified(level.path)?"true":"false";
             flag("can_rate_level",source=="online"&&currentAccountIsMod(runtime,ctx));
         }
     }
-    if(name=="locallevels"||name=="onlinelevels") {
-        const bool online=name=="onlinelevels";const std::string prefix=online?"online":"local";
+    if(name=="locallevels"||name=="onlinelevels"||name=="savedlevels") {
+        const bool online=name=="onlinelevels";const std::string prefix=online?"online":name=="savedlevels"?"saved":"local";
         const auto pageVar=prefix+"_level_page",filterVar=prefix+"_level_filter";
         if(!v.count(pageVar))v[pageVar]="0";if(!v.count(filterVar))v[filterVar]="all";
-        const auto& levels=cachedSlimLevels(online,runtime,ctx);
-        std::vector<SlimLevelEntry> filtered;
-        for(const auto& level:levels)if(levelMatchesFilter(level,v[filterVar]))filtered.push_back(level);
+        const auto filtered=filteredGeneratedLevels(prefix,runtime,ctx);
         const int pages=online?runtime.onlinePageCount:std::max(1,(int)((filtered.size()+9)/10));
         const int page=online?std::max(0,std::atoi(v[pageVar].c_str())):std::clamp(std::atoi(v[pageVar].c_str()),0,pages-1);
         v[pageVar]=std::to_string(page);v["level_prefix"]=prefix;v["level_filter_label"]=levelFilterLabel(v[filterVar]);
@@ -2189,7 +2223,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         if (direction == "prev") page = std::max(0, page - 1);
         if (direction == "next" && (prefix != "online" || page + 1 < runtime.onlinePageCount)) page += 1;
         runtime.vars[pageVar] = std::to_string(page);
-        currentMenu = prefix == "online" ? "onlinelevels" : "locallevels";
+        currentMenu = levelBrowserMenu(prefix);
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
@@ -2237,7 +2271,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         const std::string filter = colon == std::string::npos ? arg : arg.substr(colon + 1);
         runtime.vars[prefix + "_level_filter"] = filter.empty() ? "all" : filter;
         runtime.vars[prefix + "_level_page"] = "0";
-        currentMenu = prefix == "online" ? "onlinelevels" : "locallevels";
+        currentMenu = levelBrowserMenu(prefix);
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
@@ -2245,6 +2279,13 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         const std::string::size_type colon = arg.find(':');
         const std::string source = colon == std::string::npos ? "local" : arg.substr(0, colon);
         const std::string index = colon == std::string::npos ? arg : arg.substr(colon + 1);
+        if(source!="local" && source!="online" && source!="saved")return SlimMenuExit::Continue;
+        if(source=="saved") {
+            const auto levels=filteredGeneratedLevels(source,runtime,ctx);
+            const int selected=std::atoi(index.c_str());
+            if(selected<0||selected>=static_cast<int>(levels.size()))return SlimMenuExit::Continue;
+            runtime.vars["saved_detail_path"]=levels[selected].path;
+        }
         runtime.vars["detail_source"] = source;
         runtime.vars["detail_index"] = index;
         runtime.vars["level_detail_status"].clear();
@@ -2383,6 +2424,23 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
+    if(command=="remove_saved_level") {
+        const auto path=std::filesystem::path(runtime.vars["saved_detail_path"]);
+        if(runtime.vars["detail_source"]!="saved"||path.empty())return SlimMenuExit::Continue;
+        const SDL_MessageBoxButtonData buttons[]={{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Cancel"},{0,1,"Remove"}};
+        SDL_MessageBoxData dialog{};
+        dialog.flags=SDL_MESSAGEBOX_WARNING;dialog.window=ctx.win;
+        dialog.title="Remove saved level?";
+        dialog.message="Remove the downloaded copy from this device? The published level and local creations are unchanged.";
+        dialog.numbuttons=2;dialog.buttons=buttons;
+        int choice=0;
+        if(!SDL_ShowMessageBox(&dialog,&choice)||choice!=1)return SlimMenuExit::Continue;
+        const bool ok=SavedLevels::remove(SavedLevels::directory(GetAppSaveRootPath()),path);
+        runtime.vars["saved_level_status"]=ok?"Saved copy removed.":"Could not remove saved copy.";
+        currentMenu="savedlevels";
+        runtime.vars["__reload_menu"]="1";
+        return SlimMenuExit::Continue;
+    }
     if (command == "update_online_level") {
         const int index = std::atoi(arg.c_str());
         std::vector<SlimLevelEntry> levels = filteredGeneratedLevels("online", runtime, ctx);
@@ -2393,10 +2451,9 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         std::string cachedPath;
         const bool ok = updateOnlineLevelCache(levels[index], cachedPath);
-        runtime.vars["level_detail_status"] = ok ? "Updated downloaded copy." : "Update failed.";
+        runtime.vars["level_detail_status"] = ok ? "Level saved for offline play." : "Download failed. Existing saved copy was not changed.";
         if (ok) {
             runtime.vars["detail_cached_path"] = cachedPath;
-            runtime.onlineLevelsLoaded = false;
         }
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2513,6 +2570,10 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "start") {
+        if(currentMenu=="leveldetail" && runtime.vars["detail_source"]=="saved" && !SavedLevels::validFile(arg)) {
+            runtime.vars["level_detail_status"]="Saved copy no longer available.";
+            runtime.vars["__reload_menu"]="1";return SlimMenuExit::Continue;
+        }
         if (Edition::lite && !IsCampaignLevelPath(arg)) return SlimMenuExit::Continue;
         if (ctx.selectedLevelPath) *ctx.selectedLevelPath = arg;
         if (ctx.selectedLevelName) {

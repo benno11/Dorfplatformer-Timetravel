@@ -1,0 +1,29 @@
+cut 8 8
+center
+title "Saved Levels"
+tabs
+button "Local" menu locallevels
+button "Online" menu onlinelevels
+button "[Saved]" menu savedlevels
+center
+text "Filter: ${level_filter_label}  Page ${level_page_number}/${level_page_count}"
+text "${saved_level_status}"
+foreach levels
+button "${row.label}" level_detail "saved:${row.index}"
+endfor
+when levels_empty
+text "No saved levels match this filter."
+text "Save a level from the Online tab to play offline."
+endwhen
+footer 1
+button "Previous Page" level_page saved:prev
+button "Refresh" refresh_levels saved
+button "Next Page" level_page saved:next
+footer 2
+button "Filter: All" level_filter saved:all
+button "Filter: Easy" level_filter saved:easy
+button "Filter: Medium" level_filter saved:medium
+footer 3
+button "Filter: Hard" level_filter saved:hard
+button "Filter: Unrated" level_filter saved:unrated
+button "Back" menu mainedit

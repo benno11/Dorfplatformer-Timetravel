@@ -13,11 +13,11 @@ int main(){
     require(!menuAllowedWhen(true,"settingsmods"),"Mod management is unavailable in every retirement stage");
     for(auto command:{"mod_scan","mod_toggle","mod_import","mod_action","mod_restart"})
         require(!commandAllowedWhen(true,command,""),"Retired Android builds cannot invoke mod commands");
-    for(auto menu:{"mainedit","onlinelevels","locallevels","settingsaccount","settingsupdater","editorresize"}){
+    for(auto menu:{"mainedit","onlinelevels","locallevels","savedlevels","settingsaccount","settingsupdater","editorresize"}){
         require(!menuAllowedWhen(true,menu),"Retired build must not open editor or online menus");
         require(menuAllowedWhen(false,menu),"Unretired platforms retain menus");
     }
-    for(auto command:{"get","updater","levels","edit_level","upload_level","vote_online_level","account_login","account_open"}){
+    for(auto command:{"get","updater","levels","edit_level","upload_level","vote_online_level","remove_saved_level","account_login","account_open"}){
         require(!commandAllowedWhen(true,command,""),"Online/editor commands must be blocked");
         require(commandAllowedWhen(false,command,""),"Unretired platforms retain commands");
     }
