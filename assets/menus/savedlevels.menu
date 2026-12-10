@@ -9,7 +9,7 @@ center
 text "Filter: ${level_filter_label}  Page ${level_page_number}/${level_page_count}"
 text "${saved_level_status}"
 foreach levels
-button "${row.label}" level_detail "saved:${row.index}"
+button "${row.label}" level_detail "saved:${row.path}"
 endfor
 when levels_empty
 text "No saved levels match this filter."

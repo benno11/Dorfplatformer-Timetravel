@@ -1056,13 +1056,8 @@ bool updateOnlineLevelCache(const SlimLevelEntry& level, std::string& outPath) {
     if(!loadLevelBNNLVL(tmpPath.string(),map,objects,meta)) {
         std::error_code cleanup; std::filesystem::remove(tmpPath,cleanup); return false;
     }
-    std::error_code ec;
-    std::filesystem::rename(tmpPath, cachePath, ec);
-    if (ec) {
-        std::filesystem::remove(cachePath, ec);
-        ec.clear();
-        std::filesystem::rename(tmpPath, cachePath, ec);
-        if (ec) return false;
+    if(!SavedLevels::replaceFile(tmpPath,cachePath)) {
+        std::error_code cleanup;std::filesystem::remove(tmpPath,cleanup);return false;
     }
     outPath = cachePath.string();
     SavedLevels::writeMetadata(cachePath,level.displayName.empty()?level.label:level.displayName,level.owner,level.difficulty);
@@ -1367,7 +1362,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     runtime.menuRows.clear();
     auto& v = runtime.vars;
     for (const auto* key : {"mod_status", "level_detail_status", "online_level_status", "local_level_status",
-            "character_file_status", "character_texture_status"}) v.try_emplace(key, "");
+            "character_file_status", "character_texture_status", "saved_level_status"}) v.try_emplace(key, "");
     auto flag = [&](const std::string& key, bool value) { v[key] = value ? "true" : "false"; };
     auto row = [&](const std::string& table, MenuScript::Row fields) { runtime.menuRows[table].push_back(std::move(fields)); };
     flag("android", SDL_GetPlatform() == std::string("Android"));
@@ -1516,7 +1511,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         const int start=online?0:page*10,end=std::min((int)filtered.size(),start+10);
         for(int i=start;i<end;++i) {
             const auto& level=filtered[i];
-            row("levels",{{"index",std::to_string(i)},{"label",(level.displayName.empty()?level.label:level.displayName)+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
+            row("levels",{{"index",std::to_string(i)},{"path",level.path},{"label",(level.displayName.empty()?level.label:level.displayName)+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
         }
     }
 }
@@ -2282,9 +2277,13 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         if(source!="local" && source!="online" && source!="saved")return SlimMenuExit::Continue;
         if(source=="saved") {
             const auto levels=filteredGeneratedLevels(source,runtime,ctx);
-            const int selected=std::atoi(index.c_str());
-            if(selected<0||selected>=static_cast<int>(levels.size()))return SlimMenuExit::Continue;
-            runtime.vars["saved_detail_path"]=levels[selected].path;
+            const auto selected=std::find_if(levels.begin(),levels.end(),[&](const SlimLevelEntry& level){return level.path==index;});
+            if(selected==levels.end()) {
+                runtime.vars["saved_level_status"]="Saved copy no longer available.";
+                runtime.vars["__reload_menu"]="1";
+                return SlimMenuExit::Continue;
+            }
+            runtime.vars["saved_detail_path"]=selected->path;
         }
         runtime.vars["detail_source"] = source;
         runtime.vars["detail_index"] = index;
@@ -2451,7 +2450,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         std::string cachedPath;
         const bool ok = updateOnlineLevelCache(levels[index], cachedPath);
-        runtime.vars["level_detail_status"] = ok ? "Level saved for offline play." : "Download failed. Existing saved copy was not changed.";
+        runtime.vars["level_detail_status"] = ok ? "Level saved for offline play." : "Download failed. Check your connection and storage.";
         if (ok) {
             runtime.vars["detail_cached_path"] = cachedPath;
         }

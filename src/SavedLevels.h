@@ -23,6 +23,26 @@ inline bool validFile(const fs::path& path) {
     return path.extension()==".bin" && regular(path) && fs::file_size(path,ec)>0 && !ec;
 }
 inline fs::path metadata(const fs::path& path) { auto p=path; p+=".json"; return p; }
+// POSIX rename replaces atomically; on a platform that rejects replacement,
+// retain the previous copy under a temporary backup until the new one commits.
+inline bool replaceFile(const fs::path& temporary,const fs::path& destination) {
+    std::error_code ec;
+    fs::rename(temporary,destination,ec);
+    if(!ec)return true;
+    if(!regular(temporary)||!regular(destination))return false;
+    auto backup=destination;backup+=".previous";
+    ec.clear();
+    if(fs::exists(fs::symlink_status(backup,ec)))return false;
+    ec.clear();fs::rename(destination,backup,ec);
+    if(ec)return false;
+    fs::rename(temporary,destination,ec);
+    if(ec) {
+        std::error_code restore;fs::rename(backup,destination,restore);
+        return false;
+    }
+    fs::remove(backup,ec);
+    return true;
+}
 inline bool writeMetadata(const fs::path& path,const std::string& name,const std::string& owner,int difficulty) {
     if(!validFile(path))return false;
     auto destination=metadata(path), temporary=destination; temporary+=".tmp";
@@ -34,13 +54,7 @@ inline bool writeMetadata(const fs::path& path,const std::string& name,const std
         out<<nlohmann::json{{"name",name},{"owner",owner},{"difficulty",std::clamp(difficulty,0,9)}}.dump();
         if(!out)return false;
     }
-    ec.clear();fs::rename(temporary,destination,ec);
-    if(ec) {
-        ec.clear();fs::remove(destination,ec);
-        if(ec)return false;
-        fs::rename(temporary,destination,ec);
-    }
-    return !ec;
+    return replaceFile(temporary,destination);
 }
 inline std::string legacyName(const fs::path& path) {
     auto name=path.stem().string();

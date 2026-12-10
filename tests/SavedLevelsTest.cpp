@@ -15,6 +15,10 @@ int main(){
         std::ofstream(outside)<<"local";
         std::ofstream(dir/"empty.bin");
         std::ofstream(dir/"partial.bin.tmp")<<"partial";
+        auto temp=b;temp+=".tmp";
+        std::ofstream(temp)<<"updated";
+        require(SavedLevels::replaceFile(temp,b)&&!fs::exists(temp),"Update did not replace downloaded copy");
+        require(!SavedLevels::replaceFile(temp,b)&&fs::exists(b),"Failed update deleted the previous copy");
         require(SavedLevels::writeMetadata(b,"New level","Creator",7),"Metadata not persisted");
         auto levels=SavedLevels::list(dir);
         require(levels.size()==2,"Legacy and new downloads not detected exclusively");
