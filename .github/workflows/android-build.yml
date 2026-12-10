@@ -44,6 +44,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Validate required iOS source assets before building
+        shell: bash
+        run: |
+          python3 comp/check-ios-assets.py
+
       - name: Repair bundled object coordinates before packaging
         shell: bash
         run: |
