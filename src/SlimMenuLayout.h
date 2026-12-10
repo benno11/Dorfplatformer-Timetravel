@@ -38,6 +38,7 @@ struct Item {
     Align horizontal = Align::Center;
     Align vertical = Align::Center;
     bool docked = false;
+    int footerRow = 0; // 1..3: full-width fixed footer, independent of snap columns
 };
 
 struct Layout {
@@ -75,12 +76,20 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
                    result.panel.w - leftPad - rightPad, result.panel.h - topPad - bottomPad};
     constexpr int gap = 12;
     const SDL_Rect originalBody = result.body;
+    std::array<int,3> footerCounts{}, footerUsed{};
+    for (const auto& item : items) if (item.footerRow >= 1 && item.footerRow <= 3) ++footerCounts[item.footerRow-1];
+    const bool footer = std::any_of(footerCounts.begin(), footerCounts.end(), [](int count){return count>0;});
+    const int footerGap = std::min(8,std::max(0,(originalBody.h-4)/8));
+    const int footerHeight = footer ? std::min(54,std::max(1,(originalBody.h*45/100-3*footerGap)/3)) : 0;
+    const int footerTop = originalBody.y + originalBody.h - (footer ? 3*footerHeight+2*footerGap : 0);
+    SDL_Rect contentBody = originalBody;
+    if (footer) contentBody.h = std::max(1,footerTop-originalBody.y-footerGap);
     // Horizontal snap zones share screen space, but never reserve vertical
     // space in another column. A center-only menu retains its full width.
     std::array<int, 9> dockHeights{}, dockWidths{}, dockCounts{};
     auto anchor = [](const Item& item) { return (int)item.vertical * 3 + (int)item.horizontal; };
     bool hasSideZones = false;
-    for (const auto& item : items) if (item.docked) {
+    for (const auto& item : items) if (item.docked && !item.footerRow) {
         const int group = anchor(item);
         dockHeights[group] += std::max(1, item.height) + (dockCounts[group]++ ? gap : 0);
         dockWidths[group] = std::max(dockWidths[group], std::max(1, item.width));
@@ -88,10 +97,10 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     }
     std::array<SDL_Rect, 3> zones;
     for (int column = 0; column < 3; ++column) {
-        zones[column] = originalBody;
+        zones[column] = contentBody;
         if (hasSideZones) {
-            const bool left=std::any_of(items.begin(),items.end(),[](const Item& item){return item.horizontal==Align::Start;});
-            const bool right=std::any_of(items.begin(),items.end(),[](const Item& item){return item.horizontal==Align::End;});
+            const bool left=std::any_of(items.begin(),items.end(),[](const Item& item){return !item.footerRow && item.horizontal==Align::Start;});
+            const bool right=std::any_of(items.begin(),items.end(),[](const Item& item){return !item.footerRow && item.horizontal==Align::End;});
             const int leftWidth=left?originalBody.w/3:0;
             const int rightWidth=right?originalBody.w-originalBody.w*2/3:0;
             const int edges[]={0,leftWidth,originalBody.w-rightWidth,originalBody.w};
@@ -110,7 +119,7 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     result.body = result.columns[(int)Align::Center];
     std::array<std::array<int, 3>, 3> heights{}, counts{}, y{};
     std::array<int, 3> contentHeights{}, scrollLimits{};
-    for (const auto& item : items) if (!item.docked) {
+    for (const auto& item : items) if (!item.docked && !item.footerRow) {
         const int column = (int)item.horizontal, group = (int)item.vertical;
         heights[column][group] += std::max(1, item.height) + (counts[column][group]++ ? gap : 0);
     }
@@ -133,8 +142,19 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     std::array<int, 9> used{};
     for (const auto& item : items) {
         const int column = (int)item.horizontal;
-        result.fixed.push_back(item.docked);
-        result.scrollLimits.push_back(item.docked ? 0 : scrollLimits[column]);
+        result.fixed.push_back(item.docked || item.footerRow);
+        result.scrollLimits.push_back(item.docked || item.footerRow ? 0 : scrollLimits[column]);
+        if (item.footerRow >= 1 && item.footerRow <= 3) {
+            const int row = item.footerRow-1, n = footerCounts[row], k = footerUsed[row]++;
+            const int space = std::min(12,std::max(0,(originalBody.w-n)/std::max(1,n-1)));
+            const int available = std::max(1,originalBody.w-(n-1)*space);
+            const int x0 = originalBody.x + k*available/n + k*space;
+            const int x1 = originalBody.x + (k+1)*available/n + k*space;
+            const SDL_Rect rect{x0,footerTop+row*(footerHeight+footerGap),std::max(1,x1-x0),footerHeight};
+            result.items.push_back(rect);
+            result.clips.push_back(rect);
+            continue;
+        }
         if (item.docked) {
             const int group = anchor(item);
             const auto& zone = zones[column];

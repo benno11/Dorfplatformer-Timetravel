@@ -196,6 +196,29 @@ int main() {
             {{250,54,Align::Start,Align::Center,true},{400,54}});
         require(sidebarLayout.columns[1].w>sidebarLayout.columns[0].w*1.5,
             "A single sidebar must leave the unused right zone to central settings content");
+        // Three-row fixed footer keeps list content full width and reserves its height.
+        for (const auto size : {SDL_Point{640,360}, SDL_Point{960,540}, SDL_Point{1920,1080}}) {
+            std::vector<Item> grid(20, Item{384,54});
+            for (int row = 1; row <= 3; ++row)
+                for (int column = 0; column < 3; ++column)
+                    grid.push_back({240,54,Align::Center,Align::End,true,row});
+            const auto page=build(size.x,size.y,1,Align::Center,Align::Center,grid,8,8);
+            require(page.maxScroll>0 && page.body.h>0, "Footer consumed scrollable list");
+            require(page.columns[1].w==page.body.w, "Footer narrowed central list");
+            for (size_t n=20;n<grid.size();++n) {
+                const auto r=itemRect(page,n,(float)page.maxScroll);
+                require(r.y>=page.body.y+page.body.h && r.h>0 && r.w>0, "Footer overlaps list");
+                require(hit(page,n,r.x+r.w/2,r.y+r.h/2,(float)page.maxScroll), "Footer inaccessible");
+                if(n>20) {
+                    const auto prev=page.items[n-1];
+                    if((n-20)%3==0) require(r.y>=prev.y+prev.h,"Footer rows overlap");
+                    else require(r.y==prev.y && r.x>=prev.x+prev.w,"Footer columns overlap");
+                }
+            }
+            const auto end=reveal(page,19,0);
+            const auto r=itemRect(page,19,end);
+            require(hit(page,19,r.x+r.w/2,std::min(r.y+r.h/2,page.body.y+page.body.h-1),end),"Last level is unreachable");
+        }
         const auto dialog=build(960,540,1,Align::Center,Align::Center,{{300,54}},8,8,640,360);
         require(dialog.panel.w==640 && dialog.panel.h==360 && dialog.panel.x==160 && dialog.panel.y==90,
             "Scripted dialogs must be centered at their requested size");

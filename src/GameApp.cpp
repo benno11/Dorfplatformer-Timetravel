@@ -93,6 +93,7 @@
 #include "LevelParameterObjects.h"
 #include "EditorObjectTools.h"
 #include "FrontendMenu.h"
+#include "ModalBackdrop.h"
 #include "GameSupport.h"
 #include "TileRendering.h"
 #include "GeneratedTerrain.h"
@@ -4354,6 +4355,7 @@ int RunGameApp(int argc, char** argv) {
         int renderFpsDisplay = 0;
 
         PauseAudioSliders pauseAudioSliders(ren);
+        ModalBackdrop pauseBackdrop;
         bool pauseVolumeDirty=false;
         SDL_Rect pauseBtnContinue{0,0,0,0};
         SDL_Rect pauseBtnRestart{0,0,0,0};
@@ -8778,7 +8780,8 @@ int RunGameApp(int argc, char** argv) {
 
         SDL_SetRenderScale(ren, 1.0f, 1.0f);
         SDL_SetRenderTarget(ren, gameTarget);
-        BeginNativeTextOverlay(ren, kBaseScreenW, kBaseScreenH, nativeTextPresentDst);
+        if (paused || pauseMenuAnim > 0.001f) CancelNativeTextOverlay(ren);
+        else BeginNativeTextOverlay(ren, kBaseScreenW, kBaseScreenH, nativeTextPresentDst);
         SDL_Rect worldDst{0, 0, screenW, screenH};
         // Tint the completed scene in time period 3; HUD and menus stay neutral.
         if (levelManager.timeId() == 3) SDL_SetTextureColorMod(worldTarget, 255, 50, 50);
@@ -8848,6 +8851,9 @@ int RunGameApp(int argc, char** argv) {
             auto scaleRectCentered = [&](const SDL_Rect& in) -> SDL_Rect {
                 return UiScale::scaleRectCentered(in, uiButtonScale);
             };
+            if (pauseBackdrop.capture(ren,gameTarget))
+                pauseBackdrop.draw(ren, pausePanelAlpha);
+            BeginNativeTextOverlay(ren, kBaseScreenW, kBaseScreenH, nativeTextPresentDst);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 10, 10, 14, pauseOverlayAlpha);
             SDL_Rect overlay{0, 0, screenW, screenH};
@@ -8975,7 +8981,7 @@ int RunGameApp(int argc, char** argv) {
             pauseAudioSliders.layout(screenW,screenH,audioBottom-pauseSlideY,std::clamp(uiButtonScale,0.5f,1.5f),pauseSlideY);
             pauseAudioSliders.draw(ren,pauseButtonAnimations,win,screenW,screenH,musicVolume,sfxVolume,pauseSelection,
                                    pauseButtonAlpha);
-        }
+        } else pauseBackdrop.reset();
         if (levelCompleteUiLerp > 0.001f) {
             const int centerY = screenH / 2;
             auto completeSlideInXForY = [&](int y) -> int {

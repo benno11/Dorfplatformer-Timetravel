@@ -3,6 +3,7 @@
 #include "EditionPolicy.h"
 #include "BuildInfo.h"
 #include "FrontendMenu.h"
+#include "ModalBackdrop.h"
 #include "AndroidRetirement.h"
 #include "MenuScriptTemplate.h"
 
@@ -118,6 +119,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     };
 
     bool closeMenuOpen = false;
+    ModalBackdrop quitBackdrop;
     int closeMenuSel = 0;
     int menuSel = -1;
     ButtonAnimations buttonAnimations;
@@ -740,6 +742,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         getWindowSizeInPixelsCompat(ctx.win, winW, winH);
         SDL_Rect presentDst = computePresentRect(winW, winH, ctx.baseScreenW, ctx.baseScreenH, 1.0f);
         // Background labels must remain below the quit dialog's dimming layer.
+        if (!closeMenuOpen) quitBackdrop.reset();
         if (closeMenuOpen) CancelNativeTextOverlay(ctx.ren);
         else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, presentDst);
         SDL_SetRenderTarget(ctx.ren, gameTarget);
@@ -918,6 +921,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             DrawGameText(ctx.ren, edgePad, footerY, footerScale, versionText);
             DrawGameText(ctx.ren, ctx.baseScreenW - edgePad - MeasureTextWidth(footerScale, copyrightText), footerY, footerScale, copyrightText);
             if (closeMenuOpen) {
+                if (quitBackdrop.capture(ctx.ren,gameTarget)) quitBackdrop.draw(ctx.ren);
                 constexpr Uint8 kQuitDimAlpha = 150;
                 constexpr Uint8 kQuitWindowAlpha = 236;
                 constexpr Uint8 kQuitButtonAlpha = 228;

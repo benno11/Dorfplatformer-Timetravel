@@ -11,6 +11,7 @@
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
+#include "ModalBackdrop.h"
 #include "MenuScriptTemplate.h"
 #include "ButtonAnimation.h"
 #include "DifficultySelector.h"
@@ -81,6 +82,7 @@ struct MenuItem {
     std::string arg;
     std::string iconPath;
     bool docked = false;
+    int footerRow = 0;
     SlimMenuLayout::Align horizontal = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align vertical = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align labelHorizontal = SlimMenuLayout::Align::Center;
@@ -138,7 +140,8 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 }
 
 struct SlimRuntime {
-    SDL_Texture* dialogBackdrop=nullptr;
+    ModalBackdrop dialogBackdrop, difficultyBackdrop;
+    bool dialogCaptured=false;
     ButtonAnimations buttonAnimations;
     AccountMenu::Form accountForm;
     SDL_Window* accountInputWindow = nullptr;
@@ -187,7 +190,6 @@ struct SlimRuntime {
     SlimRuntime(const SlimRuntime&) = delete;
     SlimRuntime& operator=(const SlimRuntime&) = delete;
     ~SlimRuntime() {
-        if(dialogBackdrop)SDL_DestroyTexture(dialogBackdrop);
         if (accountInputWindow) SDL_StopTextInput(accountInputWindow);
         if (menuTexture && ownsMenuTexture) SDL_DestroyTexture(menuTexture);
         if (difficultyTexture) SDL_DestroyTexture(difficultyTexture);
@@ -554,7 +556,14 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
                 SDL_Log("SLIM MENU: invalid alignment at %s:%d", menuPath(name).c_str(), lineInfo.lineNo);
             }
             ++i;
+        } else if (op == "footer" && parts.size() >= 2) {
+            style.footerRow = std::clamp(std::atoi(parts[1].c_str()), 1, 3);
+            style.horizontal = SlimMenuLayout::Align::Center;
+            style.vertical = SlimMenuLayout::Align::End;
+            style.docked = true;
+            ++i;
         } else if (op == "snap" && parts.size() >= 3) {
+            style.footerRow = 0;
             SlimMenuLayout::Align horizontal, vertical;
             if (SlimMenuLayout::parseSnap(parts[1], parts[2], horizontal, vertical)) {
                 style.horizontal = horizontal; style.vertical = vertical;
@@ -562,6 +571,7 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
             }
             ++i;
         } else if (op == "center") {
+            style.footerRow = 0;
             style.horizontal = style.vertical = SlimMenuLayout::Align::Center;
             style.docked = false;
             ++i;
@@ -1492,7 +1502,7 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
             continue;
         }
         items.push_back({button ? buttonWidth : MeasureTextWidth(2, item.command == "literal_log" ? item.label : expandVars(item.label, runtime, ctx)),
-                         item.type == MenuItem::Type::Slider ? 80 : (button ? 54 : 24), item.horizontal, item.vertical, item.docked});
+                         item.type == MenuItem::Type::Slider ? 80 : (button ? 54 : 24), item.horizontal, item.vertical, item.docked, item.footerRow});
     }
     return SlimMenuLayout::build(ctx.baseScreenW, ctx.baseScreenH, menu.scale, menu.horizontal, menu.vertical, items, menu.cutTop, menu.cutBottom,menu.dialogWidth,menu.dialogHeight);
 }
@@ -1662,8 +1672,8 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     SDL_SetRenderDrawColor(ctx.ren, 20, 26, 34, 255);
     SDL_RenderClear(ctx.ren);
-    if(menu.dialogWidth>0 && runtime.dialogBackdrop){
-        SDL_RenderTexture(ctx.ren,runtime.dialogBackdrop,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
+    if(menu.dialogWidth>0 && runtime.dialogCaptured){
+        runtime.dialogBackdrop.draw(ctx.ren);
         SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(ctx.ren,0,0,0,140);SDL_RenderFillRect(ctx.ren,(const SDL_FRect*)nullptr);
         SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
@@ -1887,8 +1897,12 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
     int outputW = 0, outputH = 0;
     SDL_GetRenderOutputSize(ctx.ren, &outputW, &outputH);
     const SDL_Rect dst = computePresentRect(outputW, outputH, ctx.baseScreenW, ctx.baseScreenH);
-    BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
+    if (runtime.difficultyPopupOpen) CancelNativeTextOverlay(ctx.ren);
+    else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
     renderMenu(menu, runtime, ctx, selected, prepared ? *prepared : computed);
+    if (runtime.difficultyPopupOpen) {
+        if (runtime.difficultyBackdrop.capture(ctx.ren,ctx.gameTarget)) runtime.difficultyBackdrop.draw(ctx.ren);
+    } else runtime.difficultyBackdrop.reset();
     if (ctx.drawNotifications) ctx.drawNotifications(ctx.baseScreenW, ctx.baseScreenH);
     SDL_SetRenderTarget(ctx.ren, nullptr);
     SDL_SetRenderViewport(ctx.ren, nullptr);
@@ -2664,12 +2678,10 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         }
         runtime.buttonAnimations.clear();
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
-        if(menu.dialogWidth>0 && !runtime.dialogBackdrop){
-            SDL_Texture* previous=SDL_GetRenderTarget(ctx.ren);
-            SDL_SetRenderTarget(ctx.ren,ctx.gameTarget);
-            SDL_Surface* snapshot=SDL_RenderReadPixels(ctx.ren,nullptr);
-            SDL_SetRenderTarget(ctx.ren,previous);
-            if(snapshot){runtime.dialogBackdrop=SDL_CreateTextureFromSurface(ctx.ren,snapshot);SDL_DestroySurface(snapshot);}
+        if(menu.dialogWidth>0 && !runtime.dialogCaptured)
+            runtime.dialogCaptured=runtime.dialogBackdrop.capture(ctx.ren,ctx.gameTarget);
+        if(menu.dialogWidth<=0 && runtime.dialogCaptured){
+            runtime.dialogBackdrop.reset(); runtime.dialogCaptured=false;
         }
         // Generated and scripted menus share the fixed Back footer convention.
         for (auto& item : menu.items) if (item.type == MenuItem::Type::Button && item.label == "Back" && !item.docked) {

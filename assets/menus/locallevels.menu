@@ -15,15 +15,15 @@ otherwise
 text "No levels match this filter."
 endwhen
 endwhen
-snap bottom left
-button "Refresh" refresh_levels local
+footer 1
 button "Previous Page" level_page local:prev
+button "Refresh" refresh_levels local
 button "Next Page" level_page local:next
+footer 2
 button "Filter: All" level_filter local:all
-snap bottom right
 button "Filter: Easy" level_filter local:easy
 button "Filter: Medium" level_filter local:medium
+footer 3
 button "Filter: Hard" level_filter local:hard
 button "Filter: Unrated" level_filter local:unrated
-snap center bottom
 button "Back" menu mainedit
