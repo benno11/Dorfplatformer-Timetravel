@@ -1,3 +1,4 @@
+include settingssidebar
 cut 8 8
 center
 title "Achievements"
@@ -6,17 +7,9 @@ text "${achievement_unlocked}/${achievement_count} unlocked"
 text "Shared across all save slots."
 center
 foreach achievements
-
-
 when row.unlocked
-button "${row.title}" copy "${row.title}"
+button "${row.title}" copy "${row.requirements}"
 otherwise
-button "${row.requirements}" copy "${row.requirements}"
+button "[${row.state}] ${row.requirements}" menu "achievement:${row.id}"
 endwhen
-
-
 endfor
-
-
-snap center bottom
-button "Back" menu mainsetting

@@ -9,7 +9,3 @@ button "Controls" menu settingscontrols
 button "Online Content: ${level_select_enabled}" toggle level_select_enabled
 button "Power Management: ${power_management_enabled}" toggle power_management_enabled
 button "Low Power Mode: ${low_power_mode_enabled}" toggle low_power_mode_enabled
-
-
-snap center bottom
-button "Back" menu mainsetting

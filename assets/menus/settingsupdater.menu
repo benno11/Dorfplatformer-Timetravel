@@ -2,7 +2,7 @@ cut 8 8
 title "Updater"
 include settingssidebar
 snap center top
-text "Current Version: ${client_version} (${client_version_id})"
+text "Current Version: ${client_version})"
 text "Sandbox Version: ${about_sandbox_version}"
 text "Status: ${updater_status}"
 text "Update Channel: ${update_channel}"
@@ -14,7 +14,7 @@ button "Use nightly" update_channel nightly
 endwhen
 button "${updater_action}" updater
 when updater_latest
-text "Latest Version: ${updater_latest}" wrap
+text "error 404 no new update found" wrap
 endwhen
 when updater_detail
 text "${updater_detail}" wrap
@@ -36,5 +36,3 @@ when updater_notes
 text "Release Notes:"
 text "${updater_notes}" wrap
 endwhen
-snap center bottom
-button "Back" menu mainsetting

@@ -7,5 +7,3 @@ button "Game: ${about_game_name}" copy "${about_game_name}"
 button "Version: ${about_version}" copy "${about_version}"
 button "Sandbox Version: ${about_sandbox_version}" copy "${about_sandbox_version}"
 button "Advanced" menu settingsaboutadvanced
-snap center bottom
-button "Back" menu mainsetting

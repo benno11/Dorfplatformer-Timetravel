@@ -1,7 +1,12 @@
 snap left center
-button "Settings" menu mainsetting
-button "General" menu settingsgeneral
+button "General" menu mainsetting
 button "Display" menu settingsdisplay
 button "Audio" menu settingsaudio
 button "About" menu settingsabout
+button "Achievements" menu achievements
+when platform_ios
+otherwise
+button "Updater" menu settingsupdater
+endwhen
+button "Exit" exit
 center
