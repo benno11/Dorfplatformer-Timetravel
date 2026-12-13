@@ -1,13 +1,16 @@
 cut 8 8
 center
-when detail_online
-title "Online Level"
+when detail_saved
+title "Saved Level:  ${detail_label}"
 otherwise
-title "Local Level"
+when detail_online
+title "Online Level:  ${detail_label}"
+otherwise
+title "Local Level:  ${detail_label}   Verified: ${detail_verified}"
+endwhen
 endwhen
 when detail_available
 snap center top
-text "Name: ${detail_label}"
 snap center center
 when detail_online
 text "${detail_difficulty}" difficulty_badge
@@ -15,36 +18,45 @@ snap center top
 text "Downloads: ${detail_downloads}  Likes: +${detail_likes} / -${detail_dislikes}"
 when detail_has_owner
 text "Creator: ${detail_owner}"
-button "Creator Profile" creator_profile "${detail_owner}"
-button "More by Creator" level_creator "${detail_owner}"
 endwhen
 otherwise
 snap center top
-text "Verified: ${detail_verified}"
 endwhen
 snap center center
 text "${level_detail_status}"
 button "Play" start "${detail_path}"
 when detail_online
-button "Update Download" update_online_level "${detail_index}"
-snap center bottom
+footer 1
+button "More by Creator" level_creator "${detail_owner}"
 button "Like" vote_online_level "${detail_index}:like"
+button "Update Download" update_online_level "${detail_index}"
+footer 2
+button "Creator Profile" creator_profile "${detail_owner}"
 button "Dislike" vote_online_level "${detail_index}:dislike"
 button "Clear Vote" vote_online_level "${detail_index}:clear"
+footer 3
+button "Back" menu "${detail_back}"
 snap center center
 when account_is_mod
 button "Moderator: Set Difficulty" rate_online_level "${detail_index}"
 endwhen
 otherwise
+snap center bottom
+when detail_saved
+footer 3
+button "Back" menu "${detail_back}"
+button "Remove Saved Copy" remove_saved_level
+otherwise
+footer 2
 button "Edit" edit_level "${detail_index}"
 button "Rename" rename_level "${detail_index}"
-snap center bottom
 button "Resize" resize_level "${detail_index}"
+footer 3
+button "Back" menu "${detail_back}"
 button "Upload" upload_level "${detail_index}"
 button "Delete" delete_level "${detail_index}"
+endwhen
 endwhen
 otherwise
 text "Level no longer available."
 endwhen
-snap center bottom
-button "Back" menu "${detail_back}"
