@@ -116,7 +116,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         }
         if (out.size() > 48) out.resize(48);
         return out;
-    };    auto loginWithGameServer = [&](const std::string& email, const std::string& password, std::string& errOut) -> bool {
+    };    auto loginWithGameServer = [&](const std::string& email, const std::string& password, const std::string& authenticatorCode, std::string& errOut) -> bool {
         errOut.clear();
         if (Edition::lite) { errOut = "Accounts are unavailable in Lite."; return false; }
         SDL_Log("ACCOUNT: sign-in requested email=%s", email.c_str());
@@ -131,6 +131,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             errOut = "Game server URL is missing.";
             return false;
         }
+        if (!authenticatorCode.empty() && serverBase.rfind("https://",0)!=0) {
+            errOut = "Authenticator sign-in requires an HTTPS game server.";
+            return false;
+        }
 #if defined(__ANDROID__)
         {
             JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
@@ -141,21 +145,23 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 } else {
                     jmethodID mid = env->GetStaticMethodID(
                         cls, "gameServerSignIn",
-                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/String;");
+                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/String;");
                     if (mid) {
                         jstring jApi = env->NewStringUTF(serverBase.c_str());
                         jstring jEmail = env->NewStringUTF(email.c_str());
                         jstring jPass = env->NewStringUTF(password.c_str());
+                        jstring jCode = env->NewStringUTF(authenticatorCode.c_str());
                         if (env->ExceptionCheck()) {
                             env->ExceptionClear();
                         }
-                        jobject jRespObj = PerformJavaNetworkObject(env, cls, mid, {jApi, jEmail, jPass}, (jint)12000);
+                        jobject jRespObj = PerformJavaNetworkObject(env, cls, mid, {jApi, jEmail, jPass, jCode}, (jint)12000);
                         if (env->ExceptionCheck()) {
                             env->ExceptionClear();
                         }
                         if (jApi) env->DeleteLocalRef(jApi);
                         if (jEmail) env->DeleteLocalRef(jEmail);
                         if (jPass) env->DeleteLocalRef(jPass);
+                        if (jCode) env->DeleteLocalRef(jCode);
                         std::string respBody;
                         if (jRespObj) {
                             jstring jResp = static_cast<jstring>(jRespObj);
@@ -212,6 +218,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         nlohmann::json req;
         req["email"] = email;
         req["password"] = password;
+        if (!authenticatorCode.empty()) req["code"] = authenticatorCode;
         req["returnSecureToken"] = true;
         const std::string body = req.dump();
         struct curl_slist* headers = nullptr;
@@ -538,7 +545,17 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.campaignCoinCatalog = ctx.campaignCoinCatalog;
         slim.signIn = [&](const std::string& email, const std::string& password, std::string& error) {
             bool success = false;
-            try { success = loginWithGameServer(email, password, error); }
+            try {
+                success = loginWithGameServer(email, password, "", error);
+                if (!success && error == "Authenticator code required.") {
+                    auto code = PromptAuthenticatorCode(ctx.win, ctx.ren);
+                    if (code.empty()) error = "Authenticator sign-in cancelled.";
+                    else {
+                        success = loginWithGameServer(email, password, code, error);
+                        std::fill(code.begin(),code.end(),'\0');
+                    }
+                }
+            }
             catch (...) { error = "Sign-in was interrupted. Please try again."; }
             if (success) {
                 SetLevelServerAuthToken(levelServerAuthToken);

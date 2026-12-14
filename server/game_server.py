@@ -20,6 +20,7 @@ import time
 from urllib.parse import urlsplit, parse_qs
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import updater_config
+import authenticator
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 2 * 1024 * 1024
@@ -90,6 +91,18 @@ class Store:
                     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
                     expires INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+                CREATE TABLE IF NOT EXISTS account_totp(
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    secret TEXT NOT NULL, last_counter INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS pending_totp(
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    secret TEXT NOT NULL, expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS totp_recovery(
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    digest TEXT NOT NULL, PRIMARY KEY(user_id,digest));
+                CREATE TABLE IF NOT EXISTS totp_attempts(
+                    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    failures INTEGER NOT NULL, expires INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS levels(
                     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
                     name TEXT NOT NULL, data TEXT NOT NULL, api_version TEXT NOT NULL,
@@ -191,6 +204,7 @@ class Store:
         warning = db.execute("SELECT reason,created_at FROM admin_events WHERE target_id=? AND action='warn' ORDER BY id DESC LIMIT 1",
                              (user["id"],)).fetchone()
         return {"localId": user["id"], "email": user["email"], "displayName": user["username"],
+                 "totpEnabled": bool(db.execute("SELECT 1 FROM account_totp WHERE user_id=?", (user["id"],)).fetchone()),
                 "isModerator": bool(db.execute("SELECT 1 FROM moderators WHERE user_id=?", (user["id"],)).fetchone()),
                 "uploadRestriction": dict(restriction) if restriction else None,
                 "warning": dict(warning) if warning else None}
@@ -212,8 +226,68 @@ class Store:
             raise ApiError(401, "Session expired or revoked. Please sign in again.")
         return user
 
+    @staticmethod
+    def require_current_password(user, body):
+        current = body.get("currentPassword", "")
+        if not isinstance(current, str) or len(current) > 256 or not hmac.compare_digest(
+                password_hash(current, user["salt"]), user["password"]):
+            raise ApiError(401, "Current password is required.")
+
+    @staticmethod
+    def check_totp_rate(db, user_id, now):
+        attempt = db.execute("SELECT failures,expires FROM totp_attempts WHERE user_id=?", (user_id,)).fetchone()
+        if attempt and attempt["expires"] > now and attempt["failures"] >= 5:
+            raise ApiError(429, "Too many authenticator attempts. Try again in five minutes.")
+
+    @staticmethod
+    def reject_totp(db, user_id, now):
+        db.execute("""INSERT INTO totp_attempts VALUES(?,1,?)
+            ON CONFLICT(user_id) DO UPDATE SET
+            failures=CASE WHEN expires<=? THEN 1 ELSE failures+1 END,
+            expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END""",
+            (user_id, now+300, now, now))
+        db.commit()
+        raise ApiError(401, "Invalid or already used authenticator or recovery code.")
+
+    def totp_cipher(self, db, create=False):
+        if create:
+            create = not db.execute("SELECT 1 FROM account_totp LIMIT 1").fetchone() and not db.execute(
+                "SELECT 1 FROM pending_totp WHERE expires>? LIMIT 1", (int(time.time()),)).fetchone()
+        try:
+            return authenticator.seed_cipher(self.path, create)
+        except Exception:
+            raise ApiError(503, "Authenticator key storage unavailable. Contact the server operator.") from None
+
+    def totp_secret(self, db, encrypted):
+        try:
+            return self.totp_cipher(db).decrypt(encrypted.encode("ascii")).decode("ascii")
+        except Exception:
+            raise ApiError(503, "Authenticator key storage unavailable. Contact the server operator.") from None
+
+    def require_totp(self, db, user, code):
+        user_id = user["id"]
+        factor = db.execute("SELECT * FROM account_totp WHERE user_id=?", (user_id,)).fetchone()
+        if not factor:
+            return
+        now = int(time.time())
+        self.check_totp_rate(db, user_id, now)
+        if code is None or code == "":
+            raise ApiError(401, "Authenticator code required.")
+        counter = authenticator.matching_counter(self.totp_secret(db, factor["secret"]), code, now, factor["last_counter"])
+        if counter is not None:
+            db.execute("UPDATE account_totp SET last_counter=? WHERE user_id=?", (counter, user_id))
+        else:
+            digest = authenticator.recovery_digest(code)
+            if digest is None or not db.execute("DELETE FROM totp_recovery WHERE user_id=? AND digest=?",
+                                                  (user_id, digest)).rowcount:
+                self.reject_totp(db, user_id, now)
+        db.execute("DELETE FROM totp_attempts WHERE user_id=?", (user_id,))
+
     def auth(self, action, body, token, *, issue_login_session=True):
         with self.connect() as db:
+            # Serialize verification, code consumption and session issuance.
+            if action != "lookup":
+                db.execute("BEGIN IMMEDIATE")
             if action in ("register", "login"):
                 email = body.get("email")
                 if not isinstance(email, str) or len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
@@ -236,6 +310,8 @@ class Store:
                 digest = password_hash(password, user["salt"] if user else "00" * 16)
                 if not user or not hmac.compare_digest(digest, user["password"]):
                     raise ApiError(401, "Invalid email or password.")
+                if action == "login":
+                    self.require_totp(db, user, body.get("code"))
                 if action == "login" and not issue_login_session:
                     return self.user_data(user, db)
                 return self.session(db, user)
@@ -247,11 +323,49 @@ class Store:
                 db.execute("DELETE FROM sessions WHERE token_hash=?",
                            (hashlib.sha256((token or body.get("idToken", "")).encode()).hexdigest(),))
                 return {"ok": True}
+            if action in ("totp-start", "totp-confirm", "totp-disable"):
+                self.require_current_password(user, body)
+                user_id = user["id"]
+                now = int(time.time())
+                enabled = db.execute("SELECT 1 FROM account_totp WHERE user_id=?", (user_id,)).fetchone()
+                if action == "totp-start":
+                    if enabled:
+                        raise ApiError(409, "Authenticator is already enabled.")
+                    secret = authenticator.new_secret()
+                    encrypted = self.totp_cipher(db, create=True).encrypt(secret.encode("ascii")).decode("ascii")
+                    db.execute("INSERT OR REPLACE INTO pending_totp VALUES(?,?,?)", (user_id, encrypted, now+600))
+                    return {"secret": secret, "uri": authenticator.provisioning_uri(secret, user["email"]), "expiresIn": 600}
+                if action == "totp-confirm":
+                    if enabled:
+                        raise ApiError(409, "Authenticator is already enabled.")
+                    pending = db.execute("SELECT secret FROM pending_totp WHERE user_id=? AND expires>?", (user_id, now)).fetchone()
+                    if not pending:
+                        raise ApiError(400, "Authenticator setup expired. Start again.")
+                    self.check_totp_rate(db, user_id, now)
+                    counter = authenticator.matching_counter(self.totp_secret(db, pending["secret"]), body.get("code"), now)
+                    if counter is None:
+                        self.reject_totp(db, user_id, now)
+                    db.execute("INSERT INTO account_totp VALUES(?,?,?)", (user_id, pending["secret"], counter))
+                    codes = [authenticator.recovery_code() for _ in range(8)]
+                    db.execute("DELETE FROM totp_recovery WHERE user_id=?", (user_id,))
+                    db.executemany("INSERT INTO totp_recovery VALUES(?,?)",
+                                   [(user_id, authenticator.recovery_digest(code)) for code in codes])
+                else:
+                    if not enabled:
+                        raise ApiError(409, "Authenticator is not enabled.")
+                    self.require_totp(db, user, body.get("code"))
+                    db.execute("DELETE FROM account_totp WHERE user_id=?", (user_id,))
+                    db.execute("DELETE FROM totp_recovery WHERE user_id=?", (user_id,))
+                db.execute("DELETE FROM pending_totp WHERE user_id=?", (user_id,))
+                db.execute("DELETE FROM totp_attempts WHERE user_id=?", (user_id,))
+                db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+                result = self.session(db, user)
+                if action == "totp-confirm":
+                    result["recoveryCodes"] = codes
+                return result
             if action == "update":
-                current = body.get("currentPassword", "")
-                if not isinstance(current, str) or len(current) > 256 or not hmac.compare_digest(
-                        password_hash(current, user["salt"]), user["password"]):
-                    raise ApiError(401, "Current password is required.")
+                self.require_current_password(user, body)
+                self.require_totp(db, user, body.get("code"))
                 if "displayName" in body:
                     username = body["displayName"]
                     if not isinstance(username, str) or not USERNAME.fullmatch(username):

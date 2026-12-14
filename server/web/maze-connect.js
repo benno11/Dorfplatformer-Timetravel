@@ -43,7 +43,14 @@ field("login").addEventListener("submit", event => {
     if (!valid) return;
     const password = field("password").value;
     field("password").value = "";
-    requestProof({ email: field("email").value, password });
+    const code = field("authcode").value.trim();
+    if (code && !window.isSecureContext) {
+        field("authcode").value = "";
+        field("status").textContent = "Authenticator sign-in requires HTTPS.";
+        return;
+    }
+    field("authcode").value = "";
+    requestProof({ email: field("email").value, password, code });
 });
 field("session").addEventListener("click", () => requestProof({}, existing));
 

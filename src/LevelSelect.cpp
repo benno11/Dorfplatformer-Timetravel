@@ -1895,6 +1895,11 @@ std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, cons
     return RunLocalLevelEditor(win, ren, initialPath, "", -1, -1, playRequested);
 }
 
+std::string PromptAuthenticatorCode(SDL_Window* win, SDL_Renderer* ren) {
+    CancelNativeTextOverlay(ren);
+    return RunLocalLevelRenamePrompt(win, ren, "", "Authenticator or recovery code", "Code: ", true);
+}
+
 std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const std::string& title) {
     CancelNativeTextOverlay(ren);
     return RunLocalLevelRenamePrompt(win, ren, "", title, "Password: ", true);

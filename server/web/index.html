@@ -108,6 +108,8 @@
         <label for="loginPassword">Password</label>
         <input id="loginPassword" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="password">
 
+        <label for="loginCode">Authenticator or recovery code (if enabled)</label>
+        <input id="loginCode" type="password" autocomplete="one-time-code" maxlength="32" autocapitalize="off" spellcheck="false">
         <div class="row">
           <button id="signInBtn" class="primary">Sign In</button>
         </div>
@@ -117,6 +119,8 @@
         <h2>Username</h2>
         <label for="currentPassword">Current password</label>
         <input id="currentPassword" type="password" autocomplete="current-password">
+        <label for="accountCode">Authenticator or recovery code (if enabled)</label>
+        <input id="accountCode" type="password" autocomplete="one-time-code" maxlength="32" autocapitalize="off" spellcheck="false">
         <label for="newUsername">New Username</label>
         <input id="newUsername" type="text" inputmode="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="new_name">
 
@@ -131,6 +135,26 @@
       </section>
     </div>
 
+    <section class="panel" id="totpPanel" hidden>
+      <h2>Two-factor authentication</h2>
+      <p id="totpStatus"></p>
+      <p>Enter your current password above. Use an authenticator app with time-based codes (SHA-1, six digits, 30 seconds).</p>
+      <button id="totpStart">Set up authenticator</button>
+      <div id="totpSetup" hidden>
+        <p>Open your authenticator app and add an account using the setup key, or use the link below. Never share the key.</p>
+        <p>Setup key: <code id="totpSecret"></code></p>
+        <p><a id="totpUri">Open authenticator app</a></p>
+        <label for="totpCode">Current six-digit code</label>
+        <input id="totpCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+        <button id="totpConfirm">Enable two-factor authentication</button>
+      </div>
+      <button id="totpDisable" hidden>Disable two-factor authentication</button>
+      <div id="totpRecovery" hidden>
+        <p>Save these single-use recovery codes somewhere safe and private. They are shown only once. Each can replace an authenticator code.</p>
+        <pre id="totpRecoveryCodes"></pre>
+        <button id="totpDismiss">I have saved my recovery codes</button>
+      </div>
+    </section>
     <section class="panel" id="moderationNotice" hidden>
       <h2>Account notices</h2><p id="uploadRestriction"></p><p id="accountWarning"></p>
     </section>
