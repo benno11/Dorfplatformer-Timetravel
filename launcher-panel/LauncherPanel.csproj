@@ -6,6 +6,11 @@
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <RootNamespace>Dorfplatformer.LauncherPanel</RootNamespace>
     <AssemblyName>DFLauncherPanel</AssemblyName>
+    <Product>Dorfplatformer Timetravel Launcher</Product>
+    <Title>Dorfplatformer Timetravel Launcher</Title>
+    <Description>Dorfplatformer Timetravel Launcher</Description>
+    <Company>Benno111</Company>
+    <ApplicationIcon>..\icon.ico</ApplicationIcon>
     <Platforms>x86;x64</Platforms>
     <RuntimeIdentifiers>win-x86;win-x64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
@@ -21,5 +26,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <Content Include="..\icon.ico" Link="launcher.ico" TargetPath="launcher.ico"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

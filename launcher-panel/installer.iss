@@ -6,11 +6,13 @@
 #endif
 [Setup]
 AppId={{4C4EA40C-4477-44A1-8C45-FFCD7FFB892B}
-AppName=Dorfplatformer Launcher Configuration
+AppName=Dorfplatformer Timetravel Launcher
 AppVersion={#PanelVersion}
 AppPublisher=Benno111
-DefaultDirName={localappdata}\Programs\Dorfplatformer Launcher Configuration
-DefaultGroupName=Dorfplatformer Launcher Configuration
+DefaultDirName={localappdata}\Programs\Dorfplatformer Timetravel Launcher
+DefaultGroupName=Dorfplatformer Timetravel Launcher
+UsePreviousGroup=no
+SetupIconFile=..\icon.ico
 PrivilegesRequired=lowest
 MinVersion=10.0.17763
 #if PanelArch == "x64"
@@ -25,7 +27,11 @@ SolidCompression=yes
 WizardStyle=modern
 [Files]
 Source: "..\dist\launcher-panel\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+[InstallDelete]
+; Remove only the previous default shortcut; retain the existing AppId and install.
+Type: files; Name: "{userprograms}\Dorfplatformer Launcher Configuration\Dorfplatformer Launcher Configuration.lnk"
+Type: dirifempty; Name: "{userprograms}\Dorfplatformer Launcher Configuration"
 [Icons]
-Name: "{group}\Dorfplatformer Launcher Configuration"; Filename: "{app}\DFLauncherPanel.exe"; WorkingDir: "{app}"
+Name: "{group}\Dorfplatformer Timetravel Launcher"; Filename: "{app}\DFLauncherPanel.exe"; WorkingDir: "{app}"; IconFilename: "{app}\launcher.ico"
 [Run]
-Filename: "{app}\DFLauncherPanel.exe"; Description: "Open launcher configuration"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\DFLauncherPanel.exe"; Description: "Open Dorfplatformer Timetravel Launcher"; Flags: nowait postinstall skipifsilent

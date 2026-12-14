@@ -31,10 +31,13 @@ public sealed class PanelWindow : Window
 
     public PanelWindow()
     {
-        Title = "Dorfplatformer · Launcher Configuration";
+        Title = "Dorfplatformer Timetravel Launcher";
+        // Unpackaged WinUI windows need an explicit icon for their AppWindow.
+        var icon = Path.Combine(AppContext.BaseDirectory, "launcher.ico");
+        if (File.Exists(icon)) AppWindow.SetIcon(icon);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(780, 650));
         var page = new StackPanel { Padding = new Thickness(26), Spacing = 14 };
-        page.Children.Add(new TextBlock { Text = "Launcher configuration", FontSize = 30 });
+        page.Children.Add(new TextBlock { Text = "Dorfplatformer Timetravel Launcher", FontSize = 30 });
         page.Children.Add(new TextBlock { Text = "Manage Full and Lite independently. The original game launcher remains installed.", TextWrapping = TextWrapping.Wrap });
         editionBox.Items.Add("Full game");
         editionBox.Items.Add("Lite edition");

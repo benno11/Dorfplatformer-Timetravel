@@ -1,9 +1,12 @@
-# Launcher configuration panel (WinUI 3)
+# Dorfplatformer Timetravel Launcher (WinUI 3)
 
-An independent, per-user Windows application for Full and Lite, with separate
-Start menu entry, installer and uninstaller. It does not replace df-launcher.exe,
-copy game assets, modify saves, or install either game edition. Windows 10
-1809 or later is required; x64 and x86 packages are built separately.
+An independent, per-user Windows application for Full and Lite, with a separate
+Start menu entry, installer and uninstaller. It manages game installations while
+keeping the native df-launcher.exe bootstrapper. Windows 10 1809 or later is
+required; x64 and x86 packages are built separately. The application window,
+executable and installer reuse the game's icon.ico. Existing installations and
+preferences are preserved by keeping the original installer AppId, executable
+filename and settings location.
 
 - Detects each edition using its existing Inno Setup uninstall registration and
   standard installation directories. Browse to a custom versioned installation
@@ -16,7 +19,7 @@ copy game assets, modify saves, or install either game edition. Windows 10
 - Missing installations are handled without installing or deleting game files.
   Only numeric version directories are supported by this first panel version.
 
-Use the Build launcher configuration panel Actions workflow to obtain a
+Use the Build Dorfplatformer Timetravel Launcher Actions workflow to obtain a
 standalone installer without building the game. The regular game CI also
 attaches both installers to the game draft release. Uninstalling the panel
 removes its own program, not the games or their preferences.

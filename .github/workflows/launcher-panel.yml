@@ -1,4 +1,4 @@
-name: Build launcher configuration panel
+name: Build Dorfplatformer Timetravel Launcher
 on:
   workflow_dispatch:
   workflow_call:
@@ -42,6 +42,8 @@ jobs:
           $publish = Join-Path $env:GITHUB_WORKSPACE 'dist/launcher-panel/publish'
           msbuild launcher-panel/LauncherPanel.csproj /restore /t:Publish /p:Configuration=Release "/p:Platform=$arch" "/p:RuntimeIdentifier=win-$arch" "/p:Version=$version" "/p:PublishDir=$publish"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$publish/DFLauncherPanel.exe")) { throw 'WinUI publish failed' }
+          if (-not (Test-Path "$publish/launcher.ico")) { throw 'Launcher icon missing from publish output' }
+          if ((Get-FileHash "$publish/launcher.ico").Hash -ne (Get-FileHash 'icon.ico').Hash) { throw 'Incorrect launcher icon' }
           "PANEL_VERSION=$version" >> $env:GITHUB_ENV
       - name: Build independent installer
         shell: pwsh
