@@ -44,6 +44,15 @@ class AuthenticatorTest(unittest.TestCase):
             disabled = self.store.auth("totp-disable", {**self.password, "code": enabled["recoveryCodes"][1]}, session["idToken"])
             self.assertFalse(disabled["totpEnabled"])
             self.assertIn("idToken", self.store.auth("login", self.login, ""))
+    def test_seed_encryption_and_expired_setup(self):
+        with patch("game_server.time.time", return_value=1700000000):
+            setup = self.store.auth("totp-start", self.password, self.token)
+            with self.store.connect() as db:
+                encrypted = db.execute("SELECT secret FROM pending_totp").fetchone()[0]
+            self.assertNotEqual(encrypted, setup["secret"])
+        with patch("game_server.time.time", return_value=1700000601):
+            with self.assertRaises(ApiError):
+                self.store.auth("totp-confirm", {**self.password,"code":totp(setup["secret"],1700000601//30)}, self.token)
     def test_rate_limit(self):
         setup = self.store.auth("totp-start", self.password, self.token)
         import time
