@@ -1,4 +1,5 @@
 #include "FrameRateCaps.h"
+#include "LevelListPagination.h"
 #include "SliderTexture.h"
 #include "Platform.h"
 #include "AndroidRetirement.h"
@@ -402,6 +403,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "sfx_volume" && ctx.sfxVolume) return std::to_string(*ctx.sfxVolume);
     if (var == "ui_scale_percent" && ctx.uiScalePercent) return std::to_string(*ctx.uiScalePercent);
     if (var == "ui_edge_padding" && ctx.uiEdgePadding) return std::to_string(*ctx.uiEdgePadding);
+    if (var == "level_list_page_size") return std::to_string(LevelListPagination::clamp(ctx.levelListPageSize ? *ctx.levelListPageSize : LevelListPagination::kDefault));
     if (var == "active_save_slot" && ctx.activeSaveSlotIndex) return std::to_string(*ctx.activeSaveSlotIndex + 1);
     if (var == "save_slot_1_status") return saveSlotStatus(0, ctx);
     if (var == "save_slot_2_status") return saveSlotStatus(1, ctx);
@@ -877,12 +879,16 @@ std::vector<SlimLevelEntry> loadLocalSlimLevels() {
     return out;
 }
 
-OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, const std::string& filter,
+int configuredLevelPageSize(const SlimMenuContext& ctx) {
+    return LevelListPagination::clamp(ctx.levelListPageSize ? *ctx.levelListPageSize : LevelListPagination::kDefault);
+}
+
+OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, int pageSize, const std::string& filter,
                                     const std::string& query, const std::string& author) {
     OnlineLevelPage result;
     if (!ctx.levelServerUrl || ctx.levelServerUrl->empty()) return result;
     const std::string rootText = ReadTextFile(makeApiUrl(ctx, "/levels.json?metadata=true&page=" +
-        std::to_string(page) + "&page_size=10&filter=" + filter +
+        std::to_string(page) + "&page_size=" + std::to_string(LevelListPagination::clamp(pageSize)) + "&filter=" + filter +
         "&q=" + urlEncodePathSegment(query) + "&author=" + urlEncodePathSegment(author)));
     const auto response = nlohmann::json::parse(rootText);
     const auto& j = response.at("levels");
@@ -934,6 +940,7 @@ std::string onlinePageKey(const SlimRuntime& runtime, const SlimMenuContext& ctx
     const auto author = runtime.vars.find("online_level_author");
     return (ctx.levelServerUrl ? *ctx.levelServerUrl : std::string()) + "\n" +
         (page == runtime.vars.end() ? "0" : page->second) + "\n" +
+        std::to_string(configuredLevelPageSize(ctx)) + "\n" +
         (filter == runtime.vars.end() ? "all" : filter->second) + "\n" +
         (query == runtime.vars.end() ? "" : query->second) + "\n" +
         (author == runtime.vars.end() ? "" : author->second);
@@ -957,10 +964,11 @@ const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& ru
             runtime.vars["online_level_status"].clear();
             const std::string query = runtime.vars["online_level_query"];
             const std::string author = runtime.vars["online_level_author"];
-            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, filter, query, author]() mutable {
+            const int pageSize = configuredLevelPageSize(ctx);
+            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, pageSize, filter, query, author]() mutable {
                 SlimMenuContext snapshot;
                 snapshot.levelServerUrl = &base;
-                return loadOnlineSlimLevels(snapshot, page, filter, query, author);
+                return loadOnlineSlimLevels(snapshot, page, pageSize, filter, query, author);
             });
         }
         return runtime.onlineLevels;
@@ -1497,18 +1505,27 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     if(name=="locallevels"||name=="onlinelevels"||name=="savedlevels") {
         const bool online=name=="onlinelevels";const std::string prefix=online?"online":name=="savedlevels"?"saved":"local";
         const auto pageVar=prefix+"_level_page",filterVar=prefix+"_level_filter";
+        const int pageSize = configuredLevelPageSize(ctx);
+        const std::string pageSizeKey = std::to_string(pageSize);
+        if (v["active_level_list_page_size"] != pageSizeKey) {
+            v["active_level_list_page_size"] = pageSizeKey;
+            v["local_level_page"] = v["online_level_page"] = v["saved_level_page"] = "0";
+            runtime.onlinePageCount = 1;
+            runtime.onlineTotal = 0;
+            runtime.scrollY = 0.0f;
+        }
         if(!v.count(pageVar))v[pageVar]="0";if(!v.count(filterVar))v[filterVar]="all";
         const auto filtered=filteredGeneratedLevels(prefix,runtime,ctx);
-        const int pages=online?runtime.onlinePageCount:std::max(1,(int)((filtered.size()+9)/10));
+        const int pages=online?runtime.onlinePageCount:static_cast<int>(LevelListPagination::pageCount(filtered.size(), pageSize));
         const int page=online?std::max(0,std::atoi(v[pageVar].c_str())):std::clamp(std::atoi(v[pageVar].c_str()),0,pages-1);
         v[pageVar]=std::to_string(page);v["level_prefix"]=prefix;v["level_filter_label"]=levelFilterLabel(v[filterVar]);
         v["level_page_number"]=std::to_string(page+1);v["level_page_count"]=std::to_string(pages);
-        v["level_total"]=std::to_string(runtime.onlineTotal);
+        v["level_total"]=online?std::to_string(runtime.onlineTotal):std::to_string(filtered.size());
         v["online_search_label"] = v["online_level_query"].empty() ? "All" : v["online_level_query"];
         v["online_author_label"] = v["online_level_author"].empty() ? "All" : v["online_level_author"];
         flag("levels_online",online);flag("levels_empty",filtered.empty());
         flag("levels_loading",online&&runtime.onlineLevelsRequest.valid());flag("levels_loaded",online&&runtime.onlineLevelsLoaded);
-        const int start=online?0:page*10,end=std::min((int)filtered.size(),start+10);
+        const int start=online?0:page*pageSize,end=std::min((int)filtered.size(),start+pageSize);
         for(int i=start;i<end;++i) {
             const auto& level=filtered[i];
             row("levels",{{"index",std::to_string(i)},{"path",level.path},{"label",(level.displayName.empty()?level.label:level.displayName)+ difficultySuffix(level.difficulty)+(online?levelStatsSuffix(level):std::string())}});
@@ -1988,6 +2005,7 @@ bool adjustInt(const std::string& name, int delta, SlimMenuContext& ctx) {
     if (var == "sfx_volume") target = ctx.sfxVolume;
     if (var == "ui_scale_percent") target = ctx.uiScalePercent;
     if (var == "ui_edge_padding") target = ctx.uiEdgePadding;
+    if (var == "level_list_page_size") target = ctx.levelListPageSize;
     if (var == "gameplay_fps_cap") target = ctx.gameplayFpsCap;
     if (var == "render_fps_cap") target = ctx.renderFpsCap;
     if (!target) return false;
@@ -1997,6 +2015,8 @@ bool adjustInt(const std::string& name, int delta, SlimMenuContext& ctx) {
         *target = UiScale::stepPercent(*target, delta > 0 ? 1 : -1);
         SetTextScaleMultiplier(UiScale::multiplier(*target));
         if (ctx.updateDynamicResolution) ctx.updateDynamicResolution();
+    } else if (var == "level_list_page_size") {
+        *target = LevelListPagination::step(*target, delta);
     } else if (var == "ui_edge_padding") {
         *target = UiScale::stepEdgePadding(*target, delta > 0 ? 1 : -1);
     } else {
@@ -2384,7 +2404,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
                 std::error_code ec;
                 if (refreshed[i].path == path || std::filesystem::equivalent(refreshed[i].path, path, ec)) {
                     runtime.vars["detail_index"] = std::to_string(i);
-                    runtime.vars["local_level_page"] = std::to_string(i / 10);
+                    runtime.vars["local_level_page"] = std::to_string(LevelListPagination::pageForIndex(i, configuredLevelPageSize(ctx)));
                     break;
                 }
             }
