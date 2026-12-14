@@ -28,6 +28,7 @@
 #include "NetworkTransport.h"
 #include "GameSupport.h"
 #include "InputSystem.h"
+#include "LevelSelect.h"
 #include "Platform.h"
 #include "SlimMenuSystem.h"
 #include "TextRenderer.h"
@@ -780,7 +781,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const float bgScale = 0.80f * std::min(ctx.baseScreenW * 0.75f / std::max(1, canvasW),
                                                  ctx.baseScreenH * 0.75f / std::max(1, canvasH));
             const float canvasScale = menuCanvasScale();
-            const float canvasBottomY = menuCanvasOriginY() + kMenuAuthorH * canvasScale;
+            const float canvasBottomY = ctx.baseScreenH - menuCanvasOriginY();
             for (const auto& layer : layers) {
                 if (!layer.frame) continue;
                 const float layerScale = std::max(0.01f, bgScale * layer.scaleMul);
