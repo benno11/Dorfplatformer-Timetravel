@@ -8,6 +8,48 @@
 static void require(bool condition,const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+// An isolated bright line must fade smoothly in both directions. The old
+// sparse kernel produced separated copies at 720p (four low-res texels apart).
+static void checkNoGhosting() {
+    auto* surface=SDL_CreateSurface(1280,720,SDL_PIXELFORMAT_RGBA32);
+    require(surface!=nullptr,"Ghosting test surface allocation failed");
+    auto* renderer=SDL_CreateSoftwareRenderer(surface);
+    require(renderer!=nullptr,"Ghosting test renderer failed");
+    auto* scene=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,1280,720);
+    require(scene!=nullptr,"Ghosting test scene allocation failed");
+    {
+        ModalBackdrop backdrop;
+        for(bool vertical:{false,true}) {
+            require(SDL_SetRenderTarget(renderer,scene),"Ghosting scene target failed");
+            SDL_SetRenderDrawColor(renderer,0,0,0,255);
+            require(SDL_RenderClear(renderer),"Ghosting scene clear failed");
+            SDL_SetRenderDrawColor(renderer,255,255,255,255);
+            const SDL_FRect stripe=vertical?SDL_FRect{640,0,4,720}:SDL_FRect{0,360,1280,4};
+            require(SDL_RenderFillRect(renderer,&stripe),"Ghosting stripe draw failed");
+            require(backdrop.capture(renderer,scene),"Ghosting capture failed");
+            require(SDL_SetRenderTarget(renderer,nullptr) && backdrop.draw(renderer) && SDL_RenderPresent(renderer),"Ghosting presentation failed");
+            auto intensity=[&](int offset) {
+                Uint8 r=0,g=0,b=0,a=0;
+                require(SDL_ReadSurfacePixel(surface,vertical?642+offset:320,vertical?180:362+offset,&r,&g,&b,&a),"Ghosting pixel read failed");
+                return int(r);
+            };
+            const int center=intensity(0);
+            require(center>=20,"Blur lost the central line");
+            for(int direction:{-1,1}) {
+                int previous=center;
+                require(intensity(direction*4)>=10,"Blur has a gap next to the central line");
+                for(int distance=4;distance<=48;distance+=4) {
+                    const int value=intensity(direction*distance);
+                    require(value<=previous+5,"Blur contains a detached ghost outline");
+                    previous=value;
+                }
+            }
+        }
+    }
+    SDL_DestroyTexture(scene);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
 int main() {
     require(SDL_Init(0),"SDL initialization failed");
     auto* surface=SDL_CreateSurface(128,96,SDL_PIXELFORMAT_RGBA32);
@@ -45,6 +87,7 @@ int main() {
     SDL_DestroyTexture(scene);
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
+    checkNoGhosting();
     SDL_Quit();
     std::cout<<"Modal backdrop overload and rendering regression passed\n";
 }

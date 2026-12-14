@@ -4,8 +4,8 @@
 #include <array>
 #include <cmath>
 
-// Separable five-tap binomial (Gaussian-like) blur. Each pass blends
-// neighboring RGB samples into a quarter-resolution target. No readback,
+// Repeated separable five-tap binomial blur with contiguous texel samples.
+// Quarter-resolution ping-pong targets keep the convolution inexpensive. No readback,
 // pixelation shader or renderer-specific shader is required.
 class ModalBackdrop {
     SDL_Texture* scratch_ = nullptr;
@@ -34,7 +34,7 @@ class ModalBackdrop {
         }
         return SDL_RenderTexture(renderer,texture,&src,&edge);
     }
-    static bool blendPass(SDL_Renderer* renderer,SDL_Texture* from,SDL_Texture* to,bool horizontal,float step) {
+    static bool blendPass(SDL_Renderer* renderer,SDL_Texture* from,SDL_Texture* to,bool horizontal) {
         if(!target(renderer,to))return false;
         float w=0,h=0;
         if(!SDL_GetTextureSize(from,&w,&h))return false;
@@ -45,7 +45,7 @@ class ModalBackdrop {
         bool ok=true;
         for(int i=0;i<5 && ok;++i) {
             const float limit=std::max(0.0f,(horizontal?w:h)-1.0f);
-            const float shift=std::clamp((i-2)*step,-limit,limit);
+            const float shift=std::clamp(float(i-2),-limit,limit);
             ok=SDL_SetTextureBlendMode(from,i==0?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND) &&
                SDL_SetTextureAlphaMod(from,weights[i]) &&
                sample(renderer,from,w,h,shift,horizontal);
@@ -93,13 +93,16 @@ public:
         SDL_SetTextureScaleMode(source,SDL_SCALEMODE_LINEAR);
         SDL_SetTextureBlendMode(source,SDL_BLENDMODE_NONE);
         SDL_SetTextureAlphaMod(source,255);
-        // Keep blur radius proportional to the shorter dimension. The two
-        // scratch targets are the same size, unlike the old 1/16-size mosaic.
-        const float step=std::max(2.0f,std::min(w,h)/180.0f);
-        const bool copied=target(renderer,blurred_) &&
+        // Never widen the tap spacing: skipping texels makes high-contrast
+        // text and borders appear as detached ghost copies. Repeated contiguous
+        // passes grow a dense Gaussian-like kernel instead.
+        const int passes=std::clamp(int(std::ceil(std::min(w,h)/180.0f)),4,8);
+        bool success=target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
-        const bool success=copied && blendPass(renderer,blurred_,scratch_,true,step) &&
-            blendPass(renderer,scratch_,blurred_,false,step);
+        for(int pass=0;pass<passes && success;++pass) {
+            success=blendPass(renderer,blurred_,scratch_,true) &&
+                blendPass(renderer,scratch_,blurred_,false);
+        }
         const bool restored=SDL_SetRenderTarget(renderer,oldTarget);
         if(restored) {
             SDL_SetRenderLogicalPresentation(renderer,logicalW,logicalH,presentation);
