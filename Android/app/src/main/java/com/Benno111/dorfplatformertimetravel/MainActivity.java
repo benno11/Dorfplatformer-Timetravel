@@ -210,7 +210,7 @@ public class MainActivity extends SDLActivity {
         return out.toString();
     }
 
-    public static String gameServerSignIn(String serverBase, String email, String password, int timeoutMs) {
+    public static String gameServerSignIn(String serverBase, String email, String password, String authenticatorCode, int timeoutMs) {
         HttpURLConnection conn = null;
         try {
             if (serverBase == null || serverBase.isEmpty()) return "";
@@ -218,7 +218,7 @@ public class MainActivity extends SDLActivity {
             String safePassword = password == null ? "" : password;
             final String url = serverBase.replaceAll("/+$", "") + "/api/auth/login";
             final String body = "{\"email\":\"" + jsonEscape(safeEmail) + "\",\"password\":\"" +
-                    jsonEscape(safePassword) + "\",\"returnSecureToken\":true}";
+                    jsonEscape(safePassword) + "\",\"code\":\"" + jsonEscape(authenticatorCode == null ? "" : authenticatorCode) + "\",\"returnSecureToken\":true}";
 
             URL u = new URL(url);
             conn = (HttpURLConnection) u.openConnection();
