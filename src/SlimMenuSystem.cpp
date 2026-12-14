@@ -1057,6 +1057,10 @@ const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& ru
                     "Main server under maintenance. Published levels are read-only." : "";
             }
         }
+        // Check expiry when a menu is entered/rebuilt, not on every rendered frame.
+        if (runtime.onlineCatalog && cache.server == key && cache.catalog == runtime.onlineCatalog &&
+            std::chrono::steady_clock::now() >= cache.expires)
+            runtime.onlineLevelsLoaded = false;
         if (!key.empty() && !runtime.onlineLevelsLoaded && !runtime.onlineLevelsRequest.valid()) {
             runtime.pendingOnlineLevelsKey = key;
             runtime.vars["online_level_status"] = runtime.onlineCatalog ?
@@ -3011,7 +3015,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 runtime.onlineLevelsRequest.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
                 auto& cache = onlineCatalogCache();
                 const bool current = runtime.pendingOnlineLevelsKey == onlineCatalogKey(ctx) &&
-                    runtime.pendingCatalogRevision == cache.revision;
+                    runtime.pendingCatalogRevision == cache.revision && runtime.pendingCatalogSerial == cache.requestSerial;
                 try {
                     auto catalog = runtime.onlineLevelsRequest.get();
                     if (current) {
@@ -3025,8 +3029,14 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     }
                 } catch (const std::exception& error) {
                     SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Online catalog load failed: %s", error.what());
-                    if (current) runtime.vars["online_level_status"] = runtime.onlineCatalog ?
-                        "Refresh failed. Showing cached levels." : "Could not load levels. Refresh to retry.";
+                    if (current) {
+                        runtime.vars["online_level_status"] = runtime.onlineCatalog ?
+                            "Refresh failed. Showing cached levels." : "Could not load levels. Refresh to retry.";
+                        // Back off before an automatic retry, but keep manual Refresh available.
+                        if (runtime.onlineCatalog && cache.server == runtime.pendingOnlineLevelsKey &&
+                            cache.catalog == runtime.onlineCatalog)
+                            cache.expires = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                    }
                 }
                 runtime.onlineLevelsRequest = {};
                 if (runtime.pendingCatalogSerial == cache.requestSerial &&
