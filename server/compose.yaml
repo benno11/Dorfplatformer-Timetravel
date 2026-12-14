@@ -8,6 +8,7 @@ services:
     environment:
       PUBLIC_URL: https://${DOMAIN:?Set DOMAIN to your game server hostname}
       PROJECT3D_MAZE_KEY: ${PROJECT3D_MAZE_KEY:-}
+      DF_TOTP_KEY: ${DF_TOTP_KEY:-}
       SERVER_UPDATE_COMMAND: ${SERVER_UPDATE_COMMAND:-}
       SERVER_UPDATE_CWD: ${SERVER_UPDATE_CWD:-/app}
       SERVER_UPDATE_TIMEOUT: ${SERVER_UPDATE_TIMEOUT:-900}
