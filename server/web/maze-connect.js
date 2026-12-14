@@ -43,7 +43,9 @@ field("login").addEventListener("submit", event => {
     if (!valid) return;
     const password = field("password").value;
     field("password").value = "";
-    requestProof({ email: field("email").value, password });
+    const code = field("authcode").value.trim();
+    field("authcode").value = "";
+    requestProof({ email: field("email").value, password, code });
 });
 field("session").addEventListener("click", () => requestProof({}, existing));
 
