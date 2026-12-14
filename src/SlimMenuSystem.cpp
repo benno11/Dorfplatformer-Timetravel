@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <iterator>
 #include <cmath>
 #include <cstdlib>
@@ -138,6 +139,9 @@ struct OnlineCatalogCache {
     std::string server;
     std::shared_ptr<const OnlineLevelCatalog> catalog;
     std::chrono::steady_clock::time_point expires{};
+    std::shared_future<std::shared_ptr<const OnlineLevelCatalog>> request;
+    std::string pendingServer;
+    std::uint64_t revision = 0, requestSerial = 0;
 };
 OnlineCatalogCache& onlineCatalogCache() {
     static OnlineCatalogCache cache;
@@ -191,7 +195,8 @@ struct SlimRuntime {
     std::unordered_map<std::string, std::string> scriptSources;
     std::vector<SlimLevelEntry> localLevels, onlineLevels;
     bool localLevelsLoaded = false, onlineLevelsLoaded = false;
-    std::future<std::shared_ptr<const OnlineLevelCatalog>> onlineLevelsRequest;
+    std::shared_future<std::shared_ptr<const OnlineLevelCatalog>> onlineLevelsRequest;
+    std::uint64_t pendingCatalogRevision = 0, pendingCatalogSerial = 0;
     std::shared_ptr<const OnlineLevelCatalog> onlineCatalog;
     std::string onlineLevelsKey, pendingOnlineLevelsKey;
     std::string indexedQuery, indexedAuthor, indexedFilter;
@@ -995,10 +1000,15 @@ std::shared_ptr<const OnlineLevelCatalog> loadOnlineCatalog(std::string base) {
     return catalog;
 }
 
-void invalidateOnlineCatalog(SlimRuntime& runtime) {
+void invalidateOnlineCatalog(SlimRuntime& runtime, const SlimMenuContext& ctx) {
     runtime.onlineLevelsLoaded = false;
     auto& cache = onlineCatalogCache();
-    if (cache.server == runtime.onlineLevelsKey) cache.expires = {};
+    if (cache.server == onlineCatalogKey(ctx)) cache.expires = {};
+    // Results captured before an upload, vote, rating or explicit refresh may
+    // no longer be valid. A later request must not publish that old snapshot.
+    ++cache.revision;
+    cache.request = {};
+    cache.pendingServer.clear();
 }
 
 void updateOnlineCatalogPage(SlimRuntime& runtime, const SlimMenuContext& ctx) {
@@ -1051,7 +1061,14 @@ const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& ru
             runtime.pendingOnlineLevelsKey = key;
             runtime.vars["online_level_status"] = runtime.onlineCatalog ?
                 "Refreshing cached levels..." : "";
-            runtime.onlineLevelsRequest = SubmitNetworkOperation([base = key] { return loadOnlineCatalog(base); });
+            if (!cache.request.valid() || cache.pendingServer != key) {
+                cache.pendingServer = key;
+                ++cache.requestSerial;
+                cache.request = SubmitNetworkOperation([base = key] { return loadOnlineCatalog(base); }).share();
+            }
+            runtime.pendingCatalogRevision = cache.revision;
+            runtime.pendingCatalogSerial = cache.requestSerial;
+            runtime.onlineLevelsRequest = cache.request;
         }
         if (key.empty()) {
             runtime.vars["online_level_status"] = "No level server configured.";
@@ -2317,7 +2334,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "refresh_levels") {
-        if (arg == "online") invalidateOnlineCatalog(runtime);
+        if (arg == "online") invalidateOnlineCatalog(runtime, ctx);
         else runtime.localLevelsLoaded = false;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2522,7 +2539,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         std::string status;
         const bool ok = uploadLocalLevelToServer(LevelEntry{levels[index].label, levels[index].path, levels[index].difficulty}, status);
-        if (ok) invalidateOnlineCatalog(runtime);
+        if (ok) invalidateOnlineCatalog(runtime, ctx);
         runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Uploaded." : "Upload failed.") : status;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2608,7 +2625,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         std::string status;
         const bool ok = putOnlineLevelVote(levels[index], vote, ctx, status);
-        if (ok) invalidateOnlineCatalog(runtime);
+        if (ok) invalidateOnlineCatalog(runtime, ctx);
         runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Vote saved." : "Vote failed.") : status;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2992,11 +3009,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             bool reloadOnline = false;
             if (runtime.onlineLevelsRequest.valid() &&
                 runtime.onlineLevelsRequest.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
-                const bool current = runtime.pendingOnlineLevelsKey == onlineCatalogKey(ctx);
+                auto& cache = onlineCatalogCache();
+                const bool current = runtime.pendingOnlineLevelsKey == onlineCatalogKey(ctx) &&
+                    runtime.pendingCatalogRevision == cache.revision;
                 try {
                     auto catalog = runtime.onlineLevelsRequest.get();
                     if (current) {
-                        auto& cache = onlineCatalogCache();
                         cache.server = runtime.pendingOnlineLevelsKey;
                         cache.catalog = catalog;
                         cache.expires = std::chrono::steady_clock::now() + std::chrono::minutes(5);
@@ -3009,6 +3027,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Online catalog load failed: %s", error.what());
                     if (current) runtime.vars["online_level_status"] = runtime.onlineCatalog ?
                         "Refresh failed. Showing cached levels." : "Could not load levels. Refresh to retry.";
+                }
+                runtime.onlineLevelsRequest = {};
+                if (runtime.pendingCatalogSerial == cache.requestSerial &&
+                    runtime.pendingCatalogRevision == cache.revision) {
+                    cache.request = {};
+                    cache.pendingServer.clear();
                 }
                 // Failed requests do not discard the last complete snapshot or loop.
                 runtime.onlineLevelsLoaded = current;
@@ -3136,7 +3160,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Rating updated." : "Rate failed.") : status;
                     if (ok) {
                         runtime.difficultyPopupOpen = false;
-                        invalidateOnlineCatalog(runtime);
+                        invalidateOnlineCatalog(runtime, ctx);
                         runtime.vars["__reload_menu"] = "1";
                     } else {
                         runtime.difficultyStatus = "Could not save. Try again.";
