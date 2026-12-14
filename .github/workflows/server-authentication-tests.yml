@@ -1,0 +1,30 @@
+name: Server authentication tests
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'pages/**'
+      - '.github/workflows/server-authentication-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'pages/**'
+      - '.github/workflows/server-authentication-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r server/requirements-maze.txt
+      - run: python -m unittest discover -s server -p 'test_*.py' -v
+      - run: |
+          node --check pages/account-manager.js
+          node --check server/web/account-manager.js
+          node --check server/web/maze-connect.js
