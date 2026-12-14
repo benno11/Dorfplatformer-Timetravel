@@ -53,3 +53,7 @@ No existing saves are migrated or removed. The Windows sandbox broker reads
 the override and keeps its AppContainer and path checks; the game's regular
 per-edition preferences remain accessible. Older game binaries that predate
 RC2 will not honor this override.
+
+## Channel availability validation
+
+Select the edition, channel and architecture, then use **Validate and save channel**. The launcher checks the official manifest, matching platform and edition, published release, installer identity, size and SHA-256 metadata before saving the setting. Check for updates and Install / update use the same validation. Missing channels are reported separately from invalid metadata and temporary connectivity problems; failed validation never overwrites the previously saved channel. The check is bounded to 25 seconds and does not download the installer. Actual downloads still verify their size and SHA-256.

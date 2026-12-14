@@ -58,6 +58,43 @@ try
     using var invalidManifest = System.Text.Json.JsonDocument.Parse(wrongUrl);
     try { GamePackages.ParseManifest(invalidManifest.RootElement, Edition.Lite, "x64"); throw new Exception("Path traversal accepted"); }
     catch (InvalidDataException) { }
-    Console.WriteLine("Launcher panel storage checks passed.");
+    var goodUrl = "https://github.com/benno11/Dorfplatformer-Timetravel/releases/download/draft-main-499/platformer-x64-windows-lite-installer.exe";
+    string Release(bool draft = false, bool missing = false, string? digest = null) =>
+        System.Text.Json.JsonSerializer.Serialize(new { draft, assets = missing ? Array.Empty<object>() :
+            new object[] { new { name = "platformer-x64-windows-lite-installer.exe", digest = digest ?? ("sha256:" + new string('a',64)), size = 123L, browser_download_url = goodUrl } } });
+    using var good = new HttpClient(new ChannelFixture(json, Release()));
+    var verified = await GamePackages.SaveValidatedChannelAsync(store, Edition.Lite, "nightly", "x64", good);
+    Check(verified.Id == "499" && store.Channel(Edition.Lite) == "nightly", "Verified channel saved");
+    foreach (var scenario in new[] {
+        new ChannelFixture(json, Release(), System.Net.HttpStatusCode.NotFound),
+        new ChannelFixture(json, Release(draft:true)),
+        new ChannelFixture(json, Release(missing:true)),
+        new ChannelFixture(json, Release(digest:"bad")),
+        new ChannelFixture(json.Replace("\"edition\":\"lite\"","\"edition\":\"full\""), Release()),
+        new ChannelFixture(json, Release(), System.Net.HttpStatusCode.ServiceUnavailable)
+    })
+    {
+        using var client = new HttpClient(scenario);
+        bool failed = false;
+        try { await GamePackages.SaveValidatedChannelAsync(store, Edition.Lite, "prerelease", "x64", client); }
+        catch (Exception ex) when (ex is ChannelUnavailableException or InvalidDataException or HttpRequestException) { failed = true; }
+        Check(failed && store.Channel(Edition.Lite) == "nightly", "Unavailable channel must preserve saved preference");
+    }
+    using var wrongTarget = System.Text.Json.JsonDocument.Parse(json.Replace("\"edition\":\"lite\"","\"edition\":\"lite\",\"target\":\"windows-x86\""));
+    try { GamePackages.ParseManifest(wrongTarget.RootElement, Edition.Lite, "x64"); throw new Exception("Wrong target accepted"); }
+    catch (InvalidDataException) { }
+    Console.WriteLine("Launcher panel storage and channel validation checks passed.");
 }
 finally { Directory.Delete(temp, true); }
+
+sealed class ChannelFixture(string manifest, string release, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var isRelease = request.RequestUri!.Host == "api.github.com";
+        return Task.FromResult(new HttpResponseMessage(isRelease ? System.Net.HttpStatusCode.OK : status)
+        {
+            Content = new StringContent(isRelease ? release : manifest)
+        });
+    }
+}

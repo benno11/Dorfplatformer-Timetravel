@@ -14,6 +14,8 @@ public sealed class PanelWindow : Window
     private readonly TextBox rootBox = new() { Header = "Installation folder", IsReadOnly = true };
     private readonly ComboBox buildBox = new() { Header = "Installed build", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox channelBox = new() { Header = "Update channel", MinWidth = 200 };
+    private readonly Button saveChannel = new() { Content = "Validate and save channel" };
+    private readonly TextBlock channelStatus = new() { TextWrapping = TextWrapping.Wrap, Text = "Channel not checked." };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button setDefault = new() { Content = "Set launcher default" };
     private readonly Button launch = new() { Content = "Launch selected build" };
@@ -107,13 +109,9 @@ public sealed class PanelWindow : Window
         page.Children.Add(removal);
         channelBox.ItemsSource = LauncherStore.Channels;
         page.Children.Add(channelBox);
-        var saveChannel = new Button { Content = "Save update channel" };
-        saveChannel.Click += (_, _) => Perform(() =>
-        {
-            store.SetChannel(CurrentEdition, channelBox.SelectedItem as string ?? "");
-            status.Text = "Update preference saved. Restart the game or tray app to reload it.";
-        });
+        saveChannel.Click += async (_, _) => await RunPackageAction(false, true);
         page.Children.Add(saveChannel);
+        page.Children.Add(channelStatus);
         archBox.ItemsSource = new[] { "x64", "x86" };
         archBox.SelectedItem = GamePackages.Architecture;
         page.Children.Add(archBox);
@@ -152,6 +150,8 @@ public sealed class PanelWindow : Window
         page.Children.Add(status);
         Content = new ScrollViewer { Content = page };
         editionBox.SelectionChanged += (_, _) => { if (ready) Refresh(); };
+        channelBox.SelectionChanged += (_, _) => { if (ready && !busy) channelStatus.Text = "Channel not checked."; };
+        archBox.SelectionChanged += (_, _) => { if (ready && !busy) channelStatus.Text = "Channel not checked."; };
         ready = true;
         Refresh();
     }
@@ -164,7 +164,7 @@ public sealed class PanelWindow : Window
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
-    private async Task RunPackageAction(bool apply)
+    private async Task RunPackageAction(bool apply, bool saveOnly = false)
     {
         if (busy) return;
         busy = true;
@@ -173,11 +173,20 @@ public sealed class PanelWindow : Window
             var edition = CurrentEdition;
             var channel = channelBox.SelectedItem as string ?? "stable";
             var arch = archBox.SelectedItem as string ?? GamePackages.Architecture;
-            check.IsEnabled = install.IsEnabled = false;
-            editionBox.IsEnabled = false;
+            check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = false;
+            editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = false;
             setDefault.IsEnabled = launch.IsEnabled = removeBuild.IsEnabled = uninstallEdition.IsEnabled = false;
-            status.Text = "Checking official update manifest…";
-            var package = await GamePackages.CheckAsync(edition, channel, arch);
+            channelStatus.Text = $"Checking {channel} for {edition.Name} ({arch})…";
+            status.Text = "Checking official update manifest and release metadata…";
+            var package = saveOnly
+                ? await GamePackages.SaveValidatedChannelAsync(store, edition, channel, arch)
+                : await GamePackages.CheckAsync(edition, channel, arch);
+            channelStatus.Text = $"Available: {channel} · {edition.Name} · {arch} · build {package.Id}.";
+            if (saveOnly)
+            {
+                status.Text = "Verified channel saved. Restart the game or tray app to reload it.";
+                return;
+            }
             var root = store.Discover(edition);
             var installed = root != "" && LauncherStore.Builds(root).Any(b => b.Id == package.Id);
             status.Text = installed ? $"Build {package.Id} is already installed." :
@@ -199,13 +208,18 @@ public sealed class PanelWindow : Window
             LauncherStore.SetDefault(root, edition, package.Id);
             busy = false;
             Refresh();
+            channelStatus.Text = $"Available and saved: {channel} · {edition.Name} · {arch}.";
             status.Text = $"Installed build {package.Id}.";
         }
+        catch (ChannelUnavailableException ex) { channelStatus.Text = "Unavailable: " + ex.Message; status.Text = "Channel preference unchanged."; }
+        catch (InvalidDataException ex) { channelStatus.Text = "Invalid or unverifiable package: " + ex.Message; status.Text = ex.Message; }
+        catch (HttpRequestException ex) { channelStatus.Text = "Unable to verify (network/server error). Retry when connected."; status.Text = ex.Message; }
+        catch (TimeoutException ex) { channelStatus.Text = "Unable to verify (timeout). Retry."; status.Text = ex.Message; }
         catch (Exception ex) { status.Text = ex.Message; }
         finally
         {
             busy = false;
-            check.IsEnabled = install.IsEnabled = editionBox.IsEnabled = true;
+            check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = true;
             var present = buildBox.ItemsSource is IReadOnlyList<InstalledBuild> list && list.Count > 0;
             setDefault.IsEnabled = launch.IsEnabled = uninstallEdition.IsEnabled = present;
             removeBuild.IsEnabled = present && ((IReadOnlyList<InstalledBuild>)buildBox.ItemsSource).Count > 1;
@@ -233,6 +247,7 @@ public sealed class PanelWindow : Window
             var root = store.Discover(edition);
             rootBox.Text = root;
             channelBox.SelectedItem = store.Channel(edition, root);
+            channelStatus.Text = $"Saved channel: {store.Channel(edition, root)} (not checked).";
             var customSave = store.SaveDirectory(edition);
             savePath.Text = customSave == "" ? "Default per-edition save folder" : customSave;
             if (root == "")
