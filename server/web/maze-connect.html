@@ -10,6 +10,7 @@
 <form id="login" method="post">
   <label>Email <input id="email" type="email" autocomplete="username" required></label>
   <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+  <label>Authenticator or recovery code (if enabled) <input id="authcode" type="password" maxlength="32" autocomplete="one-time-code"></label>
   <button id="submit">Sign in</button>
 </form>
 <p id="status" role="status"></p>
