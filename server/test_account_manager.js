@@ -11,7 +11,8 @@ test("account manager registration, account update and logout use the custom ser
   const q = id => {
     if (!elements.has(id)) elements.set(id, {
       value: "", hidden: false, disabled: false, textContent: "",
-      addEventListener(name, callback) { this[name] = callback; }
+      addEventListener(name, callback) { this[name] = callback; },
+      removeAttribute(name) { delete this[name]; }
     });
     return elements.get(id);
   };
@@ -56,6 +57,7 @@ test("moderators can rate a level and clear its rating", async () => {
     if (!elements.has(id)) elements.set(id, {
       value: "", hidden: false, disabled: false, textContent: "", children: [],
       addEventListener(name, callback) { this[name] = callback; },
+      removeAttribute(name) { delete this[name]; },
       replaceChildren() { this.children = []; this.value = ""; },
       appendChild(option) { this.children.push(option); if (!this.value) this.value = option.value; }
     });
