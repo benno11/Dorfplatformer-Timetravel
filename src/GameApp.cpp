@@ -116,6 +116,7 @@
 #include "InputSystem.h"
 #include "Platform.h"
 #include "UiScale.h"
+#include "LevelListPagination.h"
 #include "World3PatternBackground.h"
 #include "BuildInfo.h"
 #include "ExperimentPolicy.h"
@@ -1703,6 +1704,7 @@ int RunGameApp(int argc, char** argv) {
     KeyboardBindings keybinds{};
     int uiScalePercent = UiScale::kMaxPercent;
     int uiEdgePadding = 0;
+    int levelListPageSize = LevelListPagination::kDefault;
     std::array<bool, 55> extraSettings{};
     extraSettings[44] = true; // PRIVACY+ -> SEND ANONYMOUS METRICS
     const std::string defaultTelemetryWebhook = "https://discord.com/api/webhooks/1471610164829356085/at2iXFzt7euIGzvIaN8iQEgNS6m1RfKUShwq6RPyIUUefIO7Id-uWxdB9Mo4wP1WKVWj";
@@ -1867,7 +1869,8 @@ int RunGameApp(int argc, char** argv) {
             {"water_effects_enabled", waterEffectsEnabled},
             {"vsync", vsyncEnabled},
             {"gameplay_fps_cap",gameplayFpsCap},{"render_fps_cap",renderFpsCap},
-            {"ui_scale_percent", uiScalePercent}
+            {"ui_scale_percent", uiScalePercent},
+            {"level_list_page_size", levelListPageSize}
         };
         settings["camera"] = {
             {"clamp_cam_x", clampCamX}
@@ -1946,6 +1949,7 @@ int RunGameApp(int argc, char** argv) {
         j["key_pause"] = (int)keybinds.pause;
         j["ui_scale_percent"] = uiScalePercent;
         j["ui_edge_padding"] = uiEdgePadding;
+        j["level_list_page_size"] = levelListPageSize;
         j["extra_settings"] = j["settings"]["extra_settings"];
         j["telemetry_webhook_url"] = telemetryWebhookUrl;
         j["level_server_url"] = levelServerUrl;
@@ -2038,6 +2042,8 @@ int RunGameApp(int argc, char** argv) {
                     if (d.contains("vsync") && d["vsync"].is_boolean()) vsyncEnabled = d["vsync"].get<bool>();
                     if (d.contains("water_effects_enabled") && d["water_effects_enabled"].is_boolean())
                         waterEffectsEnabled = d["water_effects_enabled"].get<bool>();
+                    if (d.contains("level_list_page_size") && d["level_list_page_size"].is_number_integer())
+                        levelListPageSize = LevelListPagination::clamp(d["level_list_page_size"].get<int>());
                     if (d.contains("ui_scale_percent") && d["ui_scale_percent"].is_number_integer()) {
                         uiScalePercent = UiScale::clampPercent(d["ui_scale_percent"].get<int>());
                     }
@@ -2169,6 +2175,8 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("ui_scale_percent") && j["ui_scale_percent"].is_number_integer()) {
                 uiScalePercent = UiScale::clampPercent(j["ui_scale_percent"].get<int>());
             }
+            if (j.contains("level_list_page_size") && j["level_list_page_size"].is_number_integer())
+                levelListPageSize = LevelListPagination::clamp(j["level_list_page_size"].get<int>());
             if (j.contains("ui_edge_padding") && j["ui_edge_padding"].is_number_integer()) {
                 uiEdgePadding = UiScale::clampEdgePadding(j["ui_edge_padding"].get<int>());
             }
@@ -2695,6 +2703,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.sfxVolume = &sfxVolume;
     frontendCtx.uiScalePercent = &uiScalePercent;
     frontendCtx.uiEdgePadding = &uiEdgePadding;
+    frontendCtx.levelListPageSize = &levelListPageSize;
     frontendCtx.levelServerUrl = &levelServerUrl;
     frontendCtx.levelServerAuthToken = &levelServerAuthToken;
     frontendCtx.levelServerAccountUsername = &levelServerAccountUsername;
