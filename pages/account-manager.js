@@ -60,6 +60,7 @@
     status("Account created. You can now sign in inside the game.");
   });
   bind("signInBtn", async () => {
+    if (q("loginCode").value.trim()) requireSecureSetup();
     session = await request("login", {
       email: q("loginEmail").value.trim(), password: q("loginPassword").value,
       code: q("loginCode").value.trim()
@@ -73,6 +74,7 @@
     status("Signed out.");
   });
   async function update(body) {
+    if (session?.totpEnabled || q("accountCode").value.trim()) requireSecureSetup();
     session = await request("update", { ...body, currentPassword: q("currentPassword").value, code: q("accountCode").value.trim() });
     q("accountCode").value = "";
     q("currentPassword").value = "";
