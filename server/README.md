@@ -106,8 +106,10 @@ Paginated lists return `{ "levels": { "id": { ... } }, "page": 0,
 (4–6), `hard` (7–9), and `unrated`. Version and difficulty checks happen before
 counting and selecting a page. Requests beyond the last page return the last
 available page; an empty list returns page 0 with `page_count: 1`. Omitting all
-pagination parameters keeps the existing response format. The game requests
-only the current page and never falls back to downloading the entire list.
+pagination parameters keeps the existing response format. New game clients cache all compatible level metadata in batches of up to 100 and
+index it locally for search, creator and difficulty filters, and pagination.
+Level contents are still downloaded only when requested. Cached metadata is
+refreshed on demand or after expiry, and remains usable if refresh fails.
 
 Writes are limited to 2 MiB per request and 100 levels per account. Account
 routes allow 20 requests per minute per peer IP. Behind a proxy this is a shared
