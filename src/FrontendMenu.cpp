@@ -523,6 +523,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.sfxVolume = ctx.sfxVolume;
         slim.uiScalePercent = ctx.uiScalePercent;
         slim.uiEdgePadding = ctx.uiEdgePadding;
+        slim.levelListPageSize = ctx.levelListPageSize;
         slim.activeSaveSlotIndex = ctx.activeSaveSlotIndex;
         slim.extraSettings = ctx.extraSettings;
         slim.extraSettingsCount = ctx.extraSettingsCount;

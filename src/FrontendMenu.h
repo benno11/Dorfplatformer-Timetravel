@@ -68,6 +68,7 @@ struct FrontendMenuContext {
     int* sfxVolume = nullptr;
     int* uiScalePercent = nullptr;
     int* uiEdgePadding = nullptr;
+    int* levelListPageSize = nullptr;
     std::string* levelServerUrl = nullptr;
     std::string* levelServerAuthToken = nullptr;
     std::string* levelServerAccountUsername = nullptr;
