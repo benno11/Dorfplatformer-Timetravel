@@ -2031,8 +2031,8 @@ void startAccountInput(SlimRuntime& runtime, const SlimMenuContext& ctx, Account
 
 SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx, std::string& currentMenu) {
     if (item.type == MenuItem::Type::Slider) return SlimMenuExit::Continue;
-    const std::string command = item.command;
     const std::string arg = expandVars(item.arg, runtime, ctx);
+    const std::string command = MenuScript::isExitAction(item.command,arg) ? "exit" : item.command;
     if(AndroidRetirement::ended() && currentMenu=="androidended" && command!="quit")return SlimMenuExit::Continue;
     if(AndroidRetirement::gateLocked(currentMenu) &&
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
@@ -2098,7 +2098,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
-    if (command == "account_open" || command == "account_logout" || command == "account_repair" || command == "back" || command == "quit" || command == "menu" || command == "popup")
+    if (command == "account_open" || command == "account_logout" || command == "account_repair" || command == "back" || command == "exit" || command == "quit" || command == "menu" || command == "popup")
         stopAccountInput(runtime);
     if (command == "update_channel") {
         if(ctx.selectUpdateChannel && !readUpdaterState(ctx).busy()) {
@@ -2188,6 +2188,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Back;
     }
     if (command == "back") return menuNetworkBusy(runtime) ? SlimMenuExit::Continue : SlimMenuExit::Back;
+    if (command == "exit") return menuNetworkBusy(runtime) ? SlimMenuExit::Continue : SlimMenuExit::Exit;
     if (command == "quit") {
         if (ctx.running) *ctx.running = false;
         return SlimMenuExit::Quit;
@@ -2948,7 +2949,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     return SlimMenuExit::Continue;
                 for (auto it = menu.items.rbegin(); it != menu.items.rend(); ++it) {
                     if (it->type != MenuItem::Type::Button || it->label != "Back") continue;
-                    if (it->command == "menu" || it->command == "back")
+                    if (it->command == "menu" || it->command == "back" || it->command == "exit")
                         return execute(*it, runtime, ctx, currentMenu);
                 }
                 return SlimMenuExit::Back;
@@ -3181,7 +3182,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
                         if (e.key.repeat) continue;
                         const std::string before = currentMenu;
-                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        const auto result = navigateBack();
+                        if (result != SlimMenuExit::Continue) return result;
                         if (currentMenu != before) goto next_menu;
                         continue;
                     }
@@ -3223,7 +3225,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     const auto button = e.gbutton.button;
                     if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) {
                         const std::string before = currentMenu;
-                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        const auto result = navigateBack();
+                        if (result != SlimMenuExit::Continue) return result;
                         if (currentMenu != before) goto next_menu;
                         continue;
                     }
@@ -3248,7 +3251,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     pointer(e.button.x, e.button.y, false, x, y)) {
                     if (overExit(x, y)) {
                         const std::string before = currentMenu;
-                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        const auto result = navigateBack();
+                        if (result != SlimMenuExit::Continue) return result;
                         if (currentMenu != before) goto next_menu;
                         continue;
                     }
@@ -3293,7 +3297,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     exitTouchActive = false;
                     if (e.type == SDL_EVENT_FINGER_UP && pointer(e.tfinger.x, e.tfinger.y, true, x, y) && overExit(x, y)) {
                         const std::string before = currentMenu;
-                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        const auto result = navigateBack();
+                        if (result != SlimMenuExit::Continue) return result;
                         if (currentMenu != before) goto next_menu;
                     }
                     continue;
@@ -3329,7 +3334,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     selected = activate;
                     if (activate == exitIndex) {
                         const std::string before = currentMenu;
-                        if (navigateBack() == SlimMenuExit::Back) return SlimMenuExit::Back;
+                        const auto result = navigateBack();
+                        if (result != SlimMenuExit::Continue) return result;
                         if (currentMenu != before) goto next_menu;
                         continue;
                     }
@@ -3343,7 +3349,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                             restoreArgument = item->arg;
                             restoreLabel = item->label;
                         }
-                        const SlimMenuExit exit = item->label == "Back" && (item->command == "menu" || item->command == "back") ?
+                        const SlimMenuExit exit = item->label == "Back" && (item->command == "menu" || item->command == "back" || item->command == "exit") ?
                             navigateBack() : execute(*item, runtime, ctx, currentMenu);
                         if (item->command == "account_login") {
                             selected = varIsTruthy("account_signed_in", runtime, ctx) ? 0 : 2;
@@ -3371,7 +3377,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                             ctx.session->selected = selected;
                             ctx.session->scrollY = runtime.scrollY;
                         }
-                        if (exit == SlimMenuExit::Back || exit == SlimMenuExit::StartGame || exit == SlimMenuExit::Quit) return exit;
+                        if (exit != SlimMenuExit::Continue) return exit;
                         if (runtime.vars.erase("__reload_menu") > 0 || currentMenu != before) {
                             goto next_menu;
                         }

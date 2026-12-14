@@ -34,6 +34,7 @@ Commands:
 - `text_align left center` aligns labels within subsequent objects on both axes (default `center center`).
 - `text "Text"` draws static text. Variables use `${name}`.
 - `button "Label" menu othermenu` opens another `.menu`.
+- `button "Close" exit` or `button "Close" menu exit` exits the entire scripted menu stack, including nested popups. It returns to the title screen when opened from the title, or to the existing pause screen when opened during paused gameplay. Unlike `back`, it does not merely dismiss the current popup. Active startup gates and busy operations still apply.
 - `button "Updater" menu settingsupdater` opens the generated updater screen with live status, versions, release notes, progress, and the check/install action. It uses the existing platform updater and disables its action while busy or unavailable.
 - `button "Label" campaign` opens the save selector.
 - `button "Label" levels` opens the Slim level browser.
@@ -136,7 +137,7 @@ Level detail pages:
 - Local level details show name, difficulty, verification state, and actions for Play, Edit, Rename, Resize, Upload, Delete, and Back.
 - Rename keeps the level in the same folder and adds a numeric suffix if the name is already taken.
 - Resize accepts 5–400 tiles per dimension, keeps the top-left area, and fills new space with empty tiles. Cropping tiles or objects at the right/bottom edges requires confirmation. Saving a resize clears verification.
-- Online level details show name, difficulty, and actions for Play, Update Download, and Back.
+- Online level details show name, difficulty, and Play. Save Level (or Update Download for an existing download) appears beside Back in the bottom footer.
 - Moderator accounts also see Set Difficulty on online level details. It opens a popup with ratings `1`–`9`, Unrated (clear the rating), Apply, and Cancel. Mouse/touch selects an option; arrow keys or the controller D-pad navigate, Enter/Accept selects, and Escape/Back cancels. Number keys select ratings directly. Apply saves the selected rating; Cancel leaves the previous rating unchanged.
 - `Update Download` refreshes the downloaded/cached copy of that online level from the server.
 - Uploading a local level requires verification.

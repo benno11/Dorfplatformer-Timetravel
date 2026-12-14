@@ -29,6 +29,7 @@ inline bool menuAllowed(const std::string& menu) {
 }
 inline bool commandAllowed(const std::string& command, const std::string& arg) {
     if (!lite || command.empty()) return true;
+    if (command == "menu" && arg == "exit") return true;
     if (command == "menu" || command == "popup") return menuAllowed(arg);
     if (command == "toggle") {
         for (const auto* setting : {"fullscreen", "vsync_enabled", "camera_clamp_x", "power_management_enabled",
@@ -41,7 +42,7 @@ inline bool commandAllowed(const std::string& command, const std::string& arg) {
     if (command == "update_channel") return arg == "stable" || arg == "prerelease" || arg == "nightly";
     if (command == "inc" || command == "dec")
         return arg == "music_volume" || arg == "sfx_volume" || arg == "ui_scale_percent" || arg == "ui_edge_padding";
-    for (const auto* allowed : {"back", "quit", "world", "campaign", "saved", "save_slot", "select_save",
+    for (const auto* allowed : {"back", "exit", "quit", "world", "campaign", "saved", "save_slot", "select_save",
         "android_retirement_continue", "delete_save", "save_backup", "save_restore", "backup_path", "start", "toggle", "bind", "inc", "dec", "updater", "copy"})
         if (command == allowed) return true;
     return false;

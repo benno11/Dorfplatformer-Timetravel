@@ -16,7 +16,7 @@ endwhen
 endwhen
 footer 1
 button "Previous Page" level_page online:prev
-button "Refresh" refresh_levels saved
+button "Refresh" refresh_levels online
 button "Next Page" level_page online:next
 footer 2
 button "All" level_filter online:all

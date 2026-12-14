@@ -52,6 +52,30 @@ int main() {
     assert(achievementButtons[0].parts[1] == "Earned title" && achievementButtons[0].parts[3] == "Earned title");
     assert(achievementButtons[1].parts[1] == "Missing requirement (0/1)" && achievementButtons[1].parts[3] == "Missing requirement (0/1)");
     auto loader=[](const std::string& name){return read("assets/menus/"+name+".menu");};
+    // Exit is a reserved action, never a request to load exit.menu.
+    assert(isExitAction("exit",""));
+    assert(isExitAction("menu","exit"));
+    assert(!isExitAction("back","") && !isExitAction("menu","mainsetting"));
+    const auto exitMenu=parse("button \"Close\" exit\nbutton \"Close All\" menu exit\n");
+    assert(exitMenu.size()==2 && isExitAction(exitMenu[0].parts[2],"") &&
+        isExitAction(exitMenu[1].parts[2],exitMenu[1].parts[3]));
+    // Online level save/update must be beside Back in footer row three.
+    for(bool downloaded:{false,true}) {
+        auto level=expand(parse(read("assets/menus/leveldetail.menu")),{},[&](const std::string& key){
+            return key=="detail_online" || key=="detail_available" || (key=="detail_downloaded"&&downloaded);
+        });
+        int footer=0,back=-1,save=-1,saveActions=0;
+        for(size_t i=0;i<level.size();++i) {
+            const auto& p=level[i].parts;
+            if(p[0]=="footer" && p.size()>=2)footer=std::stoi(p[1]);
+            if(p[0]=="button" && p.size()>=3 && footer==3 && p[1]=="Back")back=int(i);
+            if(p[0]=="button" && p.size()>=3 && p[2]=="update_online_level") {
+                assert(footer==3 && p[1]==(downloaded?"Update Download":"Save Level"));
+                save=int(i);++saveActions;
+            }
+        }
+        assert(back>=0 && save==back+1 && saveActions==1);
+    }
     const auto sidebar=include(parse("include settingssidebar"),loader);
     assert(!sidebar.empty() && sidebar.front().parts[0]=="snap");
     assert(std::count_if(sidebar.begin(),sidebar.end(),[](const Line& line){return line.parts[0]=="button";})==5);

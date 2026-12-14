@@ -14,6 +14,10 @@ namespace MenuScript {
 using Row = std::map<std::string, std::string>;
 using Tables = std::map<std::string, std::vector<Row>>;
 struct Line { int lineNo = 0; std::string text; std::vector<std::string> parts; };
+// The reserved destination is not a .menu file. Both spellings leave the entire menu stack.
+inline bool isExitAction(const std::string& command,const std::string& target) {
+    return command=="exit" || (command=="menu" && target=="exit");
+}
 inline std::string substitute(std::string value, const Row& fields) {
     for (const auto& field : fields) {
         const auto key = "${" + field.first + "}";

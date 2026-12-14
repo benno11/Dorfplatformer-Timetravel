@@ -110,6 +110,7 @@ struct SlimMenuContext {
 enum class SlimMenuExit {
     Continue,
     Back,
+    Exit, // Unwind nested popups to the title/pause screen, not just one menu.
     StartGame,
     Quit
 };
