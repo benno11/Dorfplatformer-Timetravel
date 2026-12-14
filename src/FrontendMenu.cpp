@@ -32,6 +32,7 @@
 #include "SlimMenuSystem.h"
 #include "TextRenderer.h"
 #include "UiScale.h"
+#include "TitleMenuLayout.h"
 #include "ButtonAnimation.h"
 
 FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool welcomeOnly) {
@@ -51,30 +52,11 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     std::string& levelServerAccountUsername = ctx.levelServerAccountUsername ? *ctx.levelServerAccountUsername : networkUsernameLocal;
     auto uiButtonScale = [&]() { return UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(ctx.baseScreenW, ctx.baseScreenH); };
     auto fpsBadgeScale = [&]() { return UiScale::settingsMultiplier(uiScalePercent); };
-    constexpr float kMenuAuthorW = 960.0f;
-    constexpr float kMenuAuthorH = 540.0f;
-    auto menuCanvasScale = [&]() -> float {
-        const float sx = (float)ctx.baseScreenW / kMenuAuthorW;
-        const float sy = (float)ctx.baseScreenH / kMenuAuthorH;
-        return std::max(0.5f, std::min(sx, sy));
+    auto menuCanvasScale = [&]() {
+        return std::min(std::max(1,ctx.baseScreenW)/960.0f,std::max(1,ctx.baseScreenH)/540.0f);
     };
-    auto menuCanvasOriginX = [&]() -> float {
-        const float s = menuCanvasScale();
-        return ((float)ctx.baseScreenW - kMenuAuthorW * s) * 0.5f;
-    };
-    auto menuCanvasOriginY = [&]() -> float {
-        const float s = menuCanvasScale();
-        return ((float)ctx.baseScreenH - kMenuAuthorH * s) * 0.5f;
-    };
-    auto mainMenuScale = [&]() -> float {
-        const float canvas = menuCanvasScale();
-        const float desired = std::max(uiButtonScale(), 44.0f / (112.0f * canvas));
-        const float desiredBtnW = 112.0f * canvas * desired;
-        const float desiredGap = 44.0f * canvas * desired;
-        const float desiredTotalW = desiredBtnW * 3.0f + desiredGap * 2.0f;
-        const float maxTotalW = std::max(260.0f, (float)ctx.baseScreenW - 120.0f);
-        const float fit = (desiredTotalW > 0.0f) ? std::min(1.0f, maxTotalW / desiredTotalW) : 1.0f;
-        return std::clamp(desired * fit, 0.25f, 5.0f);
+    auto menuCanvasOriginY = [&]() {
+        return (ctx.baseScreenH-540.0f*menuCanvasScale())*.5f;
     };
     auto scaleRectCentered = [&](const SDL_Rect& in, float scale) -> SDL_Rect {
         return UiScale::scaleRectCentered(in, scale);
@@ -298,20 +280,17 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     const auto titleMenu = MenuScript::view(ReadTextFile("assets/menus/title.menu"));
     const auto quitMenu = MenuScript::view(ReadTextFile("assets/menus/quitconfirm.menu"));
     const char* titleControls[] = {"settings", "play", "editor"};
+    auto titleLayout = [&]() {
+        return TitleMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
+            levelSelectEnabled && !AndroidRetirement::active(),titleMenu.number("button_size"),
+            titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"));
+    };
     auto mainMenuBtnRect = [&](int idx) -> SDL_Rect {
-        const int count = levelSelectEnabled && !AndroidRetirement::active() ? 3 : 2;
-        const float canvas = menuCanvasScale();
-        const float s = mainMenuScale();
-        const int btnW = std::max(56, (int)std::lround(titleMenu.number("button_size") * canvas * s));
-        const int btnH = std::max(56, (int)std::lround(titleMenu.number("button_size") * canvas * s));
-        const int step = std::max(btnW + 8, (int)std::lround((titleMenu.number("button_size") + titleMenu.number("button_gap")) * canvas * s));
-        const int centerY = (int)std::lround(menuCanvasOriginY() + titleMenu.number("button_center_y") * canvas);
-        const float groupOffset = (float)idx - (float)(count - 1) * 0.5f;
-        const int centerX = (int)std::lround(menuCanvasOriginX() + titleMenu.number("canvas_center_x") * canvas + groupOffset * (float)step);
-        return SDL_Rect{centerX - btnW / 2, centerY - btnH / 2, btnW, btnH};
+        const auto rect=titleLayout().buttons[idx];
+        return SDL_Rect{rect.x,rect.y,rect.w,rect.h};
     };
     auto mainMenuButtonCount = [&]() -> int {
-        return levelSelectEnabled && !AndroidRetirement::active() ? 3 : 2;
+        return titleLayout().count;
     };
 #if defined(__ANDROID__)
     auto androidInfoRect = [&]() {
@@ -689,7 +668,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             if ((e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) ||
                 e.type == SDL_EVENT_FINGER_UP) {
                 int width = 0, height = 0;
-                getWindowSizeInPixelsCompat(ctx.win, width, height);
+                // SDL mouse events use window coordinates, not backing pixels.
+                SDL_GetWindowSize(ctx.win, &width, &height);
                 const bool touch = e.type == SDL_EVENT_FINGER_UP;
                 const int x = touch ? (int)(e.tfinger.x * width) : e.button.x;
                 const int y = touch ? (int)(e.tfinger.y * height) : e.button.y;
@@ -817,33 +797,25 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const Frame* playLogo = getMenuFrame(titleMenu.control("play").sprite.c_str(), playLogoTex);
             const Frame* settingsLogo = getMenuFrame(titleMenu.control("settings").sprite.c_str(), settingsLogoTex);
             const Frame* editorLogo = getMenuFrame(titleMenu.control("editor").sprite.c_str(), editorLogoTex);
+            const auto titleLayoutNow = titleLayout();
             if (mainLogoTex && mainLogo) {
-                const float canvas = menuCanvasScale();
-                const float s = mainMenuScale();
-                const int logoW = std::max(120, (int)std::lround(640.0f * canvas * s));
-                const int logoH = std::max(24, (int)std::lround(66.0f * canvas * s));
-                if (logoW > mainLogo->rect.w || logoH > mainLogo->rect.h) {
-                    // Don't upscale if it would cause significant blurring. Instead, just center the original texture.
-                    SDL_Rect dst{(ctx.baseScreenW - mainLogo->rect.w) / 2, (int)std::lround(menuCanvasOriginY() + 75.0f * canvas) - mainLogo->rect.h / 2, mainLogo->rect.w, mainLogo->rect.h};
-                    renderFrame(ctx.ren, mainLogoTex, *mainLogo, dst);
-                } else {
-                const int logoCX = (int)std::lround(menuCanvasOriginX() + 480.0f * canvas);
-                const int logoCY = (int)std::lround(menuCanvasOriginY() + 75.0f * canvas);
-                SDL_Rect dst{logoCX - logoW / 2, logoCY - logoH / 2, logoW, logoH};
-                renderFrame(ctx.ren, mainLogoTex, *mainLogo, dst);
+                const auto box=titleLayoutNow.logo;
+                // Keep the entire logo inside the fitted title area, without
+                // stretching it or upscaling beyond the source artwork.
+                const float sourceW=float(mainLogo->rotated?mainLogo->rect.h:mainLogo->rect.w);
+                const float sourceH=float(mainLogo->rotated?mainLogo->rect.w:mainLogo->rect.h);
+                if(sourceW>0 && sourceH>0) {
+                    const float fit=std::min({1.0f,box.w/sourceW,box.h/sourceH});
+                    const auto fitted=TitleMenuLayout::centered(box.x+box.w*.5f,box.y+box.h*.5f,sourceW*fit,sourceH*fit);
+                    SDL_Rect dst{fitted.x,fitted.y,fitted.w,fitted.h};
+                    renderFrame(ctx.ren,mainLogoTex,*mainLogo,dst);
                 }
             }
-            int menubuttoncount = 0;
-            SDL_Rect menuBtns[4];
-            if (levelSelectEnabled) {
-                menuBtns[0] = mainMenuBtnRect(0);
-                menuBtns[1] = mainMenuBtnRect(1);
-                menuBtns[2] = mainMenuBtnRect(2);
-                menubuttoncount = 3;
-            } else {
-                menuBtns[0] = mainMenuBtnRect(0);
-                menuBtns[1] = mainMenuBtnRect(1);
-                menubuttoncount = 2;
+            const int menubuttoncount=titleLayoutNow.count;
+            SDL_Rect menuBtns[3]{};
+            for(int i=0;i<menubuttoncount;++i) {
+                const auto rect=titleLayoutNow.buttons[i];
+                menuBtns[i]=SDL_Rect{rect.x,rect.y,rect.w,rect.h};
             }
             for (int i = 0; i < menubuttoncount; ++i)
                 menuBtns[i] = buttonAnimations.drawRect(i, menuBtns[i], i == menuSel, ctx.win,
@@ -886,7 +858,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 };
                 renderFrame(ctx.ren, playLogoTex, *playLogo, dst);
             }
-            if (editorLogoTex && editorLogo && levelSelectEnabled) {
+            if (editorLogoTex && editorLogo && menubuttoncount == 3) {
                 SDL_Rect b = menuBtns[editorButtonIndex];
                 SDL_Rect dst{
                     b.x + (int)std::lround((float)b.w * 0.30f),
@@ -898,30 +870,44 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     renderFrame(ctx.ren, editorLogoTex, *editorLogo, dst);
                 }
             }
-            if ((!settingsLogoTex || !settingsLogo) || (!playLogoTex || !playLogo) || (!editorLogoTex || !editorLogo)) {
+            if ((!settingsLogoTex || !settingsLogo) || (!playLogoTex || !playLogo) || (menubuttoncount == 3 && (!editorLogoTex || !editorLogo))) {
                 for (int i = 0; i < menubuttoncount; ++i) {
                     const std::string label = mainMenuLabelForIndex(i);
-                    const int tw = MeasureTextWidth(2, label);
+                    const int labelScale = MeasureTextWidth(2,label) <= menuBtns[i].w-8 ? 2 : 1;
+                    const int tw = MeasureTextWidth(labelScale, label);
                     const int ty = menuBtns[i].y + (int)std::lround((float)menuBtns[i].h * 0.73f);
-                    DrawGameText(ctx.ren, menuBtns[i].x + (menuBtns[i].w - tw) / 2, ty, 2, label);
+                    DrawGameText(ctx.ren, menuBtns[i].x + (menuBtns[i].w - tw) / 2, ty, labelScale, label);
                 }
             }
             if (!mainLogoTex || !mainLogo) {
                 const std::string title = Edition::lite ? "Dorfplatformer Timetravel Lite" : "Dorfplatformer Timetravel";
                 const int titleY = (int)std::lround(menuCanvasOriginY() + 84.0f * menuCanvasScale());
-                DrawGameText(ctx.ren, ctx.baseScreenW / 2 - MeasureTextWidth(3, title) / 2, titleY, 3, title);
+                int titleScale=3;
+                while(titleScale>1 && MeasureTextWidth(titleScale,title)>ctx.baseScreenW-16)--titleScale;
+                DrawGameText(ctx.ren, ctx.baseScreenW / 2 - MeasureTextWidth(titleScale, title) / 2, titleY, titleScale, title);
             }
             std::string versionText = std::string("v") + (ctx.versionString.empty() ? "dev" : ctx.versionString);
             const std::string copyrightText = "Copyright (c) Benno111 2024 - 2026";
-            int footerScale = std::max(PLATFORMER_IOS ? 1 : 2, (int)std::lround(2.0f * menuCanvasScale() * mainMenuScale()));
-            if (PLATFORMER_IOS) {
-                while (footerScale > 1 && MeasureTextWidth(footerScale, versionText) +
-                       MeasureTextWidth(footerScale, copyrightText) > ctx.baseScreenW - 32) --footerScale;
+            const int edgePad = std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
+            int footerScale = std::max(1, (int)std::lround(1.25f * titleLayoutNow.canvas));
+            const int footerY=titleLayoutNow.footerY;
+            int footerRight=ctx.baseScreenW-edgePad;
+#if defined(__ANDROID__)
+            const auto infoRect=androidInfoRect();
+            if(infoRect.y<=footerY+32*footerScale)footerRight=std::min(footerRight,infoRect.x-edgePad);
+#endif
+            while(footerScale>1 && MeasureTextWidth(footerScale,versionText)+
+                  MeasureTextWidth(footerScale,copyrightText)+2*edgePad>footerRight-edgePad)--footerScale;
+            const int copyrightWidth=MeasureTextWidth(footerScale,copyrightText);
+            if(MeasureTextWidth(footerScale,versionText)+copyrightWidth+2*edgePad<=footerRight-edgePad) {
+                DrawGameText(ctx.ren,edgePad,footerY,footerScale,versionText);
+                DrawGameText(ctx.ren,footerRight-copyrightWidth,footerY,footerScale,copyrightText);
+            } else {
+                // Very small windows: keep the two labels from overlapping.
+                const int lineHeight=std::max(12,10*footerScale);
+                DrawGameText(ctx.ren,edgePad,footerY-lineHeight,footerScale,versionText);
+                DrawGameText(ctx.ren,std::max(edgePad,footerRight-copyrightWidth),footerY,footerScale,copyrightText);
             }
-            const int footerY = (int)std::lround(menuCanvasOriginY() + 496.0f * menuCanvasScale());
-            const int edgePad = std::max(8, (int)std::lround(12.0f * menuCanvasScale()));
-            DrawGameText(ctx.ren, edgePad, footerY, footerScale, versionText);
-            DrawGameText(ctx.ren, ctx.baseScreenW - edgePad - MeasureTextWidth(footerScale, copyrightText), footerY, footerScale, copyrightText);
             if (closeMenuOpen) {
                 if (quitBackdrop.capture(ctx.ren,gameTarget)) quitBackdrop.draw(ctx.ren);
                 constexpr Uint8 kQuitDimAlpha = 150;
