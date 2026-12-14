@@ -13,6 +13,11 @@
     q("createPanel").hidden = !!session;
     q("loginPanel").hidden = !!session;
     q("usernamePanel").hidden = !session;
+    q("totpPanel").hidden = !session;
+    q("totpStart").hidden = !session || !!session.totpEnabled;
+    q("totpDisable").hidden = !session?.totpEnabled;
+    q("totpStatus").textContent = session?.totpEnabled ? "Authenticator enabled." : "Authenticator not enabled.";
+    if (!session) { clearSetup(); clearRecovery(); }
     q("moderatorPanel").hidden = !session?.isModerator;
     const restriction = session?.uploadRestriction;
     q("moderationNotice").hidden = !restriction && !session?.warning;
@@ -56,9 +61,10 @@
   });
   bind("signInBtn", async () => {
     session = await request("login", {
-      email: q("loginEmail").value.trim(), password: q("loginPassword").value
+      email: q("loginEmail").value.trim(), password: q("loginPassword").value,
+      code: q("loginCode").value.trim()
     });
-    q("loginPassword").value = "";
+    q("loginPassword").value = ""; q("loginCode").value = "";
     status("Signed in.");
   });
   bind("signOutBtn", async () => {
@@ -67,13 +73,56 @@
     status("Signed out.");
   });
   async function update(body) {
-    session = await request("update", { ...body, currentPassword: q("currentPassword").value });
+    session = await request("update", { ...body, currentPassword: q("currentPassword").value, code: q("accountCode").value.trim() });
+    q("accountCode").value = "";
     q("currentPassword").value = "";
     q("newPassword").value = "";
     status("Account updated. Sign in again on your other devices.");
   }
   bind("changeUsernameBtn", () => update({ displayName: q("newUsername").value.trim() }));
   bind("changePasswordBtn", () => update({ password: q("newPassword").value }));
+  function clearSetup() {
+    q("totpSetup").hidden = true;
+    q("totpSecret").textContent = "";
+    q("totpUri").removeAttribute("href");
+    q("totpCode").value = "";
+  }
+  function clearRecovery() {
+    q("totpRecovery").hidden = true;
+    q("totpRecoveryCodes").textContent = "";
+  }
+  function requireSecureSetup() {
+    if (!window.isSecureContext) throw new Error("Use HTTPS to manage your authenticator.");
+  }
+  bind("totpStart", async () => {
+    requireSecureSetup();
+    clearSetup(); clearRecovery();
+    const result = await request("totp-start", {currentPassword: q("currentPassword").value});
+    q("totpSecret").textContent = result.secret;
+    if (typeof result.uri === "string" && result.uri.startsWith("otpauth://totp/")) q("totpUri").href = result.uri;
+    q("totpSetup").hidden = false;
+    status("Add the setup key to your authenticator and verify a code within ten minutes.");
+  });
+  bind("totpConfirm", async () => {
+    requireSecureSetup();
+    const result = await request("totp-confirm", {currentPassword: q("currentPassword").value, code: q("totpCode").value.trim()});
+    const {recoveryCodes, ...newSession} = result;
+    session = newSession;
+    clearSetup();
+    q("currentPassword").value = "";
+    q("totpRecoveryCodes").textContent = recoveryCodes.join("\n");
+    q("totpRecovery").hidden = false;
+    status("Authenticator enabled. Other sessions were revoked. Save the recovery codes before leaving.");
+  });
+  bind("totpDismiss", async () => clearRecovery());
+  bind("totpDisable", async () => {
+    requireSecureSetup();
+    if (!confirm("Disable two-factor authentication and revoke existing sessions?")) return;
+    session = await request("totp-disable", {currentPassword: q("currentPassword").value, code: q("accountCode").value.trim()});
+    q("currentPassword").value = ""; q("accountCode").value = "";
+    clearSetup(); clearRecovery();
+    status("Authenticator disabled. Other sessions were revoked.");
+  });
   async function loadRatingLevels() {
     const levels = await request("", {}, "GET", "/levels.json?metadata=true");
     const selected = q("ratingLevel").value;
