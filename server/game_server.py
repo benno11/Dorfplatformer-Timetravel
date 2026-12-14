@@ -249,6 +249,21 @@ class Store:
         db.commit()
         raise ApiError(401, "Invalid or already used authenticator or recovery code.")
 
+    def totp_cipher(self, db, create=False):
+        if create:
+            create = not db.execute("SELECT 1 FROM account_totp LIMIT 1").fetchone() and not db.execute(
+                "SELECT 1 FROM pending_totp WHERE expires>? LIMIT 1", (int(time.time()),)).fetchone()
+        try:
+            return authenticator.seed_cipher(self.path, create)
+        except Exception:
+            raise ApiError(503, "Authenticator key storage unavailable. Contact the server operator.") from None
+
+    def totp_secret(self, db, encrypted):
+        try:
+            return self.totp_cipher(db).decrypt(encrypted.encode("ascii")).decode("ascii")
+        except Exception:
+            raise ApiError(503, "Authenticator key storage unavailable. Contact the server operator.") from None
+
     def require_totp(self, db, user, code):
         user_id = user["id"]
         factor = db.execute("SELECT * FROM account_totp WHERE user_id=?", (user_id,)).fetchone()
@@ -258,7 +273,7 @@ class Store:
         self.check_totp_rate(db, user_id, now)
         if code is None or code == "":
             raise ApiError(401, "Authenticator code required.")
-        counter = authenticator.matching_counter(factor["secret"], code, now, factor["last_counter"])
+        counter = authenticator.matching_counter(self.totp_secret(db, factor["secret"]), code, now, factor["last_counter"])
         if counter is not None:
             db.execute("UPDATE account_totp SET last_counter=? WHERE user_id=?", (counter, user_id))
         else:
@@ -317,7 +332,8 @@ class Store:
                     if enabled:
                         raise ApiError(409, "Authenticator is already enabled.")
                     secret = authenticator.new_secret()
-                    db.execute("INSERT OR REPLACE INTO pending_totp VALUES(?,?,?)", (user_id, secret, now+600))
+                    encrypted = self.totp_cipher(db, create=True).encrypt(secret.encode("ascii")).decode("ascii")
+                    db.execute("INSERT OR REPLACE INTO pending_totp VALUES(?,?,?)", (user_id, encrypted, now+600))
                     return {"secret": secret, "uri": authenticator.provisioning_uri(secret, user["email"]), "expiresIn": 600}
                 if action == "totp-confirm":
                     if enabled:
@@ -326,7 +342,7 @@ class Store:
                     if not pending:
                         raise ApiError(400, "Authenticator setup expired. Start again.")
                     self.check_totp_rate(db, user_id, now)
-                    counter = authenticator.matching_counter(pending["secret"], body.get("code"), now)
+                    counter = authenticator.matching_counter(self.totp_secret(db, pending["secret"]), body.get("code"), now)
                     if counter is None:
                         self.reject_totp(db, user_id, now)
                     db.execute("INSERT INTO account_totp VALUES(?,?,?)", (user_id, pending["secret"], counter))
