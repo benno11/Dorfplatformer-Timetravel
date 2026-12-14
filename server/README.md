@@ -33,6 +33,32 @@ points to the host and ports 80/443 are reachable. Run:
 Set the game's configured URLs to https://game.example.com before building.
 This repository does not provision a host, DNS or certificates itself.
 
+## Authenticator-app two-factor authentication
+
+Update the server before deploying the new game client. Existing accounts remain
+unchanged unless they enable the optional feature in Settings > Account > Open
+Account Manager / Two-Factor Authentication. Enroll using a manual setup key
+or the otpauth link, then confirm a current six-digit code. Keep the eight
+single-use recovery codes private and safe. A protected account must use the
+new client (older clients cannot complete two-factor login).
+
+Use HTTPS for the account manager and game server; the game refuses to send
+authenticator codes to HTTP endpoints. Configure the HTTPS URL in the game and
+reverse proxy before enabling 2FA. The bundled Compose deployment already
+installs cryptography; standalone deployments must install
+`python -m pip install -r server/requirements-maze.txt` for authenticator support.
+
+Seeds are encrypted using Fernet and a dedicated deployment key. Set the
+optional DF_TOTP_KEY environment variable to a securely generated Fernet key,
+or let the server create a restricted `<database>.totp.key` file on enrollment.
+Preserve that key securely and separately from the database backup: losing it
+will prevent existing authenticator logins. Never publish either. Public
+maintenance snapshots do not contain authenticator seeds or recovery codes.
+Recovery codes are stored as hashes; TOTP replay is rejected and five incorrect
+codes trigger a five-minute account rate limit. Enabling or disabling 2FA
+revokes existing sessions. Account security changes require the password and
+second factor when enabled.
+
 ## Project 3D maze sign-in
 
 TimeTravel can serve Project 3D maze sign-in and token redemption on its
@@ -73,9 +99,12 @@ uses immutable account IDs, so renaming an account retains its levels.
 
 API:
 - POST /api/auth/register: email, password (10–256 chars), displayName.
-- POST /api/auth/login: email, password.
+- POST /api/auth/login: email, password, code (required when authenticator is enabled).
 - POST /api/auth/lookup: Bearer token, or idToken in JSON.
-- POST /api/auth/update: Bearer token, currentPassword, displayName/password.
+- POST /api/auth/update: Bearer token, currentPassword, displayName/password, code if enabled.
+- POST /api/auth/totp-start: Bearer token, currentPassword; returns setup key and otpauth URI valid for 10 minutes.
+- POST /api/auth/totp-confirm: Bearer token, currentPassword, six-digit code; returns a new session and eight single-use recovery codes.
+- POST /api/auth/totp-disable: Bearer token, currentPassword, valid authenticator or recovery code; returns a new session.
 - POST /api/auth/logout: Bearer token.
 - GET /levels.json?shallow=true: object mapping level IDs to true.
 - GET /levels.json?metadata=true&page=0&page_size=10&filter=all: one page of compatible level metadata.
