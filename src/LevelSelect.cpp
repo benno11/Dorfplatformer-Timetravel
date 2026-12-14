@@ -858,6 +858,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         pauseSel = action;
 
         if (action < 0 || action >= 4) return;
+        UiClickRelease::request();
         const auto& command = menuScript.control(pauseIds[action]).action;
         if (command == "resume") paused = false;
         else if (command == "save_resume") { if (saveEditor(false)) paused = false; }
@@ -1118,7 +1119,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                 editorFingerActive = fingerPainting = false;
                 paused = true;
                 pauseSel = 0;
-                SoundEvents::emit(SoundEvents::Event::Click);
+                UiClickRelease::request();
                 continue;
             }
             canvas.mouseEvent(e);

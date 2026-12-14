@@ -696,7 +696,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
             if (closeMenuOpen) {
                 if (direction) closeMenuSel = 1 - closeMenuSel;
-                if (back) { closeMenuOpen = false; blockMenuInput(); }
+                if (back) { UiClickRelease::request(); closeMenuOpen = false; blockMenuInput(); }
                 if (clicked) {
                     const auto modal = quitModalRect();
                     const auto resume = quitResumeBtnRect(modal), close = quitCloseBtnRect(modal);
@@ -704,6 +704,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     if (SDL_PointInRect(&point, &close)) { closeMenuSel = 1; accept = true; }
                 }
                 if (accept) {
+                    buttonAnimations.activate(closeMenuSel==1?11:10);
                     if (quitMenu.control(closeMenuSel == 1 ? "close" : "resume").action == "quit") running = false;
                     closeMenuOpen = false;
                     blockMenuInput();
@@ -722,7 +723,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 #endif
             const int count = mainMenuButtonCount();
             if (direction) menuSel = (std::clamp(menuSel, 0, count - 1) + direction + count) % count;
-            if (back) { closeMenuOpen = true; closeMenuSel = 0; blockMenuInput(); continue; }
+            if (back) { UiClickRelease::request(); closeMenuOpen = true; closeMenuSel = 0; blockMenuInput(); continue; }
             if (clicked) {
                 for (int i = 0; i < count; ++i) {
                     const auto rect = mainMenuBtnRect(i);

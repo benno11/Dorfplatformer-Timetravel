@@ -4386,10 +4386,10 @@ int RunGameApp(int argc, char** argv) {
             else openPauseMenu();
         };
         auto handlePauseSelect = [&](int sel) {
-            SoundEvents::emit(SoundEvents::Event::Click);
             pauseSelection = sel;
             const char* pauseControls[] = {"resume", "restart", "quit", "settings"};
             if (sel < 0 || sel >= 4) return;
+            UiClickRelease::request();
             const auto& action = pauseMenuScript.control(pauseControls[sel]);
             if (action.action == "resume") {
                 closePauseMenu();
@@ -5165,7 +5165,7 @@ int RunGameApp(int argc, char** argv) {
                 TouchPauseButton::pressed(e, win, touchPauseButton, kBaseScreenW, kBaseScreenH)) {
                 activeTouches.clear();
                 openPauseMenu();
-                SoundEvents::emit(SoundEvents::Event::Click);
+                UiClickRelease::request();
                 continue;
             }
             input.handleEvent(e);
@@ -5266,7 +5266,7 @@ int RunGameApp(int argc, char** argv) {
                         if (debugFreeCamera.active || (!deathSequenceActive && !levelCompleteActive)) {
                             debugFreeCamera.toggle(previousCameraX,previousCameraY);
                             exclusionCamera.reset();
-                            SoundEvents::emit(SoundEvents::Event::Click);
+                            UiClickRelease::request();
                         }
                         continue;
                     }

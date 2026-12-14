@@ -2947,6 +2947,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             auto navigateBack = [&]() -> SlimMenuExit {
                 if (menuNetworkBusy(runtime) || AndroidRetirement::gateLocked(currentMenu))
                     return SlimMenuExit::Continue;
+                UiClickRelease::request();
                 for (auto it = menu.items.rbegin(); it != menu.items.rend(); ++it) {
                     if (it->type != MenuItem::Type::Button || it->label != "Back") continue;
                     if (it->command == "menu" || it->command == "back" || it->command == "exit")
@@ -3002,7 +3003,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (value != *volume) adjustInt(item->command, value - *volume, ctx);
             };
             auto chooseDifficulty = [&](int option) {
-                if (menuNetworkBusy(runtime)) return;
+                if (menuNetworkBusy(runtime) || option<0 || option>11) return;
                 runtime.buttonAnimations.activate(10000 + option);
                 if (option >= 0 && option <= 9) {
                     runtime.difficultyChoice = runtime.difficultyFocus = option;
@@ -3114,7 +3115,10 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         if (runtime.difficultyFocus <= 9) runtime.difficultyChoice = runtime.difficultyFocus;
                     };
                     auto activatePopup = [&](int option) {
-                        if (option == 12) return !menuNetworkBusy(runtime);
+                        if (option == 12) {
+                            if(menuNetworkBusy(runtime))return false;
+                            UiClickRelease::request();return true;
+                        }
                         chooseDifficulty(option);
                         return false;
                     };

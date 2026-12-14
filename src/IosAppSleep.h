@@ -1,5 +1,6 @@
 #pragma once
 #include "Platform.h"
+#include "UiClickRelease.h"
 #include <SDL3/SDL.h>
 #include <functional>
 #include <utility>
@@ -56,8 +57,9 @@ inline void waitForForeground(SDL_Event* event) {
     *event = background;
 }
 inline bool pollEvent(SDL_Event* event, bool enabled = PLATFORMER_IOS != 0) {
-    if (!enabled) return SDL_PollEvent(event);
     if (!SDL_PollEvent(event)) return false;
+    UiClickRelease::observe(*event);
+    if (!enabled) return true;
     if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_TERMINATING) return true;
     observe(*event);
     if (sleeping) waitForForeground(event);

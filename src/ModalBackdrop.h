@@ -1,65 +1,107 @@
 #pragma once
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <array>
+#include <cmath>
 
-// Two low-resolution GPU passes, with no CPU readback. The renderer's
-// render-target state is restored before the caller draws its sharp popup.
+// Separable five-tap binomial (Gaussian-like) blur. Each pass blends
+// neighboring RGB samples into a quarter-resolution target. No readback,
+// pixelation shader or renderer-specific shader is required.
 class ModalBackdrop {
-    SDL_Texture* half_ = nullptr;
+    SDL_Texture* scratch_ = nullptr;
     SDL_Texture* blurred_ = nullptr;
     int w_ = 0, h_ = 0;
     bool valid_ = false;
+    static bool target(SDL_Renderer* renderer, SDL_Texture* texture) {
+        if(!SDL_SetRenderTarget(renderer,texture))return false;
+        return SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED) &&
+            SDL_SetRenderScale(renderer,1,1) && SDL_SetRenderViewport(renderer,nullptr) &&
+            SDL_SetRenderClipRect(renderer,nullptr);
+    }
+    // Draw the shifted sample and extend the edge pixel into the uncovered
+    // strip. Clamped boundaries avoid black borders and keep uniform colors.
+    static bool sample(SDL_Renderer* renderer,SDL_Texture* texture,float w,float h,float shift,bool horizontal) {
+        SDL_FRect dst{horizontal?shift:0.0f,horizontal?0.0f:shift,w,h};
+        if(!SDL_RenderTexture(renderer,texture,static_cast<const SDL_FRect*>(nullptr),&dst))return false;
+        if(shift==0)return true;
+        SDL_FRect src{0,0,w,h}, edge{0,0,w,h};
+        if(horizontal) {
+            src.x=shift>0?0.0f:w-1;src.w=1;
+            edge.x=shift>0?0.0f:w+shift;edge.w=std::abs(shift);
+        } else {
+            src.y=shift>0?0.0f:h-1;src.h=1;
+            edge.y=shift>0?0.0f:h+shift;edge.h=std::abs(shift);
+        }
+        return SDL_RenderTexture(renderer,texture,&src,&edge);
+    }
+    static bool blendPass(SDL_Renderer* renderer,SDL_Texture* from,SDL_Texture* to,bool horizontal,float step) {
+        if(!target(renderer,to))return false;
+        float w=0,h=0;
+        if(!SDL_GetTextureSize(from,&w,&h))return false;
+        // Sequential normalized alpha weights implement [1,4,6,4,1]/16.
+        // The first sample fully covers the target; subsequent samples blend
+        // over it, so no transparent clears or dark edge pixels are introduced.
+        constexpr std::array<Uint8,5> weights{255,204,139,68,16};
+        bool ok=true;
+        for(int i=0;i<5 && ok;++i) {
+            const float limit=std::max(0.0f,(horizontal?w:h)-1.0f);
+            const float shift=std::clamp((i-2)*step,-limit,limit);
+            ok=SDL_SetTextureBlendMode(from,i==0?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND) &&
+               SDL_SetTextureAlphaMod(from,weights[i]) &&
+               sample(renderer,from,w,h,shift,horizontal);
+        }
+        SDL_SetTextureAlphaMod(from,255);
+        SDL_SetTextureBlendMode(from,SDL_BLENDMODE_NONE);
+        return ok;
+    }
 public:
     ModalBackdrop() = default;
     ModalBackdrop(const ModalBackdrop&) = delete;
     ModalBackdrop& operator=(const ModalBackdrop&) = delete;
     ~ModalBackdrop() { reset(); }
     void reset() {
-        if (half_) SDL_DestroyTexture(half_);
-        if (blurred_) SDL_DestroyTexture(blurred_);
-        half_ = blurred_ = nullptr; w_ = h_ = 0; valid_ = false;
+        if(scratch_)SDL_DestroyTexture(scratch_);
+        if(blurred_)SDL_DestroyTexture(blurred_);
+        scratch_=blurred_=nullptr;w_=h_=0;valid_=false;
     }
-    bool capture(SDL_Renderer* renderer, SDL_Texture* source) {
-        valid_ = false;
+    bool capture(SDL_Renderer* renderer,SDL_Texture* source) {
+        valid_=false;
         float w=0,h=0;
-        if (!renderer || !source || !SDL_GetTextureSize(source,&w,&h) || w<1 || h<1) return false;
-        if (!half_ || !blurred_ || w_!=(int)w || h_!=(int)h) {
-            reset(); w_=(int)w; h_=(int)h;
-            half_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,
-                std::max(1,w_/4),std::max(1,h_/4));
-            blurred_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,
-                std::max(1,w_/16),std::max(1,h_/16));
-            if (!half_ || !blurred_) { reset(); return false; }
-            SDL_SetTextureScaleMode(half_,SDL_SCALEMODE_LINEAR);
+        if(!renderer||!source||!SDL_GetTextureSize(source,&w,&h)||w<1||h<1)return false;
+        if(!scratch_||!blurred_||w_!=(int)w||h_!=(int)h) {
+            reset();w_=(int)w;h_=(int)h;
+            const int bw=std::max(1,(w_+3)/4),bh=std::max(1,(h_+3)/4);
+            scratch_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,bw,bh);
+            blurred_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,bw,bh);
+            if(!scratch_||!blurred_){reset();return false;}
+            SDL_SetTextureScaleMode(scratch_,SDL_SCALEMODE_LINEAR);
             SDL_SetTextureScaleMode(blurred_,SDL_SCALEMODE_LINEAR);
-            SDL_SetTextureBlendMode(half_,SDL_BLENDMODE_NONE);
         }
         auto* oldTarget=SDL_GetRenderTarget(renderer);
-        const bool viewportSet=SDL_RenderViewportSet(renderer), clipped=SDL_RenderClipEnabled(renderer);
+        const bool viewportSet=SDL_RenderViewportSet(renderer),clipped=SDL_RenderClipEnabled(renderer);
         SDL_Rect viewport{},clip{};
-        SDL_GetRenderViewport(renderer,&viewport); SDL_GetRenderClipRect(renderer,&clip);
-        float sx=1,sy=1; SDL_GetRenderScale(renderer,&sx,&sy);
-        int logicalW=0,logicalH=0; SDL_RendererLogicalPresentation presentation{};
+        SDL_GetRenderViewport(renderer,&viewport);SDL_GetRenderClipRect(renderer,&clip);
+        float sx=1,sy=1;SDL_GetRenderScale(renderer,&sx,&sy);
+        int logicalW=0,logicalH=0;SDL_RendererLogicalPresentation presentation{};
         SDL_GetRenderLogicalPresentation(renderer,&logicalW,&logicalH,&presentation);
         SDL_ScaleMode oldScale=SDL_SCALEMODE_NEAREST;
         SDL_BlendMode oldBlend=SDL_BLENDMODE_NONE;
+        Uint8 oldAlpha=255;
         SDL_GetTextureScaleMode(source,&oldScale);
         SDL_GetTextureBlendMode(source,&oldBlend);
+        SDL_GetTextureAlphaMod(source,&oldAlpha);
         SDL_SetTextureScaleMode(source,SDL_SCALEMODE_LINEAR);
         SDL_SetTextureBlendMode(source,SDL_BLENDMODE_NONE);
-        // Select SDL3's floating-point overload explicitly: GameSupport.h adds
-        // SDL_Rect overloads that can also be visible in unity build units.
-        auto pass=[&](SDL_Texture* from,SDL_Texture* to) {
-            if (!SDL_SetRenderTarget(renderer,to)) return false;
-            SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
-            SDL_SetRenderScale(renderer,1,1);
-            SDL_SetRenderViewport(renderer,nullptr);
-            SDL_SetRenderClipRect(renderer,nullptr);
-            return SDL_RenderTexture(renderer,from,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
-        };
-        bool success=pass(source,half_) && pass(half_,blurred_);
-        bool restored=SDL_SetRenderTarget(renderer,oldTarget);
-        if (restored) {
+        SDL_SetTextureAlphaMod(source,255);
+        // Keep blur radius proportional to the shorter dimension. The two
+        // scratch targets are the same size, unlike the old 1/16-size mosaic.
+        const float step=std::max(2.0f,std::min(w,h)/180.0f);
+        const bool copied=target(renderer,blurred_) &&
+            SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
+        const bool success=copied && blendPass(renderer,blurred_,scratch_,true,step) &&
+            blendPass(renderer,scratch_,blurred_,false,step);
+        const bool restored=SDL_SetRenderTarget(renderer,oldTarget);
+        if(restored) {
             SDL_SetRenderLogicalPresentation(renderer,logicalW,logicalH,presentation);
             SDL_SetRenderScale(renderer,sx,sy);
             SDL_SetRenderViewport(renderer,viewportSet?&viewport:nullptr);
@@ -67,11 +109,12 @@ public:
         }
         SDL_SetTextureScaleMode(source,oldScale);
         SDL_SetTextureBlendMode(source,oldBlend);
-        valid_=success && restored;
+        SDL_SetTextureAlphaMod(source,oldAlpha);
+        valid_=success&&restored;
         return valid_;
     }
-    bool draw(SDL_Renderer* renderer, Uint8 opacity=255) {
-        if (!valid_ || !blurred_) return false;
+    bool draw(SDL_Renderer* renderer,Uint8 opacity=255) {
+        if(!valid_||!blurred_)return false;
         SDL_SetTextureBlendMode(blurred_,opacity==255?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND);
         SDL_SetTextureAlphaMod(blurred_,opacity);
         const bool ok=SDL_RenderTexture(renderer,blurred_,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));

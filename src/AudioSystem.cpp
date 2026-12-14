@@ -905,16 +905,10 @@ void AudioSystem::pumpEventSfx() {
     if (!audio->gameplayAssetsReady()) return;
     audio->finishGameplayAssetLoading();
     const unsigned events = SoundEvents::take();
-    static Uint64 lastClick = 0;
+
     for (unsigned i=0; i<SoundEvents::paths.size(); ++i) {
         if (!(events & (1u<<i))) continue;
-        // A pointer press and the resulting activation may be reported in
-        // consecutive UI frames. Play that click once.
-        if (i == static_cast<unsigned>(SoundEvents::Event::Click)) {
-            const auto now=SDL_GetTicksNS();
-            if (lastClick && now-lastClick < 75000000) continue;
-            lastClick=now;
-        }
+
 #if defined(__ANDROID__)
         if (audio->impl_->usingJavaBackend) { AndroidAudioBridge::playEventSfx(static_cast<int>(i)); continue; }
 #endif
