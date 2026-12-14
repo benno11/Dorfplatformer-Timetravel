@@ -131,6 +131,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             errOut = "Game server URL is missing.";
             return false;
         }
+        if (!authenticatorCode.empty() && serverBase.rfind("https://",0)!=0) {
+            errOut = "Authenticator sign-in requires an HTTPS game server.";
+            return false;
+        }
 #if defined(__ANDROID__)
         {
             JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
