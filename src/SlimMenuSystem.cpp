@@ -1,5 +1,6 @@
 #include "FrameRateCaps.h"
 #include "LevelListPagination.h"
+#include "LevelCatalogIndex.h"
 #include "SliderTexture.h"
 #include "Platform.h"
 #include "AndroidRetirement.h"
@@ -28,6 +29,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <iterator>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -122,6 +125,25 @@ struct OnlineLevelPage {
     bool maintenance = false;
 };
 
+// Public, build-compatible metadata only; level contents are still downloaded on demand.
+struct OnlineLevelCatalog {
+    std::vector<SlimLevelEntry> levels;
+    LevelCatalogIndex::Index index;
+    bool maintenance = false;
+};
+
+// Only the UI thread reads or publishes this immutable snapshot. The worker
+// builds its own catalog before handing it over through the future.
+struct OnlineCatalogCache {
+    std::string server;
+    std::shared_ptr<const OnlineLevelCatalog> catalog;
+    std::chrono::steady_clock::time_point expires{};
+};
+OnlineCatalogCache& onlineCatalogCache() {
+    static OnlineCatalogCache cache;
+    return cache;
+}
+
 struct CharacterFileDialog {
     enum class Operation { TextureImport, HairImport, CharacterImport, CharacterExport };
     Operation operation = Operation::TextureImport;
@@ -169,8 +191,12 @@ struct SlimRuntime {
     std::unordered_map<std::string, std::string> scriptSources;
     std::vector<SlimLevelEntry> localLevels, onlineLevels;
     bool localLevelsLoaded = false, onlineLevelsLoaded = false;
-    std::future<OnlineLevelPage> onlineLevelsRequest;
+    std::future<std::shared_ptr<const OnlineLevelCatalog>> onlineLevelsRequest;
+    std::shared_ptr<const OnlineLevelCatalog> onlineCatalog;
     std::string onlineLevelsKey, pendingOnlineLevelsKey;
+    std::string indexedQuery, indexedAuthor, indexedFilter;
+    std::vector<std::size_t> onlineMatches;
+    bool onlineMatchesValid = false;
     int onlinePageCount = 1, onlineTotal = 0;
     std::future<bool> accountRoleRequest;
     std::string accountRoleKey, pendingAccountRoleKey;
@@ -208,7 +234,7 @@ bool menuNetworkBusy(const SlimRuntime& runtime) {
     auto pending = [](const auto& request) {
         return request.valid() && request.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready;
     };
-    if (pending(runtime.onlineLevelsRequest) || pending(runtime.accountRoleRequest)) return true;
+    if (pending(runtime.accountRoleRequest)) return true;
     return std::any_of(runtime.pendingGets.begin(), runtime.pendingGets.end(),
         [&](const SlimRuntime::PendingGet& request) { return pending(request.response); });
 }
@@ -888,7 +914,7 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, int p
     OnlineLevelPage result;
     if (!ctx.levelServerUrl || ctx.levelServerUrl->empty()) return result;
     const std::string rootText = ReadTextFile(makeApiUrl(ctx, "/levels.json?metadata=true&page=" +
-        std::to_string(page) + "&page_size=" + std::to_string(LevelListPagination::clamp(pageSize)) + "&filter=" + filter +
+        std::to_string(page) + "&page_size=" + std::to_string(std::clamp(pageSize, 1, 100)) + "&filter=" + filter +
         "&q=" + urlEncodePathSegment(query) + "&author=" + urlEncodePathSegment(author)));
     const auto response = nlohmann::json::parse(rootText);
     const auto& j = response.at("levels");
@@ -933,44 +959,105 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, int p
     return result;
 }
 
-std::string onlinePageKey(const SlimRuntime& runtime, const SlimMenuContext& ctx) {
-    const auto page = runtime.vars.find("online_level_page");
-    const auto filter = runtime.vars.find("online_level_filter");
-    const auto query = runtime.vars.find("online_level_query");
-    const auto author = runtime.vars.find("online_level_author");
-    return (ctx.levelServerUrl ? *ctx.levelServerUrl : std::string()) + "\n" +
-        (page == runtime.vars.end() ? "0" : page->second) + "\n" +
-        std::to_string(configuredLevelPageSize(ctx)) + "\n" +
-        (filter == runtime.vars.end() ? "all" : filter->second) + "\n" +
-        (query == runtime.vars.end() ? "" : query->second) + "\n" +
-        (author == runtime.vars.end() ? "" : author->second);
+std::string onlineCatalogKey(const SlimMenuContext& ctx) {
+    return ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+}
+
+std::shared_ptr<const OnlineLevelCatalog> loadOnlineCatalog(std::string base) {
+    SlimMenuContext snapshot;
+    snapshot.levelServerUrl = &base;
+    constexpr int batchSize = 100;
+    auto first = loadOnlineSlimLevels(snapshot, 0, batchSize, "all", "", "");
+    auto catalog = std::make_shared<OnlineLevelCatalog>();
+    const int pageCount = first.pageCount;
+    const int total = first.total;
+    if (first.page != 0 || first.levels.size() > static_cast<std::size_t>(total) ||
+        pageCount > std::max(1, total))
+        throw std::runtime_error("Invalid level catalog pagination");
+    catalog->maintenance = first.maintenance;
+    catalog->levels = std::move(first.levels);
+    for (int page = 1; page < pageCount; ++page) {
+        auto next = loadOnlineSlimLevels(snapshot, page, batchSize, "all", "", "");
+        if (next.page != page || next.pageCount != pageCount || next.total != total ||
+            next.maintenance != catalog->maintenance)
+            throw std::runtime_error("Level catalog changed during refresh");
+        catalog->levels.insert(catalog->levels.end(), std::make_move_iterator(next.levels.begin()),
+                               std::make_move_iterator(next.levels.end()));
+    }
+    std::sort(catalog->levels.begin(), catalog->levels.end(),
+              [](const SlimLevelEntry& a, const SlimLevelEntry& b) { return a.label < b.label; });
+    if (catalog->levels.size() != static_cast<std::size_t>(total) ||
+        std::adjacent_find(catalog->levels.begin(), catalog->levels.end(),
+            [](const SlimLevelEntry& a, const SlimLevelEntry& b) { return a.label == b.label; }) != catalog->levels.end())
+        throw std::runtime_error("Incomplete level catalog; refresh to retry");
+    for (const auto& level : catalog->levels)
+        catalog->index.add(level.label, level.displayName, level.owner, level.difficulty);
+    return catalog;
+}
+
+void invalidateOnlineCatalog(SlimRuntime& runtime) {
+    runtime.onlineLevelsLoaded = false;
+    auto& cache = onlineCatalogCache();
+    if (cache.server == runtime.onlineLevelsKey) cache.expires = {};
+}
+
+void updateOnlineCatalogPage(SlimRuntime& runtime, const SlimMenuContext& ctx) {
+    const auto& query = runtime.vars["online_level_query"];
+    const auto& author = runtime.vars["online_level_author"];
+    const auto& filter = runtime.vars["online_level_filter"];
+    const int size = configuredLevelPageSize(ctx);
+    if (!runtime.onlineMatchesValid || query != runtime.indexedQuery ||
+        author != runtime.indexedAuthor || filter != runtime.indexedFilter) {
+        runtime.indexedQuery = query;
+        runtime.indexedAuthor = author;
+        runtime.indexedFilter = filter;
+        runtime.onlineMatches = runtime.onlineCatalog ?
+            runtime.onlineCatalog->index.find(query, author, filter) : std::vector<std::size_t>{};
+        runtime.onlineMatchesValid = true;
+    }
+    runtime.onlineTotal = static_cast<int>(runtime.onlineMatches.size());
+    runtime.onlinePageCount = static_cast<int>(LevelListPagination::pageCount(runtime.onlineMatches.size(), size));
+    auto& pageValue = runtime.vars["online_level_page"];
+    const int page = std::clamp(std::atoi(pageValue.c_str()), 0, runtime.onlinePageCount - 1);
+    pageValue = std::to_string(page);
+    const auto first = static_cast<std::size_t>(page) * static_cast<std::size_t>(size);
+    const auto last = std::min(runtime.onlineMatches.size(), first + static_cast<std::size_t>(size));
+    runtime.onlineLevels.clear();
+    runtime.onlineLevels.reserve(last - first);
+    for (auto i = first; i < last; ++i)
+        runtime.onlineLevels.push_back(runtime.onlineCatalog->levels[runtime.onlineMatches[i]]);
 }
 
 const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (online) {
         if (!runtime.vars.count("online_level_page")) runtime.vars["online_level_page"] = "0";
         if (!runtime.vars.count("online_level_filter")) runtime.vars["online_level_filter"] = "all";
-        const std::string key = onlinePageKey(runtime, ctx);
+        const std::string key = onlineCatalogKey(ctx);
+        auto& cache = onlineCatalogCache();
         if (runtime.onlineLevelsKey != key) {
             runtime.onlineLevelsKey = key;
             runtime.onlineLevelsLoaded = false;
+            runtime.onlineCatalog.reset();
+            runtime.onlineMatchesValid = false;
             runtime.onlineLevels.clear();
+            if (cache.server == key && cache.catalog) {
+                runtime.onlineCatalog = cache.catalog;
+                runtime.onlineLevelsLoaded = std::chrono::steady_clock::now() < cache.expires;
+                runtime.vars["online_level_status"] = cache.catalog->maintenance ?
+                    "Main server under maintenance. Published levels are read-only." : "";
+            }
         }
-        if (!runtime.onlineLevelsLoaded && !runtime.onlineLevelsRequest.valid()) {
-            std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
-            const int page = std::max(0, std::atoi(runtime.vars["online_level_page"].c_str()));
-            const std::string filter = runtime.vars.count("online_level_filter") ? runtime.vars["online_level_filter"] : "all";
+        if (!key.empty() && !runtime.onlineLevelsLoaded && !runtime.onlineLevelsRequest.valid()) {
             runtime.pendingOnlineLevelsKey = key;
-            runtime.vars["online_level_status"].clear();
-            const std::string query = runtime.vars["online_level_query"];
-            const std::string author = runtime.vars["online_level_author"];
-            const int pageSize = configuredLevelPageSize(ctx);
-            runtime.onlineLevelsRequest = SubmitNetworkOperation([base, page, pageSize, filter, query, author]() mutable {
-                SlimMenuContext snapshot;
-                snapshot.levelServerUrl = &base;
-                return loadOnlineSlimLevels(snapshot, page, pageSize, filter, query, author);
-            });
+            runtime.vars["online_level_status"] = runtime.onlineCatalog ?
+                "Refreshing cached levels..." : "";
+            runtime.onlineLevelsRequest = SubmitNetworkOperation([base = key] { return loadOnlineCatalog(base); });
         }
+        if (key.empty()) {
+            runtime.vars["online_level_status"] = "No level server configured.";
+            runtime.onlineLevelsLoaded = true;
+        }
+        updateOnlineCatalogPage(runtime, ctx);
         return runtime.onlineLevels;
     }
     if (!runtime.localLevelsLoaded) {
@@ -1479,6 +1566,11 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         const auto source=v.count("detail_source")?v["detail_source"]:"local";
         int index=v.count("detail_index")?std::atoi(v["detail_index"].c_str()):-1;
         const auto levels=filteredGeneratedLevels(source,runtime,ctx);
+        if(source=="online" && !v["detail_path"].empty()) {
+            const auto found=std::find_if(levels.begin(),levels.end(),[&](const SlimLevelEntry& level){return level.path==v["detail_path"];});
+            index=found==levels.end()?-1:static_cast<int>(found-levels.begin());
+            v["detail_index"]=std::to_string(index);
+        }
         if(source=="saved") {
             const auto found=std::find_if(levels.begin(),levels.end(),[&](const SlimLevelEntry& level){return level.path==v["saved_detail_path"];});
             index=found==levels.end()?-1:static_cast<int>(found-levels.begin());
@@ -2225,7 +2317,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "refresh_levels") {
-        if (arg == "online") runtime.onlineLevelsLoaded = false;
+        if (arg == "online") invalidateOnlineCatalog(runtime);
         else runtime.localLevelsLoaded = false;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2307,6 +2399,13 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
             runtime.vars["saved_detail_path"]=selected->path;
         }
         runtime.vars["detail_source"] = source;
+        runtime.vars["detail_path"].clear();
+        if (source == "online") {
+            const auto levels = filteredGeneratedLevels(source, runtime, ctx);
+            const int chosen = std::atoi(index.c_str());
+            if (chosen < 0 || chosen >= static_cast<int>(levels.size())) return SlimMenuExit::Continue;
+            runtime.vars["detail_path"] = levels[chosen].path;
+        }
         runtime.vars["detail_index"] = index;
         runtime.vars["level_detail_status"].clear();
         currentMenu = "leveldetail";
@@ -2423,7 +2522,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         std::string status;
         const bool ok = uploadLocalLevelToServer(LevelEntry{levels[index].label, levels[index].path, levels[index].difficulty}, status);
-        if (ok) runtime.onlineLevelsLoaded = false;
+        if (ok) invalidateOnlineCatalog(runtime);
         runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Uploaded." : "Upload failed.") : status;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2509,7 +2608,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         std::string status;
         const bool ok = putOnlineLevelVote(levels[index], vote, ctx, status);
-        if (ok) runtime.onlineLevelsLoaded = false;
+        if (ok) invalidateOnlineCatalog(runtime);
         runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Vote saved." : "Vote failed.") : status;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
@@ -2690,10 +2789,8 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
 struct SlimMenuSession {
     std::string menu;
     std::unordered_map<std::string, std::string> vars;
-    std::vector<SlimLevelEntry> localLevels, onlineLevels;
-    bool localLevelsLoaded = false, onlineLevelsLoaded = false;
-    std::string onlineLevelsKey;
-    int onlinePageCount = 1, onlineTotal = 0;
+    std::vector<SlimLevelEntry> localLevels;
+    bool localLevelsLoaded = false;
     int selected = 0;
     float scrollY = 0.0f;
 };
@@ -2741,12 +2838,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         viewedMenu = currentMenu;
         runtime.vars = ctx.session->vars;
         runtime.localLevels = ctx.session->localLevels;
-        runtime.onlineLevels = ctx.session->onlineLevels;
         runtime.localLevelsLoaded = ctx.session->localLevelsLoaded;
-        runtime.onlineLevelsLoaded = ctx.session->onlineLevelsLoaded;
-        runtime.onlineLevelsKey = ctx.session->onlineLevelsKey;
-        runtime.onlinePageCount = ctx.session->onlinePageCount;
-        runtime.onlineTotal = ctx.session->onlineTotal;
         selected = ctx.session->selected;
         runtime.scrollY = ctx.session->scrollY;
         ctx.session->menu.clear();
@@ -2900,22 +2992,25 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             bool reloadOnline = false;
             if (runtime.onlineLevelsRequest.valid() &&
                 runtime.onlineLevelsRequest.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
-                const bool current = runtime.pendingOnlineLevelsKey == onlinePageKey(runtime, ctx);
+                const bool current = runtime.pendingOnlineLevelsKey == onlineCatalogKey(ctx);
                 try {
-                    OnlineLevelPage result = runtime.onlineLevelsRequest.get();
+                    auto catalog = runtime.onlineLevelsRequest.get();
                     if (current) {
-                        runtime.onlineLevels = std::move(result.levels);
-                        runtime.onlinePageCount = result.pageCount;
-                        runtime.onlineTotal = result.total;
-                        runtime.vars["online_level_page"] = std::to_string(result.page);
-                        runtime.onlineLevelsKey = onlinePageKey(runtime, ctx);
-                        runtime.vars["online_level_status"] = result.maintenance ?
+                        auto& cache = onlineCatalogCache();
+                        cache.server = runtime.pendingOnlineLevelsKey;
+                        cache.catalog = catalog;
+                        cache.expires = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+                        runtime.onlineCatalog = std::move(catalog);
+                        runtime.onlineMatchesValid = false;
+                        runtime.vars["online_level_status"] = runtime.onlineCatalog->maintenance ?
                             "Main server under maintenance. Published levels are read-only." : "";
                     }
                 } catch (const std::exception& error) {
-                    SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Online menu load failed: %s", error.what());
-                    if (current) runtime.vars["online_level_status"] = "Could not load this page. Refresh to retry.";
+                    SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Online catalog load failed: %s", error.what());
+                    if (current) runtime.vars["online_level_status"] = runtime.onlineCatalog ?
+                        "Refresh failed. Showing cached levels." : "Could not load levels. Refresh to retry.";
                 }
+                // Failed requests do not discard the last complete snapshot or loop.
                 runtime.onlineLevelsLoaded = current;
                 reloadOnline = true;
             }
@@ -3041,7 +3136,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Rating updated." : "Rate failed.") : status;
                     if (ok) {
                         runtime.difficultyPopupOpen = false;
-                        runtime.onlineLevelsLoaded = false;
+                        invalidateOnlineCatalog(runtime);
                         runtime.vars["__reload_menu"] = "1";
                     } else {
                         runtime.difficultyStatus = "Could not save. Try again.";
@@ -3054,6 +3149,13 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     *ctx.running = false;
                     return SlimMenuExit::Quit;
                 }
+#if !PLATFORMER_MOBILE
+                // Global menu shortcut, before rebinding, text fields and modal input.
+                if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_F11) {
+                    if (!e.key.repeat && ctx.applyFullscreen) (void)toggleBool("fullscreen", ctx);
+                    continue;
+                }
+#endif
                 if (SDL_GetTicks() < inputBlockUntilTicks &&
                     (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP ||
                      e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
@@ -3392,12 +3494,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                             ctx.session->menu = currentMenu;
                             ctx.session->vars = runtime.vars;
                             ctx.session->localLevels = runtime.localLevels;
-                            ctx.session->onlineLevels = runtime.onlineLevels;
                             ctx.session->localLevelsLoaded = runtime.localLevelsLoaded;
-                            ctx.session->onlineLevelsLoaded = runtime.onlineLevelsLoaded;
-                            ctx.session->onlineLevelsKey = runtime.onlineLevelsKey;
-                            ctx.session->onlinePageCount = runtime.onlinePageCount;
-                            ctx.session->onlineTotal = runtime.onlineTotal;
                             ctx.session->selected = selected;
                             ctx.session->scrollY = runtime.scrollY;
                         }
