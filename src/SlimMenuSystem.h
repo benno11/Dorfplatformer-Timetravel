@@ -64,6 +64,7 @@ struct SlimMenuContext {
     int* sfxVolume = nullptr;
     int* uiScalePercent = nullptr;
     int* uiEdgePadding = nullptr;
+    int* levelListPageSize = nullptr;
     int* activeSaveSlotIndex = nullptr;
     bool* extraSettings = nullptr;
     int extraSettingsCount = 0;
