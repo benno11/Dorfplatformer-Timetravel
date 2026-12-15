@@ -69,14 +69,19 @@ channel or stable release is modified by this workflow.
 In Actions, select **Cleanup draft releases and nightly builds**, then **Run
 workflow** on main. Leave apply unchecked for a read-only preview. The log lists
 release IDs, tags and total asset size. After reviewing it, run again with apply
-checked to delete eligible releases. The default retention window is 48 hours
-since the most recent asset upload or release creation; the minimum is 24 hours.
+checked to delete eligible releases. The default retention window is six hours
+since the most recent asset upload or release creation; the minimum is six hours.
 
 Actual drafts (including duplicate draft tags) and old unreferenced
-`build-<run>-<attempt>-<target>-<edition>` prereleases are eligible. Published
-release candidates and stable releases, floating channel releases, historical
-weekly pins, SideStore releases, and packages referenced by their manifests,
+`build-<run>-<attempt>-<target>-<edition>` platform prereleases and legacy
+`sidestore-build-<id>` iOS mirrors are eligible. Published release candidates
+and stable releases, floating channel releases, historical weekly pins,
+SideStore selection releases, and packages referenced by their manifests,
 the stable API, live SideStore sources or the scheduled release plan are kept.
+Enable `include_old_snapshots` to also consider dated platform snapshots from
+earlier weeks and their otherwise unreferenced packages. This is off by default
+because those historical snapshots are normally retained. The current weekly
+snapshot and all known referenced releases remain protected.
 The script refuses to apply if release publishers are active, a required
 reference source cannot be read, or the deletion plan changes. Only release
 objects and their assets are removed; Git tags, branches, Actions artifacts and

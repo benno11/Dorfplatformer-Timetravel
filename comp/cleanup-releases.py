@@ -11,6 +11,9 @@ from urllib.request import Request, urlopen
 
 REPO = "benno11/Dorfplatformer-Timetravel"
 UTC = dt.timezone.utc
+DEFAULT_MIN_AGE_HOURS = 6
+SIDESTORE_BUILD = re.compile(r"sidestore-build-\d+")
+PLATFORM_SNAPSHOT = re.compile(r"prerelease-(\d{4}-\d{2}-\d{2})-(?:windows-x(?:64|86)|linux-x64|android-universal|ios-arm64)-(?:full|lite)")
 BUILD = re.compile(r"build-\d+-\d+-(?:windows-x(?:64|86)|linux-x64|android-universal|ios-arm64)-(?:full|lite)")
 PROTECTED_PREFIX = ("stable-", "prerelease-", "nightly-", "sidestore-")
 PUBLISHERS = {"Build Game", "Weekly prerelease snapshot", "Update prerelease",
@@ -44,8 +47,17 @@ def last_change(release):
     return max(timestamp(value) for value in dates)
 
 
-def candidate(release):
+def candidate(release, *, include_old_snapshots=False, now=None):
     tag = release["tag_name"].lower()
+    # Legacy SideStore mirrors are generated platform builds, not channel pins.
+    if SIDESTORE_BUILD.fullmatch(tag):
+        return release["draft"] or release["prerelease"]
+    snapshot = PLATFORM_SNAPSHOT.fullmatch(tag)
+    if snapshot and include_old_snapshots:
+        today = (now or dt.datetime.now(UTC)).date()
+        weekly_boundary = today - dt.timedelta(days=(today.weekday() - 1) % 7)
+        # Keep this week's snapshot, even if it is more than six hours old.
+        return dt.date.fromisoformat(snapshot[1]) < weekly_boundary and (release["draft"] or release["prerelease"])
     if tag.startswith(PROTECTED_PREFIX):
         return False
     # Published draft-main-N releases are real releases, not drafts.
@@ -60,6 +72,9 @@ def references(value):
             if key == "run_number" and type(item) is int and item > 0:
                 # Legacy SideStore selection.json uses the workflow run number.
                 yield f"draft-main-{item}"
+                yield f"sidestore-build-{item}"
+            if key == "build_id" and type(item) is int and item > 0:
+                yield f"sidestore-build-{item}"
             yield from references(item)
     elif isinstance(value, list):
         for item in value:
@@ -69,7 +84,7 @@ def references(value):
         pattern = rf"https://github\.com/{re.escape(REPO)}/releases/(?:download|tag)/([^/\s?#\"'<>]+)"
         for match in re.finditer(pattern, decoded, re.IGNORECASE):
             yield match[1].lower().rstrip(").,;")
-        for match in re.finditer(r"\b(?:draft-main-\d+|build-\d+-\d+-(?:windows-x(?:64|86)|linux-x64|android-universal|ios-arm64)-(?:full|lite))\b", decoded, re.IGNORECASE):
+        for match in re.finditer(r"\b(?:draft-main-\d+|sidestore-build-\d+|build-\d+-\d+-(?:windows-x(?:64|86)|linux-x64|android-universal|ios-arm64)-(?:full|lite))\b", decoded, re.IGNORECASE):
             yield match[0].lower()
 
 
@@ -78,9 +93,10 @@ def read_asset(asset):
                          "-H", "Accept: application/octet-stream"))
 
 
-def plan(releases, external_documents, now, min_age_hours):
+def plan(releases, external_documents, now, min_age_hours=DEFAULT_MIN_AGE_HOURS, *, include_old_snapshots=False):
     cutoff = now - dt.timedelta(hours=min_age_hours)
-    eligible = {r["id"]: r for r in releases if candidate(r) and last_change(r) <= cutoff}
+    eligible = {r["id"]: r for r in releases
+                if candidate(r, include_old_snapshots=include_old_snapshots, now=now) and last_change(r) <= cutoff}
     by_tag = {}
     for r in releases:
         by_tag.setdefault(r["tag_name"].lower(), []).append(r)
@@ -152,14 +168,16 @@ def fingerprint(r):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Actually delete eligible releases")
-    parser.add_argument("--min-age-hours", type=int, default=48)
+    parser.add_argument("--min-age-hours", type=int, default=DEFAULT_MIN_AGE_HOURS)
+    parser.add_argument("--include-old-snapshots", action="store_true", help="Also consider previous weeks' platform snapshot releases")
     args = parser.parse_args()
-    if args.min_age_hours < 24:
-        parser.error("Use a minimum age of at least 24 hours.")
+    if args.min_age_hours < 6:
+        parser.error("Use a minimum age of at least 6 hours.")
     if args.apply:
         assert_idle()
     releases = [r for page in pages(f"repos/{REPO}/releases?per_page=100") for r in page]
-    selected = plan(releases, external_references(), dt.datetime.now(UTC), args.min_age_hours)
+    selected = plan(releases, external_references(), dt.datetime.now(UTC), args.min_age_hours,
+                    include_old_snapshots=args.include_old_snapshots)
     size = sum(a["size"] for r in selected for a in r.get("assets", []))
     print(f"{'DELETE' if args.apply else 'DRY RUN'}: {len(selected)} releases, {size / 1024**3:.2f} GiB of assets")
     for r in selected:
@@ -171,7 +189,8 @@ def main():
     # Revalidate the entire release inventory and reference sources before
     # deleting anything. Abort if a publisher or operator changed the set.
     current = [r for page in pages(f"repos/{REPO}/releases?per_page=100") for r in page]
-    current_plan = plan(current, external_references(), dt.datetime.now(UTC), args.min_age_hours)
+    current_plan = plan(current, external_references(), dt.datetime.now(UTC), args.min_age_hours,
+                        include_old_snapshots=args.include_old_snapshots)
     fresh = {r["id"]: fingerprint(r) for r in current_plan}
     if any(fresh.get(r["id"]) != fingerprint(r) for r in selected):
         raise RuntimeError("Release or reference inventory changed; run cleanup again.")

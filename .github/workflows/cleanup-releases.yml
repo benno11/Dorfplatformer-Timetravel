@@ -9,9 +9,13 @@ on:
         type: boolean
         default: false
       min_age_hours:
-        description: Minimum age since last package upload (at least 24 hours)
+        description: Minimum age since last package upload (at least 6 hours)
         type: number
-        default: 48
+        default: 6
+      include_old_snapshots:
+        description: Also remove unreferenced platform snapshots from earlier weeks
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -38,7 +42,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MIN_AGE: ${{ inputs.min_age_hours }}
-        run: python3 comp/cleanup-releases.py --min-age-hours "$MIN_AGE"
+          OLD_SNAPSHOTS: ${{ inputs.include_old_snapshots }}
+        run: |
+          args=(--min-age-hours "$MIN_AGE")
+          if [[ "$OLD_SNAPSHOTS" == true ]]; then args+=(--include-old-snapshots); fi
+          python3 comp/cleanup-releases.py "${args[@]}"
   cleanup:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.apply
     needs: test
@@ -52,4 +60,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MIN_AGE: ${{ inputs.min_age_hours }}
-        run: python3 comp/cleanup-releases.py --apply --min-age-hours "$MIN_AGE"
+          OLD_SNAPSHOTS: ${{ inputs.include_old_snapshots }}
+        run: |
+          args=(--apply --min-age-hours "$MIN_AGE")
+          if [[ "$OLD_SNAPSHOTS" == true ]]; then args+=(--include-old-snapshots); fi
+          python3 comp/cleanup-releases.py "${args[@]}"
