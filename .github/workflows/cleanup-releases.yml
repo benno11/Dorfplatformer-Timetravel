@@ -1,0 +1,49 @@
+name: Cleanup draft releases and nightly builds
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Permanently delete eligible releases (unchecked = dry run)
+        type: boolean
+        default: false
+      min_age_hours:
+        description: Minimum age since last package upload (at least 24 hours)
+        type: number
+        default: 48
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: weekly-prerelease
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s comp -p test_cleanup_releases.py -v
+  preview:
+    if: github.ref == 'refs/heads/main' && !inputs.apply
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preview obsolete releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_AGE: ${{ inputs.min_age_hours }}
+        run: python3 comp/cleanup-releases.py --min-age-hours "$MIN_AGE"
+  cleanup:
+    if: github.ref == 'refs/heads/main' && inputs.apply
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Revalidate and delete obsolete releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_AGE: ${{ inputs.min_age_hours }}
+        run: python3 comp/cleanup-releases.py --apply --min-age-hours "$MIN_AGE"
