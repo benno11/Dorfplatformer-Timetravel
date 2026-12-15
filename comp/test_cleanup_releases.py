@@ -65,8 +65,37 @@ class CleanupTest(unittest.TestCase):
     def test_nightly_pattern_is_strict(self):
         self.assertFalse(c.candidate(release(1, "build-1-1-custom-full")))
         self.assertFalse(c.candidate(release(2, "build-1-1-ios-arm64-full", pre=False)))
-        self.assertFalse(c.candidate(release(3, "sidestore-build-499")))
+        self.assertTrue(c.candidate(release(3, "sidestore-build-499")))
+        self.assertFalse(c.candidate(release(5, "sidestore-build-499", pre=False)))
         self.assertFalse(c.candidate(release(4, "prerelease-ios-arm64-full", draft=True)))
+
+    def test_six_hour_cutoff(self):
+        self.assertEqual(c.DEFAULT_MIN_AGE_HOURS, 6)
+        releases = [release(1, "draft-main-1", draft=True, date="2026-12-14T18:00:00Z"),
+                    release(2, "build-2-1-ios-arm64-full", date="2026-12-14T18:00:01Z"),
+                    release(3, "sidestore-build-3", date="2026-12-14T17:59:59Z")]
+        self.assertEqual({r["id"] for r in c.plan(releases, [], NOW, c.DEFAULT_MIN_AGE_HOURS)}, {1, 3})
+
+    def test_legacy_ios_mirror_references(self):
+        a = dict(name="selection.json", id=21, updated_at=OLD)
+        releases = [release(1, "sidestore-build-497"),
+                    release(2, "sidestore-build-498"),
+                    release(3, "sidestore-build-499"),
+                    release(4, "sidestore-prerelease-2026-12-08", assets=[a])]
+        with patch.object(c, "read_asset", return_value={"run_number": 497, "build_id": 498}):
+            self.assertEqual([r["id"] for r in c.plan(releases, [], NOW, 6)], [3])
+
+    def test_optional_old_platform_snapshots(self):
+        a = dict(name="update-manifest.json", id=31, updated_at=OLD)
+        releases = [release(1, "prerelease-2026-12-08-windows-x64-full", assets=[a]),
+                    release(2, "build-500-1-windows-x64-full"),
+                    release(3, "prerelease-2026-12-15-windows-x64-full"),
+                    release(4, "prerelease-windows-x64-full"),
+                    release(5, "nightly-windows-x64-full")]
+        with patch.object(c, "read_asset", return_value={"source_release": "build-500-1-windows-x64-full"}):
+            self.assertEqual(c.plan(releases, [], NOW, 6), [])
+            self.assertEqual({r["id"] for r in c.plan(releases, [], NOW, 6, include_old_snapshots=True)}, {1, 2})
+            self.assertEqual(c.plan(releases, [{"source_release":"prerelease-2026-12-08-windows-x64-full"}], NOW, 6, include_old_snapshots=True), [])
 
 if __name__ == "__main__":
     unittest.main()
