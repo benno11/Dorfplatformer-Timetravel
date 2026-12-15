@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Remove old unreferenced drafts and nightly package releases; never delete tags."""
 import argparse
-import base64
 import datetime as dt
 import json
 from pathlib import Path
@@ -124,8 +123,7 @@ def public_json(url):
 def external_references():
     # If any reference source cannot be read, abort rather than risk breaking
     # installations. Include both the API repository and its deployed version.
-    api_file = api("repos/Benno111/Dorfplatformer-API/contents/update-manifest.json")
-    documents = [json.loads(base64.b64decode(api_file["content"]))]
+    documents = [public_json("https://raw.githubusercontent.com/Benno111/Dorfplatformer-API/main/update-manifest.json")]
     documents.append(public_json("https://benno111.github.io/Dorfplatformer-API/update-manifest.json"))
     for path in ("source.json", "nightly/source.json", "prerelease/source.json"):
         documents.append(public_json(f"https://benno11.github.io/Dorfplatformer-Timetravel/{path}"))
