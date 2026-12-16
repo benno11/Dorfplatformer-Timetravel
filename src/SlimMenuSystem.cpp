@@ -802,7 +802,7 @@ std::string accountLookupBody(const SlimMenuContext& ctx) {
             return size * nmemb;
         });
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
-    const CURLcode rc = PerformNetworkRequest(curl);
+    const CURLcode rc = PerformNetworkRequest(curl, &respBody);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(headers);
@@ -1262,7 +1262,7 @@ bool putOnlineLevelDifficulty(const SlimLevelEntry& level, int difficulty, const
             return size * nmemb;
         });
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
-    const CURLcode rc = PerformNetworkRequest(curl);
+    const CURLcode rc = PerformNetworkRequest(curl, &respBody);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(headers);
@@ -1359,7 +1359,7 @@ bool putOnlineLevelVote(const SlimLevelEntry& level, const std::string& vote, co
             return size * nmemb;
         });
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
-    const CURLcode rc = PerformNetworkRequest(curl);
+    const CURLcode rc = PerformNetworkRequest(curl, &respBody);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(headers);
@@ -1456,7 +1456,7 @@ bool putServerUpdateTrigger(const SlimMenuContext& ctx, std::string& status) {
             return size * nmemb;
         });
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
-    const CURLcode rc = PerformNetworkRequest(curl);
+    const CURLcode rc = PerformNetworkRequest(curl, &respBody);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(headers);

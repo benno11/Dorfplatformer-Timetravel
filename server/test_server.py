@@ -431,6 +431,24 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/releases/private.txt")[0], 404)
         self.assertEqual(self.request("GET", "/releases/../setup.exe")[0], 404)
 
+    def test_client_version_policy_returns_distinct_codes(self):
+        with self.server.store.connect() as db:
+            db.execute("UPDATE client_version_policy SET minimum_build=500,reason='Update for compatibility' WHERE id=1")
+            db.execute("INSERT INTO blocked_versions VALUES('499','Test blacklist reason',1)")
+        for path in ("/api.json", "/levels.json", "/api/discover", "/api/profile", "/api/profiles/player", "/api/server/update"):
+            with self.subTest(path=path):
+                status, result = self.request("GET", path, headers={"User-Agent": "DF-New/3.0.0 (build/498)"})
+                self.assertEqual(status, 426)
+                self.assertEqual(result["error"]["code"], "client_update_required")
+                self.assertEqual(result["error"]["minimum_build"], 500)
+                self.assertIn("Update for compatibility", result["error"]["message"])
+                status, result = self.request("GET", path, headers={"User-Agent": "DF-New/3.0.0 (build/499)"})
+                self.assertEqual(status, 426)
+                self.assertEqual(result["error"]["code"], "client_version_blacklisted")
+                self.assertIn("Test blacklist reason", result["error"]["message"])
+        self.assertEqual(self.request("GET", "/api.json", headers={"User-Agent": "DF-New/3.0.0 (build/500)"})[0], 200)
+        self.assertEqual(self.request("GET", "/api.json", headers={"User-Agent": "Mozilla/5.0"})[0], 200)
+
     def test_updates_remain_available_to_blocked_and_legacy_clients(self):
         with self.server.store.connect() as db:
             db.execute("UPDATE client_version_policy SET minimum_build=239 WHERE id=1")

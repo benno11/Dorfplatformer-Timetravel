@@ -212,7 +212,7 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
                              return bytes;
                          });
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
-        const CURLcode rc = PerformNetworkRequest(curl);
+        const CURLcode rc = PerformNetworkRequest(curl, updateManifest ? nullptr : &body);
         long code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
         double totalSecs = 0.0;
@@ -221,7 +221,7 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         if (authHeaders) curl_slist_free_all(authHeaders);
         const auto t1 = std::chrono::steady_clock::now();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-        if (rc == CURLE_ABORTED_BY_CALLBACK) return {};
+        if (rc == CURLE_ABORTED_BY_CALLBACK || code == 426) return {};
         if (rc != CURLE_OK || code < 200 || code >= 300) {
             SDL_Log("NET: fail GET %s code=%ld curl=%d elapsed_ms=%lld curl_total=%.3fs",
                     resolved.c_str(), code, (int)rc, (long long)ms, totalSecs);
@@ -466,9 +466,16 @@ void RevokeLevelServerSession() {
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "{}");
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    std::string respBody;
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
-        +[](char*, size_t size, size_t count, void*) -> size_t { return size * count; });
-    (void)PerformNetworkRequest(curl);
+        +[](char* ptr, size_t size, size_t count, void* data) -> size_t {
+            auto& out = *static_cast<std::string*>(data);
+            const size_t bytes = size * count;
+            if (bytes <= 64 * 1024 - out.size()) out.append(ptr, bytes);
+            return bytes;
+        });
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
+    (void)PerformNetworkRequest(curl, &respBody);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
 #endif

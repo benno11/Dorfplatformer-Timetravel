@@ -96,7 +96,7 @@ public:
         // Never widen the tap spacing: skipping texels makes high-contrast
         // text and borders appear as detached ghost copies. Repeated contiguous
         // passes grow a dense Gaussian-like kernel instead.
-        const int passes=std::clamp(int(std::ceil(std::min(w,h)/180.0f)),4,8);
+        const int passes=std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
         bool success=target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         for(int pass=0;pass<passes && success;++pass) {

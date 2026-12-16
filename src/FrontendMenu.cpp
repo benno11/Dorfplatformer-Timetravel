@@ -241,7 +241,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 return size * nmemb;
             });
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
-        const CURLcode rc = PerformNetworkRequest(curl);
+        const CURLcode rc = PerformNetworkRequest(curl, &respBody);
         long code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
         curl_slist_free_all(headers);
