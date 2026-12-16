@@ -47,8 +47,9 @@ def numeric_version_id(value):
 
 
 class ApiError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, code=None, **details):
         self.status, self.message = status, message
+        self.code, self.details = code, details
 
 
 def password_hash(password, salt):
@@ -181,10 +182,13 @@ class Store:
         with self.connect() as db:
             policy = db.execute("SELECT minimum_build,reason FROM client_version_policy WHERE id=1").fetchone()
             block = db.execute("SELECT reason FROM blocked_versions WHERE version_id=?", (version,)).fetchone()
-        if policy["minimum_build"] > 0 and (build is None or build < policy["minimum_build"]):
-            raise ApiError(426, f"Minimum supported build is {policy['minimum_build']}. " + policy["reason"])
+        # An explicit block takes precedence over the generic minimum build floor.
         if block:
-            raise ApiError(426, "This client version is blocked. Please update the game. Reason: " + block["reason"])
+            raise ApiError(426, "This client version is blocked. Please update the game. Reason: " + block["reason"],
+                           code="client_version_blacklisted")
+        if policy["minimum_build"] > 0 and (build is None or build < policy["minimum_build"]):
+            raise ApiError(426, f"Minimum supported build is {policy['minimum_build']}. " + policy["reason"],
+                           code="client_update_required", minimum_build=policy["minimum_build"])
 
     @contextmanager
     def connect(self):
@@ -946,7 +950,7 @@ class Handler(BaseHTTPRequestHandler):
                     while chunk := stream.read(65536):
                         self.wfile.write(chunk)
                 return
-            if path == "/api.json" or path.startswith("/api/auth/") or path.startswith("/levels"):
+            if path == "/api.json" or path.startswith("/api/") or path.startswith("/levels"):
                 self.server.store.check_client_version(self.headers.get("User-Agent", ""))
             token = self.headers.get("Authorization", "")
             token = token[7:] if token.startswith("Bearer ") else ""
@@ -1071,7 +1075,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             raise ApiError(404, "Not found.")
         except ApiError as error:
-            self.send(error.status, {"error": {"message": error.message}})
+            payload = {"message": error.message}
+            if error.code:
+                payload.update(code=error.code, **error.details)
+            self.send(error.status, {"error": payload})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             return
         except Exception:

@@ -1,9 +1,10 @@
 {
-  "version": "3.0.0 RC2",
+  "version": "3.0.0",
   "version_id": 499,
   "build_id_overrides": {
     "3.0.0 RC1": 498,
-    "3.0.0 RC2": 499
+    "3.0.0 RC2": 499,
+    "3.0.0": 499
   },
   "update_channel": "stable",
   "movement": {

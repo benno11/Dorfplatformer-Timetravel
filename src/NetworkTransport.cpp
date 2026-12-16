@@ -1,5 +1,6 @@
 #include "IosAppSleep.h"
 #include "NetworkTransport.h"
+#include "ClientVersionNotice.h"
 #include "AndroidRetirement.h"
 #include "NetworkTls.h"
 #include "SoundEvents.h"
@@ -7,6 +8,7 @@
 #include "TextRenderer.h"
 
 #include <algorithm>
+#include <memory>
 #include <nlohmann/json.hpp>
 #if defined(__ANDROID__)
 #include <SDL3/SDL_system.h>
@@ -59,6 +61,35 @@ void NetworkRuntime::setWindow(SDL_Window* win, SDL_Renderer* ren) {
 }
 void NetworkRuntime::shutdown() { executor.shutdown(); }
 NetworkRuntime* GetNetworkRuntime() { return currentRuntime; }
+
+void NetworkRuntime::showClientVersionNotice(const ClientVersionNotice::Notice& notice) {
+    auto& last = notice.kind == ClientVersionNotice::Kind::Blacklisted ? lastBlacklistNotice : lastUpdateNotice;
+    const std::string message = notice.message();
+    if (last == message) return; // Avoid repeated dialogs from retries/fallback requests.
+    last = message;
+    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, notice.title(), message.c_str(), window)) {
+        last.clear();
+        SDL_Log("Could not display client version notice: %s", SDL_GetError());
+    }
+}
+
+namespace {
+void reportClientVersionResponse(long status, const std::string& body) {
+    auto notice = ClientVersionNotice::fromResponse(status, body);
+    if (!notice) return;
+    if (SDL_IsMainThread()) {
+        if (auto* runtime = GetNetworkRuntime()) runtime->showClientVersionNotice(*notice);
+        return;
+    }
+    // Background HTTP operations must not open modal dialogs on their workers.
+    // Never wait on the main thread: it may be waiting for this request.
+    auto* pending = new ClientVersionNotice::Notice(std::move(*notice));
+    if (!SDL_RunOnMainThread(+[](void* data) {
+        std::unique_ptr<ClientVersionNotice::Notice> notice(static_cast<ClientVersionNotice::Notice*>(data));
+        if (auto* runtime = GetNetworkRuntime()) runtime->showClientVersionNotice(*notice);
+    }, pending, false)) delete pending;
+}
+}
 
 NetworkBusyScreen::NetworkBusyScreen(NetworkRuntime& owner) : runtime(owner), started(SDL_GetTicks()) {}
 NetworkBusyScreen::~NetworkBusyScreen() {
@@ -142,7 +173,7 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
 }
 
 #if defined(HAVE_CURL) && HAVE_CURL
-CURLcode PerformNetworkRequest(CURL* curl) {
+CURLcode PerformNetworkRequest(CURL* curl, const std::string* responseBody) {
     if(AndroidRetirement::active())return CURLE_ABORTED_BY_CALLBACK;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     const auto result = RunNetworkOperation([curl, cancelled] {
@@ -162,6 +193,8 @@ CURLcode PerformNetworkRequest(CURL* curl) {
     }, cancelled);
     long status = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    if (!cancelled->load() && result == CURLE_OK && responseBody)
+        reportClientVersionResponse(status, *responseBody);
     if (!cancelled->load() && (result != CURLE_OK || status >= 400)) {
         SDL_Log("NET: request failed: %s (curl=%d, HTTP=%ld)", curl_easy_strerror(result), (int)result, status);
         SoundEvents::emit(SoundEvents::Event::Error);
@@ -172,6 +205,28 @@ CURLcode PerformNetworkRequest(CURL* curl) {
 
 #if defined(__ANDROID__)
 namespace {
+// Called on the same worker as the Java HTTP request. Taking the stored
+// 426 body preserves the Java APIs' existing result and error semantics.
+std::string takeJavaVersionError(JNIEnv* env, jclass cls) {
+    const auto method = env->GetStaticMethodID(cls, "takeClientVersionError", "()Ljava/lang/String;");
+    if (!method || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return {};
+    }
+    auto value = static_cast<jstring>(env->CallStaticObjectMethod(cls, method));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return {};
+    }
+    if (!value) return {};
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    std::string body = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(value, chars);
+    env->DeleteLocalRef(value);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return body;
+}
+
 struct JavaNetworkArgs {
     JNIEnv* owner;
     jclass cls;
@@ -200,7 +255,8 @@ jobject PerformJavaNetworkObject(JNIEnv* env, jclass cls, jmethodID method,
     JavaNetworkArgs inputs(env, cls, strings, timeout);
     if (env->ExceptionCheck()) return nullptr;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
-    jobject global = RunNetworkOperation([&inputs, method]() -> jobject {
+    std::string versionError;
+    jobject global = RunNetworkOperation([&inputs, method, &versionError]() -> jobject {
         auto* worker = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
         if (!worker) return nullptr;
         jobject local = worker->CallStaticObjectMethodA(inputs.cls, method, inputs.args.data());
@@ -209,6 +265,7 @@ jobject PerformJavaNetworkObject(JNIEnv* env, jclass cls, jmethodID method,
             if (local) worker->DeleteLocalRef(local);
             return nullptr;
         }
+        versionError = takeJavaVersionError(worker, inputs.cls);
         jobject result = local ? worker->NewGlobalRef(local) : nullptr;
         if (worker->ExceptionCheck()) worker->ExceptionClear();
         if (local) worker->DeleteLocalRef(local);
@@ -217,6 +274,7 @@ jobject PerformJavaNetworkObject(JNIEnv* env, jclass cls, jmethodID method,
     jobject result = global && !cancelled->load() ? env->NewLocalRef(global) : nullptr;
     if (global) env->DeleteGlobalRef(global);
     if (!cancelled->load()) {
+        reportClientVersionResponse(426, versionError);
         bool failed = !result;
         if (result) {
             auto text = static_cast<jstring>(result);
@@ -243,7 +301,8 @@ jint PerformJavaNetworkInt(JNIEnv* env, jclass cls, jmethodID method,
     JavaNetworkArgs inputs(env, cls, strings, timeout);
     if (env->ExceptionCheck()) return -1;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
-    const jint result = RunNetworkOperation([&inputs, method]() -> jint {
+    std::string versionError;
+    const jint result = RunNetworkOperation([&inputs, method, &versionError]() -> jint {
         auto* worker = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
         if (!worker) return -1;
         const jint result = worker->CallStaticIntMethodA(inputs.cls, method, inputs.args.data());
@@ -251,8 +310,10 @@ jint PerformJavaNetworkInt(JNIEnv* env, jclass cls, jmethodID method,
             worker->ExceptionClear();
             return -1;
         }
+        versionError = takeJavaVersionError(worker, inputs.cls);
         return result;
     }, cancelled);
+    if (!cancelled->load()) reportClientVersionResponse(result, versionError);
     if (!cancelled->load() && (result < 0 || result >= 400)) SoundEvents::emit(SoundEvents::Event::Error);
     return cancelled->load() ? -1 : result;
 }

@@ -143,11 +143,43 @@ public class MainActivity extends SDLActivity {
         return activity != null ? activity.getApplicationContext() : null;
     }
 
+    // The JNI network worker takes this after every request, allowing the
+    // normal GET/PUT return types to remain unchanged on HTTP 426.
+    private static final ThreadLocal<String> clientVersionError = new ThreadLocal<>();
+
+    public static String takeClientVersionError() {
+        String result = clientVersionError.get();
+        clientVersionError.remove();
+        return result;
+    }
+
+    private static void rememberVersionError(int code, String body) {
+        if (code == 426 && body != null && body.length() <= 65536) {
+            clientVersionError.set(body);
+        }
+    }
+
+    private static void readVersionError(HttpURLConnection conn, int code) {
+        if (code != 426) return;
+        try (java.io.InputStream in = conn.getErrorStream()) {
+            if (in == null) return;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (n > 65536 - out.size()) return;
+                out.write(buf, 0, n);
+            }
+            rememberVersionError(code, new String(out.toByteArray(), StandardCharsets.UTF_8));
+        } catch (java.io.IOException ignored) {}
+    }
+
     public static String httpGet(String url, int timeoutMs) {
         return httpGetAuthenticated(url, "", timeoutMs);
     }
 
     public static String httpGetAuthenticated(String url, String token, int timeoutMs) {
+        clientVersionError.remove();
         HttpURLConnection conn = null;
         try {
             URL u = new URL(url);
@@ -161,6 +193,7 @@ public class MainActivity extends SDLActivity {
             conn.setRequestProperty("User-Agent", "DF-New/" + BuildConfig.VERSION_NAME + " (build/" + BuildConfig.VERSION_CODE + ")");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
+                readVersionError(conn, code);
                 Log.i(TAG, "NET: Java GET fail code=" + code + " url=" + url);
                 return "";
             }
@@ -211,6 +244,7 @@ public class MainActivity extends SDLActivity {
     }
 
     public static String gameServerSignIn(String serverBase, String email, String password, String authenticatorCode, int timeoutMs) {
+        clientVersionError.remove();
         HttpURLConnection conn = null;
         try {
             if (serverBase == null || serverBase.isEmpty()) return "";
@@ -250,6 +284,7 @@ public class MainActivity extends SDLActivity {
             in.close();
             byte[] bytes = out.toByteArray();
             String resp = new String(bytes, StandardCharsets.UTF_8);
+            rememberVersionError(code, resp);
             Log.i(TAG, "ACCOUNT: Java signIn code=" + code + " bytes=" + bytes.length);
             return resp;
         } catch (Throwable t) {
@@ -271,6 +306,7 @@ public class MainActivity extends SDLActivity {
     }
 
     private static String gameServerAccountRequest(String serverBase, String idToken, int timeoutMs, String action) {
+        clientVersionError.remove();
         HttpURLConnection conn = null;
         try {
             if (serverBase == null || serverBase.isEmpty() || idToken == null || idToken.isEmpty()) return "";
@@ -303,7 +339,9 @@ public class MainActivity extends SDLActivity {
             int n;
             while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
             in.close();
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            String resp = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            rememberVersionError(code, resp);
+            return resp;
         } catch (Throwable t) {
             Log.i(TAG, "ACCOUNT: Java lookup exception", t);
             return "";
@@ -315,6 +353,7 @@ public class MainActivity extends SDLActivity {
     }
 
     public static int gameServerUploadLevel(String url, String jsonBody, String token, int timeoutMs) {
+        clientVersionError.remove();
         HttpURLConnection conn = null;
         try {
             if (url == null || url.isEmpty() || jsonBody == null) return -1;
@@ -333,7 +372,9 @@ public class MainActivity extends SDLActivity {
             os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
             os.flush();
             os.close();
-            return conn.getResponseCode();
+            final int code = conn.getResponseCode();
+            readVersionError(conn, code);
+            return code;
         } catch (Throwable t) {
             Log.i(TAG, "NET/UI: Java upload exception", t);
             return -1;

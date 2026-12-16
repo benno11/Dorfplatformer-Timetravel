@@ -17,7 +17,9 @@
 -keepclassmembers class com.Benno111.dorfplatformertimetravel.MainActivity {
     public static boolean isDebugBuild();
     public static java.lang.String httpGet(java.lang.String, int);
-    public static java.lang.String gameServerSignIn(java.lang.String, java.lang.String, java.lang.String, int);
+    public static java.lang.String httpGetAuthenticated(java.lang.String, java.lang.String, int);
+    public static java.lang.String takeClientVersionError();
+    public static java.lang.String gameServerSignIn(java.lang.String, java.lang.String, java.lang.String, java.lang.String, int);
     public static java.lang.String gameServerLogout(java.lang.String, java.lang.String, int);
     public static java.lang.String gameServerLookupAccount(java.lang.String, java.lang.String, int);
     public static int gameServerUploadLevel(java.lang.String, java.lang.String, java.lang.String, int);

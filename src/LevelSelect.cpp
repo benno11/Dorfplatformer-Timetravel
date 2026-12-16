@@ -2005,7 +2005,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         float width = 0, height = 0;
         if (SDL_GetTextureSize(background, &width, &height)) {
             blurred = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
-                std::max(1, static_cast<int>(width / 24)), std::max(1, static_cast<int>(height / 24)));
+                std::max(1, static_cast<int>(width / 20)), std::max(1, static_cast<int>(height / 20)));
             if (blurred) {
                 auto* previous = SDL_GetRenderTarget(ren);
                 if (SDL_SetRenderTarget(ren, blurred)) {
@@ -2298,7 +2298,7 @@ bool resolveAccountUsernameFromToken(const std::string& authToken, std::string& 
                 return size * nmemb;
             });
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
-        const CURLcode rc = PerformNetworkRequest(curl);
+        const CURLcode rc = PerformNetworkRequest(curl, &respBody);
         long code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
         curl_slist_free_all(headers);
@@ -2538,7 +2538,16 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, PLATFORMER_CLIENT_USER_AGENT);
-    const CURLcode rc = PerformNetworkRequest(curl);
+    std::string respBody;
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+        +[](char* ptr, size_t size, size_t count, void* data) -> size_t {
+            auto& out = *static_cast<std::string*>(data);
+            const size_t bytes = size * count;
+            if (bytes <= 64 * 1024 - out.size()) out.append(ptr, bytes);
+            return bytes;
+        });
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
+    const CURLcode rc = PerformNetworkRequest(curl, &respBody);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_slist_free_all(headers);
@@ -2548,7 +2557,7 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
         return false;
     }
     if (rc != CURLE_OK || code < 200 || code >= 300) {
-        if (tryAndroidJavaUpload()) return true;
+        if (code != 426 && tryAndroidJavaUpload()) return true;
         statusText = "Upload failed.";
         SDL_Log("NET/UI: upload failed file=%s code=%ld curl=%d", level.path.c_str(), code, (int)rc);
         return false;

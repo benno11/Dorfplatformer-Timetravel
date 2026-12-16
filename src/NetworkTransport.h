@@ -13,6 +13,8 @@
 #include <initializer_list>
 #endif
 
+namespace ClientVersionNotice { struct Notice; }
+
 // Owned by RunGameApp, after curl initialization and before SDL teardown.
 class NetworkRuntime {
 public:
@@ -20,11 +22,13 @@ public:
     ~NetworkRuntime();
     void setWindow(SDL_Window* window, SDL_Renderer* renderer);
     void shutdown();
+    void showClientVersionNotice(const ClientVersionNotice::Notice& notice);
     AsyncNetworkExecutor executor;
     std::string connectingLabel, cancellingLabel, cancelHint;
 private:
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
+    std::string lastUpdateNotice, lastBlacklistNotice;
     friend class NetworkBusyScreen;
 };
 
@@ -74,7 +78,7 @@ auto SubmitNetworkOperation(F&& task) -> std::future<std::invoke_result_t<F>> {
 }
 
 #if defined(HAVE_CURL) && HAVE_CURL
-CURLcode PerformNetworkRequest(CURL* curl);
+CURLcode PerformNetworkRequest(CURL* curl, const std::string* responseBody = nullptr);
 #endif
 
 #if defined(__ANDROID__)
