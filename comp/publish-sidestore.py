@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish immutable SideStore IPAs and nightly/weekly prerelease Pages sources."""
+"""Publish SideStore sources from the game updater manifests."""
 import argparse
 import datetime as dt
 import hashlib
@@ -9,8 +9,11 @@ import re
 from pathlib import Path
 import subprocess
 import tempfile
+from urllib.request import Request, urlopen
 
 REPO = 'benno11/Dorfplatformer-Timetravel'
+STABLE_MANIFEST_URL = 'https://benno111.github.io/Dorfplatformer-API/update-manifest.json'
+CHANNELS = ('stable', 'prerelease', 'nightly')
 ANCHOR = dt.datetime(2026, 11, 10, tzinfo=dt.timezone.utc)
 
 def gh(*args):
@@ -156,12 +159,50 @@ def check_updater_build(manifest, tag, actual, channel):
     raise ValueError(f'Updater build {expected} does not match IPA build {actual}')
 
 
-def publish_updater(module, output, channel):
+def read_stable_manifest():
+    # The game resolves stable using this deployed API document, not a stale
+    # floating platform tag left behind by a previous stable promotion.
+    request = Request(STABLE_MANIFEST_URL, headers={'User-Agent': 'Dorfplatformer-SideStore'})
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def read_platform_manifest(channel):
     tag = f'{channel}-ios-arm64-full'
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
         gh('release', 'download', tag, '--repo', REPO, '--pattern', 'update-manifest.json', '--dir', directory)
-        manifest = json.loads((root / 'update-manifest.json').read_text())
+        return json.loads((Path(directory) / 'update-manifest.json').read_text())
+
+
+def read_updater_manifest(channel):
+    if channel not in CHANNELS:
+        raise ValueError('Unknown updater channel')
+    if channel == 'stable':
+        stable = read_stable_manifest()
+        if stable.get('channel', 'stable') != 'stable':
+            raise ValueError('Stable API returned a different channel')
+        # A successfully read stable document without an iOS package is an
+        # unavailable platform, not permission to use a prerelease or nightly.
+        ios_url = stable.get('installer_urls', {}).get('ios', {}).get('arm64')
+        if not ios_url:
+            return None
+    manifest = read_platform_manifest(channel)
+    if manifest.get('channel', channel) != channel:
+        raise ValueError(f'Unexpected updater channel for {channel}')
+    _, url = updater_package(manifest)
+    if channel == 'stable' and (url != ios_url or str(manifest['version_id']) != str(stable['version_id'])):
+        raise ValueError('Stable API and iOS platform manifest disagree; retry after promotion')
+    return manifest
+
+
+def publish_updater(module, output, channel):
+    manifest = read_updater_manifest(channel)
+    if manifest is None:
+        module.generate_unavailable(output, channel)
+        print(f'{channel}: no iOS package in updater manifest')
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
         source_tag, url = updater_package(manifest)
         release = api(f'releases/tags/{source_tag}')
         commit = api(f'commits/{source_tag}')['sha']
@@ -188,9 +229,9 @@ def main():
         spec = importlib.util.spec_from_file_location('sidestore', Path(__file__).with_name('sidestore-source.py'))
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
         output = Path(args.output)
-        for channel in ('prerelease', 'nightly'):
+        for channel in CHANNELS:
             publish_updater(module, output / channel, channel)
-        module.landing(output, ['prerelease', 'nightly'])
+        module.landing(output, CHANNELS)
         return
     cutoff = boundary(dt.datetime.now(dt.timezone.utc))
     # Paginate so weeks with many builds cannot hide the weekly candidate.
@@ -207,10 +248,11 @@ def main():
     spec = importlib.util.spec_from_file_location('sidestore', Path(__file__).with_name('sidestore-source.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     output = Path(args.output)
+    publish_updater(module, output / 'stable', 'stable')
     publish_ipa(nightly, module, output / 'nightly', 'nightly')
     if manual is not None:
         publish_ipa(verified, module, output / 'prerelease', 'prerelease')
-        module.landing(output, ['prerelease', 'nightly'])
+        module.landing(output, CHANNELS)
         return
     # Persist the weekly choice publicly. Later successful builds cannot move it.
     tag = f'sidestore-prerelease-{cutoff.date()}'
@@ -229,7 +271,7 @@ def main():
             gh('release', 'upload', tag, str(pin), '--repo', REPO)
         if info is None or info['isDraft']:
             gh('release', 'edit', tag, '--repo', REPO, '--draft=false')
-    module.landing(output, ['prerelease', 'nightly'])
+    module.landing(output, CHANNELS)
 
 if __name__ == '__main__':
     main()

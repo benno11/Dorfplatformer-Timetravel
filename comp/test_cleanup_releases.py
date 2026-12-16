@@ -97,5 +97,11 @@ class CleanupTest(unittest.TestCase):
             self.assertEqual({r["id"] for r in c.plan(releases, [], NOW, 6, include_old_snapshots=True)}, {1, 2})
             self.assertEqual(c.plan(releases, [{"source_release":"prerelease-2026-12-08-windows-x64-full"}], NOW, 6, include_old_snapshots=True), [])
 
+    def test_external_references_include_deployed_stable_sidestore(self):
+        with patch.object(c, "public_json", return_value={}) as read:
+            c.external_references()
+        self.assertIn("https://benno11.github.io/Dorfplatformer-Timetravel/stable/source.json",
+                      [call.args[0] for call in read.call_args_list])
+
 if __name__ == "__main__":
     unittest.main()

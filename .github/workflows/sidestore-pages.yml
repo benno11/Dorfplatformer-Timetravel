@@ -11,32 +11,43 @@ on:
         default: updater
         required: true
   workflow_run:
-    workflows: [Build Game]
+    workflows: [Build Game, Update stable, Update prerelease, Weekly prerelease snapshot, Scheduled build 400]
     types: [completed]
-    branches: [main]
+    branches: [main, nightly]
   schedule:
     - cron: '23 */6 * * *'
+  pull_request:
+    paths: ['comp/*sidestore*.py', '.github/workflows/sidestore-pages.yml']
   push:
     branches: [main]
     paths: ['comp/*sidestore*.py', '.github/workflows/sidestore-pages.yml']
 permissions:
-  contents: write
-  actions: read
-  pages: write
-  id-token: write
+  contents: read
 concurrency:
   group: sidestore-pages
   cancel-in-progress: false
 jobs:
-  publish:
+  test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s comp -p test_sidestore.py
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      - name: Check source generator
-        run: python3 -m unittest discover -s comp -p test_sidestore.py
       - name: Publish verified IPA and generate source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,6 +64,9 @@ jobs:
   deploy:
     needs: publish
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

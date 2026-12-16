@@ -51,18 +51,25 @@ c++ -std=c++17 -Isrc -Ithird_party tests/UpdateManifestTest.cpp -o /tmp/update_m
 Run **Publish SideStore source** in GitHub Actions and choose the
 `selection_mode` input:
 
-- `updater` (default): read the current `prerelease-ios-arm64-full` and
-  `nightly-ios-arm64-full` updater manifests, download the exact referenced
+- `updater` (default): read the current `stable-ios-arm64-full`,
+  `prerelease-ios-arm64-full`, and `nightly-ios-arm64-full` updater manifests.
+  Stable first checks the deployed stable API manifest and requires its iOS
+  URL and build ID to agree with the platform manifest. Without a stable iOS
+  package, publish an empty stable feed rather than substituting another channel.
+  For available packages, download the exact referenced
   public device IPA for each, and verify the release commit, asset size and
   SHA-256 digest. The SideStore sources retain their existing URLs. The IPA's
   Info.plist supplies the actual app version and build number. A prerelease
   build-number mismatch fails publication; older nightly manifests which
   contain the workflow run number instead of an overridden build ID produce
   a warning and use the real bundle version.
-- `automatic`: retain the original workflow-run and weekly snapshot selection.
+- `automatic`: retain the original workflow-run and weekly snapshot selection
+  for nightly and prerelease; stable still follows the game updater.
 
-Scheduled and build-triggered publications use `updater` mode. No updater
-channel or stable release is modified by this workflow.
+Scheduled, build-triggered and channel-promotion-triggered publications use
+`updater` mode. Stable: `/stable/source.json`; prerelease: `/prerelease/source.json`;
+nightly: `/nightly/source.json`. The original `/source.json` remains a nightly alias.
+No updater channel or stable release is modified by this workflow.
 
 ## Cleanup old release packages
 
