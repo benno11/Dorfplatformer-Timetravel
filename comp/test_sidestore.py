@@ -170,6 +170,52 @@ class UpdaterSelection(unittest.TestCase):
             publisher.check_updater_build(self.manifest('build-505-1-ios-arm64-full', 505),
                                           'build-505-1-ios-arm64-full', '498', 'prerelease')
 
+    def test_legacy_manual_prerelease_and_stable_tag_number(self):
+        manifest = {**self.manifest('draft-main-535', 535),
+                    'pin_mode': 'manual', 'source_release': 'draft-main-535'}
+        for channel in ('stable', 'prerelease'):
+            self.assertTrue(publisher.check_updater_build(manifest, 'draft-main-535', '499', channel))
+        for bad in ({**manifest, 'pin_mode': 'automatic'}, {**manifest, 'source_release': 'draft-main-536'},
+                    {**manifest, 'version_id': 534}):
+            with self.assertRaises(ValueError):
+                publisher.check_updater_build(bad, 'draft-main-535', '499', 'prerelease')
+
+    def test_corrected_manual_pin_preserves_release_tag_and_real_build_id(self):
+        import datetime as dt
+        cutoff = dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc)
+        run = dict(run_number=535, head_sha='chosen')
+        manifest = dict(pin_mode='manual', snapshot_date='2026-12-15', version_id=499,
+                        source_release='draft-main-535', commit='chosen')
+        self.assertEqual(publisher.manual_selection(manifest, [run], cutoff),
+                         {**run, 'build_id': 499, 'source_release': 'draft-main-535'})
+
+    def test_prerelease_publication_uses_actual_verified_ipa_bundle_build(self):
+        import hashlib
+        from unittest.mock import patch
+        manifest = {**self.manifest('draft-main-535', 535),
+                    'pin_mode': 'manual', 'source_release': 'draft-main-535'}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'feed'
+            ipa = Path(directory) / 'fixture.ipa'
+            with zipfile.ZipFile(ipa, 'w') as archive:
+                archive.writestr('Payload/game.app/Info.plist', plistlib.dumps(dict(
+                    CFBundleIdentifier='com.benno111.dorfplatformertimetravel', CFBundleVersion='499',
+                    CFBundleShortVersionString='3.0.0', MinimumOSVersion='15.0')))
+            data = ipa.read_bytes()
+            url = manifest['installer_urls']['ios']['arm64']
+            asset = dict(name='platformer-ios-device.ipa', size=len(data),
+                         digest='sha256:' + hashlib.sha256(data).hexdigest(), browser_download_url=url)
+            def download(*args):
+                (Path(args[args.index('--dir')+1]) / asset['name']).write_bytes(data)
+            with patch.object(publisher, 'read_updater_manifest', return_value=manifest), \
+                    patch.object(publisher, 'api', side_effect=[dict(draft=False, assets=[asset]), dict(sha=manifest['commit'])]), \
+                    patch.object(publisher, 'gh', side_effect=download):
+                publisher.publish_updater(source, output, 'prerelease')
+            version = json.loads((output / 'source.json').read_text())['apps'][0]['versions'][0]
+            self.assertEqual(version['downloadURL'], url)
+            self.assertEqual(version['buildVersion'], '499')
+
+
 class StableUpdaterSelection(unittest.TestCase):
     def stable_manifest(self):
         return dict(channel='stable', version_id=498, installer_urls={'ios': {'arm64':

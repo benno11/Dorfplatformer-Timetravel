@@ -65,17 +65,22 @@ def release_has_ipa(run):
 def manual_selection(manifest, runs, cutoff):
     if manifest.get('pin_mode') != 'manual' or manifest.get('snapshot_date') != str(cutoff.date()):
         return None
-    build = manifest['version_id']
-    if manifest.get('source_release') != f'draft-main-{build}':
+    build = int(manifest['version_id'])
+    source = manifest.get('source_release', '')
+    match = re.fullmatch(r'draft-main-(\d+)', source)
+    if not match:
         raise ValueError('Invalid manual iOS prerelease source')
-    run = next((r for r in runs if r['run_number'] == build and r['head_sha'] == manifest['commit']), None)
-    if run is not None:
+    # The release tag can contain a workflow number, while version_id is
+    # the overridden bundle build ID. Match by source tag and commit.
+    run = next((r for r in runs if r['run_number'] == int(match[1]) and r['head_sha'] == manifest['commit']), None)
+    if run is None:
+        matches = [r for r in runs if r['head_sha'] == manifest['commit']]
+        if not matches:
+            raise ValueError('Manual iOS prerelease workflow run was not found')
+        run = max(matches, key=lambda r: r['run_number'])
+    if run['run_number'] == build and source == f'draft-main-{build}':
         return run
-    matches = [r for r in runs if r['head_sha'] == manifest['commit']]
-    if not matches:
-        raise ValueError('Manual iOS prerelease workflow run was not found')
-    run = max(matches, key=lambda r: r['run_number'])
-    return {**run, 'build_id': build, 'source_release': manifest['source_release']}
+    return {**run, 'build_id': build, 'source_release': source}
 
 def read_manual_selection(runs, cutoff):
     tag = 'prerelease-ios-arm64-full'
@@ -149,12 +154,19 @@ def verify_updater_asset(ipa, release, manifest, commit):
 
 
 def check_updater_build(manifest, tag, actual, channel):
-    """Only legacy nightly manifests may contain a run number instead of a build ID."""
+    """Recognize legacy tag-number manifests after the selected IPA is verified."""
     expected = str(manifest['version_id'])
     if actual == expected:
         return False
     legacy = re.fullmatch(r'build-(\d+)-\d+-ios-arm64-full', tag)
     if channel == 'nightly' and legacy and legacy[1] == expected:
+        return True
+    # Old manual promotions set version_id from draft-main-N, even when
+    # the selected IPA had a build-ID override. Only tolerate that precise
+    # legacy schema; other unexpected mismatches still fail.
+    legacy = re.fullmatch(r'draft-main-(\d+)', tag)
+    if (channel in ('stable', 'prerelease') and legacy and legacy[1] == expected
+            and manifest.get('pin_mode') == 'manual' and manifest.get('source_release') == tag):
         return True
     raise ValueError(f'Updater build {expected} does not match IPA build {actual}')
 
@@ -214,7 +226,7 @@ def publish_updater(module, output, channel):
         source = module.generate(ipa, url, manifest['built_at'], output, channel)
         version = source['apps'][0]['versions'][0]
         if check_updater_build(manifest, source_tag, version['buildVersion'], channel):
-            print(f"::warning::Nightly updater reports workflow run {manifest['version_id']}; "
+            print(f"::warning::{channel} updater reports release/workflow number {manifest['version_id']}; "
                   f"the exact published IPA contains build {version['buildVersion']}. Using its real bundle version.")
         print(f"{channel}: verified updater IPA build {version['buildVersion']} from {source_tag}")
 

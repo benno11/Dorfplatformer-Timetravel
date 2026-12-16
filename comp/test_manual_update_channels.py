@@ -1,4 +1,9 @@
 import importlib.util
+import hashlib
+import plistlib
+import tempfile
+import zipfile
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 
@@ -32,6 +37,30 @@ class ManualChannelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.stable_document({}, {'version': '3'}, '2', 500,
                 {('windows-x64', 'lite'): {'windows': {'x64': 'lite.exe'}}}, 'draft-main-500')
+
+
+    def test_configured_override_is_used_when_no_ios_package_exists(self):
+        config = {'version': '3.0.0 RC2', 'version_id': 499, 'build_id_overrides': {'3.0.0 RC2': 499}}
+        self.assertEqual(module.resolve_build_id(config, 535, {'assets': []}), 499)
+        self.assertEqual(module.resolve_build_id({'version': '3.0', 'version_id': 499}, 535, {'assets': []}), 535)
+
+    def test_ios_package_build_is_authoritative_even_with_dispatch_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fixture.ipa'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('Payload/game.app/Info.plist', plistlib.dumps(dict(
+                    CFBundleIdentifier='com.benno111.dorfplatformertimetravel', CFBundleVersion='499')))
+            data = path.read_bytes()
+            asset = dict(name='platformer-ios-device.ipa', size=len(data),
+                         digest='sha256:' + hashlib.sha256(data).hexdigest())
+            release = dict(tag_name='draft-main-535', assets=[asset])
+            def download(*args):
+                (Path(args[args.index('--dir')+1]) / asset['name']).write_bytes(data)
+            with patch.object(module, 'gh', side_effect=download):
+                self.assertEqual(module.resolve_build_id({'version':'3.0'}, 535, release), 499)
+                with self.assertRaises(ValueError):
+                    module.resolve_build_id({'version':'3.0'}, 535,
+                                            {**release, 'assets': [{**asset, 'size': 1}]})
 
 
 if __name__ == '__main__':

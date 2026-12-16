@@ -59,10 +59,12 @@ Run **Publish SideStore source** in GitHub Actions and choose the
   For available packages, download the exact referenced
   public device IPA for each, and verify the release commit, asset size and
   SHA-256 digest. The SideStore sources retain their existing URLs. The IPA's
-  Info.plist supplies the actual app version and build number. A prerelease
-  build-number mismatch fails publication; older nightly manifests which
-  contain the workflow run number instead of an overridden build ID produce
-  a warning and use the real bundle version.
+  Info.plist supplies the actual app version and build number. Older nightly
+  and manually pinned stable/prerelease manifests which mistakenly record the
+  release/run number instead of an overridden build ID produce a warning
+  and use the verified IPA build. Other mismatches still fail publication.
+  Manual promotion now reads the verified device IPA's actual build ID before
+  publishing manifests, so re-pinning the same source corrects the updater.
 - `automatic`: retain the original workflow-run and weekly snapshot selection
   for nightly and prerelease; stable still follows the game updater.
 
