@@ -31,12 +31,10 @@ In repository Settings → Pages, select **GitHub Actions** as the source once.
 Then run the **Publish SideStore source** workflow. It also refreshes after Build
 Game completes and every six hours. No additional repository secrets are needed.
 
-The publisher selects the latest main-branch push/manual run whose iOS device
-job succeeded, verifies the IPA against its build manifest, and publishes it at
-a per-build public `sidestore-build-N` release URL. Draft build downloads are not
-used in the public feed. Simulator packages are excluded. The JSON includes the
-actual bundle identifier, version, build number, iOS minimum, size, and SHA-256.
-The app remains unsigned unless CI signing is configured; SideStore re-signs it.
+The default publisher follows the game updater manifests and uses their exact
+public device IPA URLs. It verifies the release commit, size, SHA-256, bundle
+identifier and build version; simulator packages are excluded. The app remains
+unsigned unless CI signing is configured; SideStore re-signs it.
 
 Run local source tests with:
 
@@ -44,22 +42,20 @@ Run local source tests with:
 
 ### Update channels
 
+- Stable: https://benno11.github.io/Dorfplatformer-Timetravel/stable/source.json
 - Prerelease: https://benno11.github.io/Dorfplatformer-Timetravel/prerelease/source.json
 - Nightly: https://benno11.github.io/Dorfplatformer-Timetravel/nightly/source.json
 
 The original `/source.json` remains a nightly alias for existing subscribers.
-The landing page offers both channels. They share the actual IPA bundle identifier;
-subscribe to your preferred channel to avoid competing updates for the same app.
+The landing page offers all three channels. They share the actual IPA bundle
+identifier; subscribe to one preferred channel to avoid competing updates.
 
-Nightly selects the newest supported successful main-branch iOS device build.
-Prerelease pins the newest successful device build available at Tuesday 00:00 UTC,
-starting from November 10, 2026. Its choice is stored in the immutable weekly
-`sidestore-prerelease-YYYY-MM-DD` release. When initializing a week with no supported
-build before its cutoff, the oldest available supported build initializes the pin.
-Builds before 417 are excluded because they lacked working iOS media decoders.
-These iOS pins are independent of desktop/Android prerelease selections, which
-may not include an installable iOS binary.
+Stable follows the deployed stable API manifest and the matching
+`stable-ios-arm64-full` platform manifest. If the stable API has no iOS IPA,
+the stable source is empty until an iOS build is promoted. Prerelease and
+nightly follow their corresponding iOS platform manifests. Manual stable and
+prerelease promotions and weekly snapshots trigger a source refresh; the
+six-hour schedule also reconciles deployment delays.
 
-A manual iOS prerelease pin from `pin-prerelease.yml` overrides the automatic
-SideStore selection for the current week. Re-publish the SideStore source after
-pinning to apply it immediately; nightly remains independent.
+The optional legacy automatic selection mode remains available for nightly
+and prerelease only; stable always follows the updater.

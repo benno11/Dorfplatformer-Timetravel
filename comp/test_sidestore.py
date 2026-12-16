@@ -29,8 +29,6 @@ class SourceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     source.generate(ipa, 'https://github.com/private/draft', '', root/'invalid')
 
-if __name__ == '__main__': unittest.main()
-
 publisher_spec = importlib.util.spec_from_file_location('publisher', Path(__file__).with_name('publish-sidestore.py'))
 publisher = importlib.util.module_from_spec(publisher_spec); publisher_spec.loader.exec_module(publisher)
 
@@ -171,3 +169,85 @@ class UpdaterSelection(unittest.TestCase):
         with self.assertRaises(ValueError):
             publisher.check_updater_build(self.manifest('build-505-1-ios-arm64-full', 505),
                                           'build-505-1-ios-arm64-full', '498', 'prerelease')
+
+class StableUpdaterSelection(unittest.TestCase):
+    def stable_manifest(self):
+        return dict(channel='stable', version_id=498, installer_urls={'ios': {'arm64':
+            f'https://github.com/{publisher.REPO}/releases/download/draft-main-498/platformer-ios-device.ipa'}})
+
+    def test_stable_without_ios_does_not_read_another_channel(self):
+        from unittest.mock import patch
+        stable = dict(channel='stable', version_id=239, installer_urls={'windows': {'x64': 'installer.exe'}})
+        with patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+                patch.object(publisher, 'read_platform_manifest') as platform:
+            self.assertIsNone(publisher.read_updater_manifest('stable'))
+            platform.assert_not_called()
+
+    def test_stable_platform_manifest_must_match_live_updater(self):
+        from unittest.mock import patch
+        stable = self.stable_manifest()
+        platform = {**UpdaterSelection().manifest(), 'channel': 'stable'}
+        with patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+                patch.object(publisher, 'read_platform_manifest', return_value=platform) as read:
+            self.assertEqual(publisher.read_updater_manifest('stable'), platform)
+            read.assert_called_once_with('stable')
+        wrong = {**platform, 'version_id': 499}
+        with patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+                patch.object(publisher, 'read_platform_manifest', return_value=wrong):
+            with self.assertRaises(ValueError):
+                publisher.read_updater_manifest('stable')
+
+    def test_nightly_and_prerelease_use_only_their_own_manifest(self):
+        from unittest.mock import patch
+        for channel in ('nightly', 'prerelease'):
+            platform = {**UpdaterSelection().manifest(), 'channel': channel}
+            with patch.object(publisher, 'read_platform_manifest', return_value=platform) as read, \
+                    patch.object(publisher, 'read_stable_manifest') as stable:
+                self.assertEqual(publisher.read_updater_manifest(channel), platform)
+                read.assert_called_once_with(channel)
+                stable.assert_not_called()
+
+    def test_stable_empty_source_is_valid_and_does_not_reuse_nightly(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'stable'
+            with patch.object(publisher, 'read_updater_manifest', return_value=None), \
+                    patch.object(publisher, 'gh') as gh:
+                publisher.publish_updater(source, output, 'stable')
+                gh.assert_not_called()
+            result = json.loads((output / 'source.json').read_text())
+            self.assertEqual(result['apps'], [])
+            self.assertTrue(result['sourceURL'].endswith('/stable/source.json'))
+            self.assertIn('No stable iOS build', (output / 'index.html').read_text())
+
+    def test_stable_source_points_to_the_exact_ipa(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ipa = root / 'game.ipa'
+            with zipfile.ZipFile(ipa, 'w') as archive:
+                archive.writestr('Payload/platformer.app/Info.plist', plistlib.dumps(dict(
+                    CFBundleIdentifier='com.benno111.dorfplatformertimetravel', CFBundleVersion='498',
+                    CFBundleShortVersionString='3.0.0', MinimumOSVersion='15.0')))
+            url = self.stable_manifest()['installer_urls']['ios']['arm64']
+            feeds = {channel: source.generate(ipa, url, '2026-12-08T22:00:00Z', root / channel, channel)
+                     for channel in ('stable', 'prerelease', 'nightly')}
+            self.assertEqual(feeds['stable']['apps'][0]['versions'][0]['downloadURL'], url)
+            self.assertEqual(len({feed['identifier'] for feed in feeds.values()}), 3)
+            source.landing(root, list(feeds))
+            self.assertIn('/stable/source.json', (root / 'index.html').read_text())
+            self.assertEqual(json.loads((root / 'source.json').read_text()), feeds['nightly'])
+
+    def test_main_publishes_all_three_updater_channels(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('sys.argv', ['publish-sidestore.py', '--output', directory]), \
+                patch.object(publisher, 'publish_updater', side_effect=lambda module, output, channel:
+                             module.generate_unavailable(output, channel)) as publish:
+            publisher.main()
+            self.assertEqual([call.args[2] for call in publish.call_args_list],
+                             ['stable', 'prerelease', 'nightly'])
+            self.assertTrue((Path(directory) / 'stable/source.json').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

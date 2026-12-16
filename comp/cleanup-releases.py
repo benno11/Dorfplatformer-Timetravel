@@ -141,7 +141,7 @@ def external_references():
     # installations. Include both the API repository and its deployed version.
     documents = [public_json("https://raw.githubusercontent.com/Benno111/Dorfplatformer-API/main/update-manifest.json")]
     documents.append(public_json("https://benno111.github.io/Dorfplatformer-API/update-manifest.json"))
-    for path in ("source.json", "nightly/source.json", "prerelease/source.json"):
+    for path in ("source.json", "stable/source.json", "nightly/source.json", "prerelease/source.json"):
         documents.append(public_json(f"https://benno11.github.io/Dorfplatformer-Timetravel/{path}"))
     scheduled = Path(__file__).with_name("prerelease-plan.json")
     if scheduled.exists():
