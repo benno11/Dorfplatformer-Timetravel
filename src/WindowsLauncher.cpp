@@ -2,6 +2,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include "LauncherVersions.h"
+#include "WindowsArmPolicy.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -210,6 +211,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (trayOnly) {
         if (argv) LocalFree(argv);
         return launchTrayOnly(rootDir) ? 0 : 1;
+    }
+
+    if (!WindowsArmPolicy::allowStartup()) {
+        if (argv) LocalFree(argv);
+        return WindowsArmPolicy::unsupportedExitCode;
     }
 
     // Explicit requests must never silently launch a different build.

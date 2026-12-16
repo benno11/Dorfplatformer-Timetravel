@@ -1,5 +1,6 @@
 // Windows broker: this binary does not link the game or its mod loader.
 #include "GameSandbox.h"
+#include "WindowsArmPolicy.h"
 #include "SandboxPointers.h"
 #include "SandboxUpdates.h"
 #include "EditionPolicy.h"
@@ -84,6 +85,7 @@ static int loadGame(int argc, char** argv) {
     FreeLibrary(game);if(directory)RemoveDllDirectory(directory);return result;
 }
 static int launch(int argc,char** argv) {
+    if (!WindowsArmPolicy::allowStartup()) return WindowsArmPolicy::unsupportedExitCode;
     // Only the broker owns the single-instance lock. The restricted child uses
     // its verified AppContainer token, never a command-line bypass flag.
     if(!GameSandbox::saveRootOverride().empty())return loadGame(argc,argv);

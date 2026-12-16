@@ -4,6 +4,9 @@
 #include "GameSandbox.h"
 #include "SandboxUpdates.h"
 #include "SandboxPointers.h"
+#ifdef _WIN32
+#include "WindowsArmPolicy.h"
+#endif
 #include <SDL3/SDL.h>
 #include "AssetPath.h"
 #include <filesystem>
@@ -35,6 +38,9 @@ static void useExecutableDirectoryAsWorkingDirectory() {
 #endif
 
 static int runMainImpl(int argc, char** argv) {
+#ifdef _WIN32
+    if (!WindowsArmPolicy::allowStartup()) return WindowsArmPolicy::unsupportedExitCode;
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
     useExecutableDirectoryAsWorkingDirectory();
 #elif defined(__APPLE__)
