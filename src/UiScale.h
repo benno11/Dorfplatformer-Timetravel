@@ -7,6 +7,11 @@
 
 namespace UiScale {
 
+// Temporarily disable user-selected UI scaling until MenuScript components
+// can scale their layout, rendering and input coordinates consistently.
+// Keep stored preferences and responsive screen scaling independent of this flag.
+constexpr bool kUserScalingEnabled = false;
+constexpr int kDefaultPercent = 100;
 constexpr int kMinPercent = 50;
 constexpr int kMaxPercent = 400;
 constexpr int kStepPercent = 5;
@@ -30,8 +35,12 @@ inline int stepEdgePadding(int padding, int dir) {
     return clampEdgePadding(padding + dir * kEdgePaddingStep);
 }
 
+inline int effectivePercent(int percent) {
+    return kUserScalingEnabled ? clampPercent(percent) : kDefaultPercent;
+}
+
 inline float multiplier(int percent) {
-    return std::clamp(static_cast<float>(clampPercent(percent)) / 100.0f, 0.5f, 4.0f);
+    return std::clamp(static_cast<float>(effectivePercent(percent)) / 100.0f, 0.5f, 4.0f);
 }
 
 // Keep the existing desktop appearance, shrink authored controls on smaller

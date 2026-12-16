@@ -379,7 +379,7 @@ std::string aboutVarValue(const std::string& var, const SlimMenuContext& ctx) {
     if (var == "about_audio_driver") return fallbackText(SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "");
     if (var == "about_cpu_cores") return std::to_string(SDL_GetNumLogicalCPUCores());
     if (var == "about_system_ram") return std::to_string(SDL_GetSystemRAM()) + " MiB";
-    if (var == "about_ui_scale" && ctx.uiScalePercent) return std::to_string(*ctx.uiScalePercent) + "%";
+    if (var == "about_ui_scale" && ctx.uiScalePercent) return std::to_string(UiScale::effectivePercent(*ctx.uiScalePercent)) + "%";
     if (var == "about_ui_edge_padding" && ctx.uiEdgePadding) return std::to_string(*ctx.uiEdgePadding) + " PX";
     if (var == "about_updater_status") return ctx.getUpdaterStatusText ? ctx.getUpdaterStatusText() : "not configured";
     return {};
@@ -401,6 +401,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     }
     const std::string var = normalizeVarName(name);
     if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
+    if (var == "ui_scale_enabled") return UiScale::kUserScalingEnabled ? "true" : "false";
     if (var == "show_experimental_features" && !ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) return "OFF";
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
@@ -432,7 +433,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (!keyValue.empty()) return keyValue;
     if (var == "music_volume" && ctx.musicVolume) return std::to_string(*ctx.musicVolume);
     if (var == "sfx_volume" && ctx.sfxVolume) return std::to_string(*ctx.sfxVolume);
-    if (var == "ui_scale_percent" && ctx.uiScalePercent) return std::to_string(*ctx.uiScalePercent);
+    if (var == "ui_scale_percent" && ctx.uiScalePercent) return std::to_string(UiScale::effectivePercent(*ctx.uiScalePercent));
     if (var == "ui_edge_padding" && ctx.uiEdgePadding) return std::to_string(*ctx.uiEdgePadding);
     if (var == "level_list_page_size") return std::to_string(LevelListPagination::clamp(ctx.levelListPageSize ? *ctx.levelListPageSize : LevelListPagination::kDefault));
     if (var == "active_save_slot" && ctx.activeSaveSlotIndex) return std::to_string(*ctx.activeSaveSlotIndex + 1);
@@ -2116,7 +2117,10 @@ bool adjustInt(const std::string& name, int delta, SlimMenuContext& ctx) {
     const std::string var = normalizeVarName(name);
     if (var == "music_volume") target = ctx.musicVolume;
     if (var == "sfx_volume") target = ctx.sfxVolume;
-    if (var == "ui_scale_percent") target = ctx.uiScalePercent;
+    if (var == "ui_scale_percent") {
+        if (!UiScale::kUserScalingEnabled) return false;
+        target = ctx.uiScalePercent;
+    }
     if (var == "ui_edge_padding") target = ctx.uiEdgePadding;
     if (var == "level_list_page_size") target = ctx.levelListPageSize;
     if (var == "gameplay_fps_cap") target = ctx.gameplayFpsCap;

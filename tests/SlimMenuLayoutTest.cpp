@@ -15,6 +15,15 @@ void require(bool condition, const char* message) {
 int main() {
     using namespace SlimMenuLayout;
     try {
+        // User-selected scaling stays inactive until MenuScript controls support it.
+        require(!UiScale::kUserScalingEnabled, "User-selected UI scaling must remain disabled");
+        for (const int savedPercent : {0, 50, 100, 200, 400, 500}) {
+            require(UiScale::effectivePercent(savedPercent) == 100, "Saved UI scale affected effective scale");
+            require(UiScale::multiplier(savedPercent) == 1.0f, "User scale changed rendered component size");
+            require(UiScale::settingsMultiplier(savedPercent) == UiScale::settingsMultiplier(100),
+                    "Saved UI scale affected settings layout");
+        }
+        require(UiScale::clampPercent(250) == 250, "Saved user preference must remain intact");
         require(UiScale::menuScreenMultiplier(960, 540) < UiScale::menuScreenMultiplier(1920, 1080),
                 "Small canvases must use smaller menu controls");
         require(UiScale::menuScreenMultiplier(3840, 2160) == 1.0f,
