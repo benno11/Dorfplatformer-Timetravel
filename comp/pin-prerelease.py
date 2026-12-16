@@ -2,18 +2,54 @@
 """Manually pin a published main build without republishing its packages."""
 import base64
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import tempfile
+import zipfile
 
 REPO = 'benno11/Dorfplatformer-Timetravel'
 
 
 def gh(*args):
     return subprocess.check_output(['gh', *args], text=True)
+
+
+def validated_build_id(value):
+    if type(value) is not int and not (isinstance(value, str) and value.isascii() and value.isdecimal()):
+        raise ValueError(f'Invalid build ID: {value!r}')
+    build = int(value)
+    if not 1 <= build <= 2100000000:
+        raise ValueError(f'Build ID out of range: {build}')
+    return build
+
+
+def resolve_build_id(config, release_number, release):
+    """Use the actual published device build, not the release tag number."""
+    asset = next((a for a in release['assets'] if a['name'] == 'platformer-ios-device.ipa'), None)
+    if asset is None:
+        # Without iOS, use the same checked-in override as the build script.
+        return validated_build_id(config.get('build_id_overrides', {}).get(config.get('version'), release_number))
+    with tempfile.TemporaryDirectory() as directory:
+        gh('release', 'download', release['tag_name'], '--repo', REPO,
+           '--pattern', asset['name'], '--dir', directory)
+        ipa = Path(directory) / asset['name']
+        if (ipa.stat().st_size != asset['size'] or
+                'sha256:' + hashlib.sha256(ipa.read_bytes()).hexdigest() != asset.get('digest')):
+            raise ValueError('Published iOS package size or digest does not match')
+        with zipfile.ZipFile(ipa) as archive:
+            names = [name for name in archive.namelist()
+                     if name.startswith('Payload/') and name.count('/') == 2 and name.endswith('.app/Info.plist')]
+            if len(names) != 1:
+                raise ValueError('Expected exactly one iOS device app bundle')
+            info = plistlib.loads(archive.read(names[0]))
+        if info.get('CFBundleIdentifier') != 'com.benno111.dorfplatformertimetravel':
+            raise ValueError('Unexpected iOS bundle identifier')
+        return validated_build_id(info['CFBundleVersion'])
 
 
 def stable_document(document, config, sandbox_version, build, packages, source):
@@ -92,6 +128,8 @@ def main():
         packages[('ios-arm64', 'full')] = {'ios': {'arm64': assets['platformer-ios-device.ipa']}}
     if not packages:
         raise ValueError('No supported packages in the source release.')
+    build_id = resolve_build_id(config, int(match[1]), release)
+    print(f'Selected {source}: package build ID {build_id}')
     if channel == 'stable':
         if not any(edition == 'full' for target, edition in packages):
             raise ValueError('Stable publication requires full-edition packages.')
@@ -105,7 +143,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'update-manifest.json'
         for (target, edition), urls in packages.items():
-            manifest = dict(version=config['version'], sandbox_version=sandbox_version, version_id=int(match[1]), channel=channel,
+            manifest = dict(version=config['version'], sandbox_version=sandbox_version, version_id=build_id, channel=channel,
                             target=target, edition=edition, commit=commit, source_release=source,
                             source_release_url=release['html_url'], built_at=release['published_at'],
                             snapshot_date=snapshot, pinned_at=now.isoformat(), pin_mode='manual',
@@ -124,7 +162,7 @@ def main():
                     raise RuntimeError(f'Manifest verification failed: {tag}')
                 print(f'Pinned and verified {tag} -> {source}')
         if channel == 'stable':
-            update_stable_api(config, sandbox_version, int(match[1]), packages, source)
+            update_stable_api(config, sandbox_version, build_id, packages, source)
 
 
 if __name__ == '__main__':

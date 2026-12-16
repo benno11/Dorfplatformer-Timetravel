@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test build-ID resolution
+        run: python3 -m unittest discover -s comp -p test_manual_update_channels.py
       - name: Check cross-repository publishing token
         env:
           GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
