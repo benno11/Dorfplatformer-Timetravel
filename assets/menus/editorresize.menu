@@ -3,8 +3,11 @@ set grow_title "GROW LOCAL LEVEL"
 set width "WIDTH: "
 set height "HEIGHT: "
 set instructions "5-400 TILES; KEEPS TOP-LEFT AREA"
+set hold_hint "HOLD + OR - TO CHANGE 15 TILES/SEC"
 set panel_width 520
 set panel_height 280
+control decrease "-" decrease
+control increase "+" increase
 control apply "APPLY" apply
 control grow "GROW" grow
 control cancel "CANCEL" cancel

@@ -7950,21 +7950,13 @@ int RunGameApp(int argc, char** argv) {
                     const Frame* frame = nullptr;
                     if (id == 24) {
                         frame = cycleFrames[cycleIndex];
-                    } else if (currentWorldId == 6 && id >= 3 && id <= 11) {
-                        frame = frameByName("6.0");
                     } else {
-                        auto tileIt = tileFrameById.find((int)id);
-                        if (tileIt != tileFrameById.end()) {
-                            frame = frameByName(tileIt->second);
+                        if (const char* key = DefaultTiles::worldOverrideKey(currentWorldId, id, mapX, mapY))
+                            frame = frameByName(key);
+                        if (!frame) {
+                            auto tileIt = tileFrameById.find((int)id);
+                            if (tileIt != tileFrameById.end()) frame = frameByName(tileIt->second);
                         }
-                    }
-                    if (!frame && levelManager.worldId() == 3 && id >= 3 && id <= 11) {
-                        const unsigned int h = (unsigned int)mapX * 73856093u ^
-                                               (unsigned int)mapY * 19349663u ^
-                                               (unsigned int)id * 83492791u;
-                        const int v = (int)(h % 10u) + 1; // 1..10
-                        const std::string key = std::string("3.") + std::to_string(v);
-                        frame = frameByName(key);
                     }
                     if (!frame) {
                         frame = blocksFrameById[id];

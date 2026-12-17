@@ -1,4 +1,5 @@
 #include "EditorCanvas.h"
+#include "ResizeHoldRepeat.h"
 #include "ModalBackdrop.h"
 #include "PauseUiIcons.h"
 #include "DefaultTiles.h"
@@ -218,7 +219,7 @@ struct GrowLevelPromptResult {
     int width = 30;
     int height = 17;
 };
-GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink = false);
+GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink, SDL_Texture* background);
 
 unsigned short normalizeTileIdForSave(unsigned short id) {
     // Legacy/runtime empty tile convention is 2; saving 0 can cause bad loads/render fallbacks.
@@ -761,7 +762,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     }
 
     const std::vector<unsigned short> palette{
-        2, 7, 100, 101, 102, 103, 12, 13,
+        2, 7, 12, 13,
         14, 15, 16, 17, 18, 19, 20,
         24, 29, 30, 41, 49,
         51, 52, 53, 54, 55,
@@ -924,6 +925,17 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         if (id >= 0 && id < (int)blocksFrameById.size() && !blocksFrameById[id]) blocksFrameById[id] = &e.frame;
     }
 
+    auto editorThemeWorld = [&]() {
+        return editorConfig.themeOverride > 0 ? editorConfig.themeOverride : editorConfig.world;
+    };
+    auto editorTileFrame = [&](unsigned short id, int x, int y) -> const Frame* {
+        if (const char* key = DefaultTiles::worldOverrideKey(editorThemeWorld(), id, x, y)) {
+            auto it = blocksFrameByName.find(key);
+            if (it == blocksFrameByName.end()) it = blocksFrameByName.find(std::string(key) + ".png");
+            if (it != blocksFrameByName.end()) return &it->second;
+        }
+        return blocksFrameById[id];
+    };
     auto tileColor = [](unsigned short id, Uint8& r, Uint8& g, Uint8& b) {
         if (id == TileIds::BossBarrier) { r = 175; g = 70; b = 225; return; }
         if (id == 1) { r = 120; g = 120; b = 130; return; }
@@ -1599,8 +1611,9 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     if(tx<0 || ty<0 || tx>=gridW || ty>=gridH)return true;
                     return DefaultTiles::joins(grid[ty*gridW+tx],tx-x,ty-y);
                 };
-                if(generatedTerrain.draw(ren,id,x,y,SDL_FRect{(float)rc.x,(float)rc.y,(float)rc.w,(float)rc.h},occupied))continue;
-                const Frame* f = (id < blocksFrameById.size()) ? blocksFrameById[id] : nullptr;
+                const int theme = editorThemeWorld();
+                if(theme != 3 && theme != 6 && generatedTerrain.draw(ren,id,x,y,SDL_FRect{(float)rc.x,(float)rc.y,(float)rc.w,(float)rc.h},occupied))continue;
+                const Frame* f = editorTileFrame(id, x, y);
                 if (blocksTex && f) {
                     renderTileFrame(ren, blocksTex, *f, SDL_FRect{(float)rc.x,(float)rc.y,(float)rc.w,(float)rc.h});
                 } else {
@@ -1801,7 +1814,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             SDL_RenderDrawRect(ren, &r);
             if (!objectMode) {
                 const unsigned short pid = palette[i];
-                const Frame* pf = (pid < blocksFrameById.size()) ? blocksFrameById[pid] : nullptr;
+                const Frame* pf = editorTileFrame(pid, 0, 0);
                 SDL_Rect sw{r.x + 6, r.y + 6, 24, 24};
                 if (blocksTex && pf) {
                     renderFrame(ren, blocksTex, *pf, sw);
@@ -1943,13 +1956,13 @@ std::string RenameLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const st
     return renamed;
 }
 
-bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status) {
+bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status, SDL_Texture* background) {
     CancelNativeTextOverlay(ren);
     TileMap map;
     std::vector<ObjectInstance> objects;
     LevelMeta meta;
     if (!loadLevelBNNLVL(path, map, objects, meta)) { status = "Could not open this local level."; return false; }
-    const auto draft = RunGrowLevelPrompt(win, ren, map.w, map.h, true);
+    const auto draft = RunGrowLevelPrompt(win, ren, map.w, map.h, true, background);
     if (!draft.accepted) { status = "Resize cancelled."; return false; }
     LocalLevelEdits::ResizePlan plan;
     if (!LocalLevelEdits::planResize(map, objects, draft.width, draft.height, plan)) {
@@ -2156,8 +2169,12 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
     return {};
 }
 
-GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink) {
+GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink, SDL_Texture* background) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorresize.menu"));
+    ModalBackdrop backdrop;
+    backdrop.capture(ren, background ? background : SDL_GetRenderTarget(ren));
+    EditorCanvas canvas(ren);
+    EditorSkin skin(ren);
 
     GrowLevelPromptResult out;
     out.width = allowShrink ? std::clamp(currentW, 5, 400) : currentW;
@@ -2166,102 +2183,185 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
     int selectedRow = 0;
     auto clampW = [&](int v) { return std::clamp(v, allowShrink ? 5 : currentW, allowShrink ? 400 : std::max(400, currentW)); };
     auto clampH = [&](int v) { return std::clamp(v, allowShrink ? 5 : currentH, allowShrink ? 400 : std::max(400, currentH)); };
+    auto adjust = [&](int button, int count) {
+        selectedRow = button / 2;
+        const int delta = (button % 2 == 0 ? -count : count);
+        if (selectedRow == 0) out.width = clampW(out.width + delta);
+        else out.height = clampH(out.height + delta);
+    };
+    auto acceptGrow = [&]() {
+        out.accepted = (out.width != currentW || out.height != currentH);
+        running = false;
+    };
+
+    enum class Input { None, Mouse, Touch, Keyboard, Gamepad };
+    Input heldInput = Input::None;
+    int heldButton = -1;
+    Uint64 heldDevice = 0, heldControl = 0;
+    ResizeHoldRepeat repeat;
+    auto stopHold = [&]() { repeat.cancel(); heldInput = Input::None; heldButton = -1; };
+    auto beginHold = [&](int button, Input input, Uint64 device, Uint64 control) {
+        if (heldInput != Input::None) return;
+        heldInput = input;
+        heldButton = button;
+        heldDevice = device;
+        heldControl = control;
+        UiClickRelease::request();
+        if (button < 4) {
+            adjust(button, 1);
+            repeat.start(SDL_GetTicks());
+        }
+    };
+    auto matches = [&](Input input, Uint64 device, Uint64 control) {
+        return heldInput == input && heldDevice == device && heldControl == control;
+    };
+    IosAppSleep::Hook sleepHook([&](bool asleep) { if (asleep) stopHold(); });
+    const int panelW = std::max(520, (int)menuScript.number("panel_width"));
+    const int panelH = std::max(280, (int)menuScript.number("panel_height"));
     while (running) {
         int winW = 0, winH = 0;
         getWindowSizeInPixelsCompat(win, winW, winH);
-        SDL_Rect panel{winW / 2 - (int)menuScript.number("panel_width") / 2, winH / 2 - (int)menuScript.number("panel_height") / 2, (int)menuScript.number("panel_width"), (int)menuScript.number("panel_height")};
-        SDL_Rect rowW{panel.x + 20, panel.y + 66, panel.w - 40, 38};
-        SDL_Rect rowH{panel.x + 20, panel.y + 116, panel.w - 40, 38};
-        SDL_Rect rowWMinus{rowW.x + rowW.w - 96, rowW.y + 5, 40, rowW.h - 10};
-        SDL_Rect rowWPlus{rowW.x + rowW.w - 46, rowW.y + 5, 40, rowW.h - 10};
-        SDL_Rect rowHMinus{rowH.x + rowH.w - 96, rowH.y + 5, 40, rowH.h - 10};
-        SDL_Rect rowHPlus{rowH.x + rowH.w - 46, rowH.y + 5, 40, rowH.h - 10};
-        SDL_Rect growBtn{panel.x + 80, panel.y + 202, 150, 42};
-        SDL_Rect cancelBtn{panel.x + 290, panel.y + 202, 150, 42};
-        auto acceptGrow = [&]() {
-            out.accepted = (out.width != currentW || out.height != currentH);
-            running = false;
+        // Keep a comfortable, proportional touch target size on phones and
+        // HiDPI desktops; all hit testing uses the same logical coordinates.
+        const float scale = std::max(0.01f, std::min(winW / float(panelW + 80), winH / float(panelH + 60)));
+        SDL_SetRenderScale(ren, scale, scale);
+        const int uiW = (int)(winW / scale), uiH = (int)(winH / scale);
+        const SDL_Rect panel{(uiW - panelW) / 2, (uiH - panelH) / 2, panelW, panelH};
+        const SDL_Rect rowW{panel.x + 20, panel.y + 64, panel.w - 40, 48};
+        const SDL_Rect rowH{panel.x + 20, panel.y + 120, panel.w - 40, 48};
+        const SDL_Rect buttons[] {
+            {rowW.x + rowW.w - 116, rowW.y + 3, 52, 42},
+            {rowW.x + rowW.w - 58, rowW.y + 3, 52, 42},
+            {rowH.x + rowH.w - 116, rowH.y + 3, 52, 42},
+            {rowH.x + rowH.w - 58, rowH.y + 3, 52, 42},
+            {panel.x + panel.w / 2 - 180, panel.y + panel.h - 62, 160, 46},
+            {panel.x + panel.w / 2 + 20, panel.y + panel.h - 62, 160, 46}
         };
-        auto handlePoint = [&](int px, int py) {
-            SDL_Point pt{px, py};
-            if (SDL_PointInRect(&pt, &rowWMinus)) { selectedRow = 0; out.width = clampW(out.width - 1); return; }
-            if (SDL_PointInRect(&pt, &rowWPlus)) { selectedRow = 0; out.width = clampW(out.width + 1); return; }
-            if (SDL_PointInRect(&pt, &rowHMinus)) { selectedRow = 1; out.height = clampH(out.height - 1); return; }
-            if (SDL_PointInRect(&pt, &rowHPlus)) { selectedRow = 1; out.height = clampH(out.height + 1); return; }
-            if (SDL_PointInRect(&pt, &rowW)) { selectedRow = 0; return; }
-            if (SDL_PointInRect(&pt, &rowH)) { selectedRow = 1; return; }
-            if (SDL_PointInRect(&pt, &growBtn)) { acceptGrow(); return; }
-            if (SDL_PointInRect(&pt, &cancelBtn)) { running = false; return; }
+        auto pointerDown = [&](SDL_Point point, Input input, Uint64 device, Uint64 control) {
+            if (heldInput != Input::None) return;
+            for (int i = 0; i < 6; ++i) {
+                if (SDL_PointInRect(&point, &buttons[i])) {
+                    beginHold(i, input, device, control);
+                    return;
+                }
+            }
+            if (SDL_PointInRect(&point, &rowW)) selectedRow = 0;
+            else if (SDL_PointInRect(&point, &rowH)) selectedRow = 1;
         };
+        auto pointerMove = [&](SDL_Point point) {
+            if (heldButton >= 0 && !SDL_PointInRect(&point, &buttons[heldButton])) stopHold();
+        };
+        auto pointerUp = [&](SDL_Point point) {
+            const int button = heldButton;
+            stopHold();
+            if (button == 4 && SDL_PointInRect(&point, &buttons[4])) acceptGrow();
+            if (button == 5 && SDL_PointInRect(&point, &buttons[5])) running = false;
+        };
+
         SDL_Event e;
         while (IosAppSleep::pollEvent(&e)) {
-            if (e.type == SDL_QUIT) { SDL_PushEvent(&e); running = false; break; }
-            if (e.type == SDL_KEYDOWN && e.key.repeat == 0) {
-                if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) { running = false; break; }
-                if (e.key.key == SDLK_UP || e.key.key == SDLK_DOWN || e.key.key == SDLK_TAB) { selectedRow = 1 - selectedRow; continue; }
-                int& v = selectedRow == 0 ? out.width : out.height;
-                const int step = (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) ? 10 : 1;
-                auto clampSelected = [&](int value) { return selectedRow == 0 ? clampW(value) : clampH(value); };
-                if (e.key.key == SDLK_LEFT || e.key.key == SDLK_MINUS || e.key.key == SDLK_KP_MINUS || e.key.key == SDLK_PAGEDOWN) { v = clampSelected(v - step); continue; }
-                if (e.key.key == SDLK_RIGHT || e.key.key == SDLK_EQUALS || e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS || e.key.key == SDLK_PAGEUP) { v = clampSelected(v + step); continue; }
-                if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) { acceptGrow(); break; }
-            }
+            if (e.type == SDL_QUIT || e.type == SDL_EVENT_TERMINATING) { SDL_PushEvent(&e); running = false; break; }
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+                e.type == SDL_EVENT_DID_ENTER_BACKGROUND || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                e.type == SDL_EVENT_WINDOW_RESIZED) { stopHold(); continue; }
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+                const auto key = e.key.key;
+                if (key == SDLK_ESCAPE || key == SDLK_AC_BACK) { running = false; break; }
+                if (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_TAB) {
+                    stopHold(); selectedRow = 1 - selectedRow; continue;
+                }
+                if (key == SDLK_RETURN || key == SDLK_KP_ENTER) { UiClickRelease::request(); acceptGrow(); break; }
+                if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
+                    stopHold(); UiClickRelease::request(); adjust(selectedRow * 2 + (key == SDLK_PAGEUP), 10); continue;
+                }
+                if (key == SDLK_LEFT || key == SDLK_MINUS || key == SDLK_KP_MINUS)
+                    beginHold(selectedRow * 2, Input::Keyboard, e.key.which, e.key.scancode);
+                else if (key == SDLK_RIGHT || key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS)
+                    beginHold(selectedRow * 2 + 1, Input::Keyboard, e.key.which, e.key.scancode);
+            } else if (e.type == SDL_EVENT_KEY_UP && matches(Input::Keyboard, e.key.which, e.key.scancode)) stopHold();
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 const auto button = e.gbutton.button;
                 if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) { running = false; break; }
-                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) selectedRow = 1 - selectedRow;
-                if (button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
-                    const int step = button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? -1 : 1;
-                    if (selectedRow == 0) out.width = clampW(out.width + step);
-                    else out.height = clampH(out.height + step);
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
+                    stopHold(); selectedRow = 1 - selectedRow;
                 }
-                if (button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_START) { acceptGrow(); break; }
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT)
+                    beginHold(selectedRow * 2 + (button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT), Input::Gamepad, e.gbutton.which, button);
+                if (button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_START) { UiClickRelease::request(); acceptGrow(); break; }
+            } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && matches(Input::Gamepad, e.gbutton.which, e.gbutton.button)) stopHold();
+            else if (e.type == SDL_EVENT_GAMEPAD_REMOVED && heldInput == Input::Gamepad && heldDevice == e.gdevice.which) stopHold();
+
+            if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
+                e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
+                const SDL_Point point{(int)(e.tfinger.x * uiW), (int)(e.tfinger.y * uiH)};
+                const auto device = e.tfinger.touchID, finger = e.tfinger.fingerID;
+                if (e.type == SDL_EVENT_FINGER_DOWN) pointerDown(point, Input::Touch, device, finger);
+                else if (matches(Input::Touch, device, finger)) {
+                    if (e.type == SDL_EVENT_FINGER_MOTION) pointerMove(point);
+                    else if (e.type == SDL_EVENT_FINGER_UP) pointerUp(point);
+                    else stopHold();
+                }
             }
-            if (e.type == SDL_EVENT_FINGER_DOWN) handlePoint((int)(e.tfinger.x * winW), (int)(e.tfinger.y * winH));
-            if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) handlePoint((int)e.button.x, (int)e.button.y);
-            if (e.type == SDL_MOUSEWHEEL) {
+            canvas.mouseEvent(e);
+            if ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
+                const SDL_Point point{(int)e.button.x, (int)e.button.y};
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) pointerDown(point, Input::Mouse, e.button.which, e.button.button);
+                else if (matches(Input::Mouse, e.button.which, e.button.button)) pointerUp(point);
+            } else if (e.type == SDL_EVENT_MOUSE_MOTION && heldInput == Input::Mouse && e.motion.which == heldDevice) {
+                pointerMove({(int)e.motion.x, (int)e.motion.y});
+            } else if (e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && heldInput == Input::Mouse) stopHold();
+            if (e.type == SDL_EVENT_MOUSE_WHEEL && heldInput == Input::None) {
                 if (selectedRow == 0) out.width = clampW(out.width + e.wheel.y);
                 else out.height = clampH(out.height + e.wheel.y);
             }
+            if (!running) break;
         }
+        if (!running) break;
+        if (heldButton >= 0 && heldButton < 4) {
+            const int count = repeat.poll(SDL_GetTicks());
+            if (count) adjust(heldButton, count);
+        }
+
+        // Draw the blurred menu with its usual presentation underneath the modal.
+        SDL_SetRenderScale(ren, 1, 1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
+        if (auto* texture = backdrop.texture()) {
+            const SDL_Rect dst = computePresentRect(winW, winH, backdrop.sourceWidth(), backdrop.sourceHeight());
+            SDL_RenderTexture(ren, texture, static_cast<const SDL_Rect*>(nullptr), &dst);
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(ren, 0, 0, 0, 92);
+            const SDL_Rect dim{0, 0, winW, winH};
+            SDL_RenderFillRect(ren, &dim);
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+        }
+        SDL_SetRenderScale(ren, scale, scale);
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
-        SDL_RenderFillRect(ren, &panel);
-        SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
-        SDL_RenderDrawRect(ren, &panel);
-        DrawGameText(ren, panel.x + 20, panel.y + 20, 3, allowShrink ? menuScript.title : menuScript.text("grow_title"));
-        auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& text) {
+        skin.draw(ren, panel, false, true);
+        const auto title = allowShrink ? menuScript.title : menuScript.text("grow_title");
+        DrawGameText(ren, panel.x + (panel.w - MeasureTextWidth(3, title)) / 2, panel.y + 20, 3, title);
+        auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& label) {
             SDL_SetRenderDrawColor(ren, selected ? 68 : 50, selected ? 98 : 72, selected ? 158 : 108, 255);
-            SDL_RenderFillRect(ren, &r);
-            SDL_SetRenderDrawColor(ren, 220, 225, 235, 255);
-            SDL_RenderDrawRect(ren, &r);
-            DrawGameText(ren, r.x + 10, r.y + 10, 2, text);
+            skin.draw(ren, r, selected);
+            DrawGameText(ren, r.x + 14, r.y + 14, 2, label);
         };
-        auto drawAdjust = [&](const SDL_Rect& r, const char* label) {
+        auto drawButton = [&](int index, const std::string& label) {
+            const auto& r = buttons[index];
             SDL_SetRenderDrawColor(ren, 44, 60, 92, 255);
-            SDL_RenderFillRect(ren, &r);
-            SDL_SetRenderDrawColor(ren, 220, 225, 235, 255);
-            SDL_RenderDrawRect(ren, &r);
-            DrawGameText(ren, r.x + 12, r.y + 6, 2, label);
+            skin.draw(ren, r, heldButton == index);
+            DrawGameText(ren, r.x + (r.w - MeasureTextWidth(2, label)) / 2, r.y + (r.h - 20) / 2, 2, label);
         };
-        drawRow(rowW, selectedRow == 0, std::string(menuScript.text("width")) + std::to_string(out.width));
-        drawRow(rowH, selectedRow == 1, std::string(menuScript.text("height")) + std::to_string(out.height));
-        drawAdjust(rowWMinus, "-");
-        drawAdjust(rowWPlus, "+");
-        drawAdjust(rowHMinus, "-");
-        drawAdjust(rowHPlus, "+");
-        if (allowShrink) DrawGameText(ren, panel.x + 20, panel.y + 174, 2, menuScript.text("instructions"));
-        SDL_SetRenderDrawColor(ren, 55, 95, 70, 255);
-        SDL_RenderFillRect(ren, &growBtn);
-        SDL_SetRenderDrawColor(ren, 205, 235, 210, 255);
-        SDL_RenderDrawRect(ren, &growBtn);
-        DrawGameText(ren, growBtn.x + 42, growBtn.y + 12, 2, allowShrink ? menuScript.control("apply").label : menuScript.control("grow").label);
-        SDL_SetRenderDrawColor(ren, 80, 55, 70, 255);
-        SDL_RenderFillRect(ren, &cancelBtn);
-        SDL_SetRenderDrawColor(ren, 235, 205, 210, 255);
-        SDL_RenderDrawRect(ren, &cancelBtn);
-        DrawGameText(ren, cancelBtn.x + 34, cancelBtn.y + 12, 2, menuScript.control("cancel").label);
+        drawRow(rowW, selectedRow == 0, menuScript.text("width") + std::to_string(out.width));
+        drawRow(rowH, selectedRow == 1, menuScript.text("height") + std::to_string(out.height));
+        for (int i = 0; i < 4; ++i) {
+            const auto& label = menuScript.control(i % 2 == 0 ? "decrease" : "increase").label;
+            drawButton(i, label.empty() ? (i % 2 == 0 ? "-" : "+") : label);
+        }
+        if (allowShrink) DrawGameText(ren, panel.x + 22, panel.y + 175, 1, menuScript.text("instructions"));
+        DrawGameText(ren, panel.x + 22, panel.y + 190, 1, menuScript.text("hold_hint"));
+        drawButton(4, allowShrink ? menuScript.control("apply").label : menuScript.control("grow").label);
+        drawButton(5, menuScript.control("cancel").label);
         AudioSystem::pumpEventSfx();
         SDL_RenderPresent(ren); IosAppSleep::framePresented();
         SDL_Delay(16);

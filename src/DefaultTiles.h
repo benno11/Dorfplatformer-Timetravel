@@ -3,6 +3,18 @@ namespace DefaultTiles {
 inline bool contains(unsigned short id) {
     return (id >= 3 && id <= 11) || (id >= 38 && id <= 40) || (id >= 100 && id <= 103);
 }
+// Worlds 3 and 6 replace default ground artwork, including the automatically
+// generated grass extensions. Keep the saved tile IDs and collisions intact.
+inline const char* worldOverrideKey(int world, unsigned short id, int x, int y) {
+    if (!((id >= 3 && id <= 11) || (id >= 100 && id <= 103))) return nullptr;
+    if (world == 6) return "6.0";
+    if (world != 3) return nullptr;
+    constexpr const char* variants[] = {"3.1","3.2","3.3","3.4","3.5","3.6","3.7","3.8","3.9","3.10"};
+    const unsigned h = static_cast<unsigned>(x) * 73856093u ^
+                       static_cast<unsigned>(y) * 19349663u ^
+                       static_cast<unsigned>(id) * 83492791u;
+    return variants[h % 10u];
+}
 // A slope joins only along filled corners/edges, not across its empty half.
 // dx/dy locate the neighboring tile relative to the block being rendered.
 inline bool joins(unsigned short id, int dx, int dy) {

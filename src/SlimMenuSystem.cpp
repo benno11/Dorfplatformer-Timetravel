@@ -2526,7 +2526,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
                     *ctx.selectedLevelPath = path;
                     if (ctx.selectedLevelName && path != level.path) *ctx.selectedLevelName = std::filesystem::path(path).stem().string();
                 }
-            } else ResizeLocalLevelForMenu(ctx.win, ctx.ren, path, status);
+            } else ResizeLocalLevelForMenu(ctx.win, ctx.ren, path, status, ctx.gameTarget);
             runtime.localLevelsLoaded = false;
             const auto refreshed = filteredGeneratedLevels("local", runtime, ctx);
             for (size_t i = 0; i < refreshed.size(); ++i) {

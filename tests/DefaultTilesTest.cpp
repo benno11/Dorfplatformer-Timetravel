@@ -4,13 +4,24 @@
 #endif
 #include <cassert>
 #include <initializer_list>
+#include <string_view>
 int main(){
  assert(DefaultTiles::select(false,false,true,false)==40);
  assert(DefaultTiles::select(false,true,false,true)==9);
  assert(DefaultTiles::select(false,true,true,false)==11);
  assert(DefaultTiles::select(false,false,false,true)==39);
  for(int mask=0;mask<16;++mask) assert(DefaultTiles::contains(DefaultTiles::select(mask&1,mask&2,mask&4,mask&8)));
- for(int id=100;id<=103;++id) assert(DefaultTiles::contains(id));
+ for(int id=100;id<=103;++id) {
+  assert(DefaultTiles::contains(id));
+  assert(std::string_view(DefaultTiles::worldOverrideKey(6,id,2,4))=="6.0");
+  const auto key=std::string_view(DefaultTiles::worldOverrideKey(3,id,2,4));
+  assert(key.substr(0,2)=="3.");
+  assert(key==DefaultTiles::worldOverrideKey(3,id,2,4));
+  assert(!DefaultTiles::worldOverrideKey(1,id,2,4));
+ }
+ assert(std::string_view(DefaultTiles::worldOverrideKey(6,7,0,0))=="6.0");
+ assert(!DefaultTiles::worldOverrideKey(6,24,0,0));
+ assert(!DefaultTiles::worldOverrideKey(3,104,0,0));
  auto strip=[](int x,int y){return y==0 && x>=0 && x<=5;};
  assert(DefaultTiles::selectAt(0,0,strip)==39);
  assert(DefaultTiles::selectAt(1,0,strip)==38);
