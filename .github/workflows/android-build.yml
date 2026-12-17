@@ -656,10 +656,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - sdk: iphonesimulator
-            triplet: arm64-ios-simulator
-            artifact_suffix: simulator
-            build_mode: build
+          # Package only for physical iOS devices. Simulator builds remain local.
           - sdk: iphoneos
             triplet: arm64-ios
             artifact_suffix: device
