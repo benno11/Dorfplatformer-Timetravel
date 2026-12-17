@@ -19,5 +19,5 @@ std::string PromptAuthenticatorCode(SDL_Window* win, SDL_Renderer* ren);
 std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const std::string& title);
 std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery, SDL_Texture* background = nullptr);
 std::string RenameLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status);
-bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status);
+bool ResizeLocalLevelForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& path, std::string& status, SDL_Texture* background = nullptr);
 bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText);
