@@ -169,9 +169,11 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 }
 
 struct SlimRuntime {
-    ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop;
-    Uint64 lastTitleBackdropTicks = 0;
-    bool titleBackdropAttempted = false;
+    ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop, buttonBackdrop;
+    Uint64 lastTitleBackdropTicks = 0, lastButtonBackdropTicks = 0;
+    SDL_Rect buttonBackdropPanel{};
+    float buttonBackdropScale = 0;
+    bool titleBackdropAttempted = false, buttonBackdropAttempted = false;
     bool dialogOpen = false, dialogCaptured = false, hasRenderedMenu = false;
     ButtonAnimations buttonAnimations;
     AccountMenu::Form accountForm;
@@ -1709,7 +1711,7 @@ bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* n
 }
 
 // Preserve the existing window art but let the blurred originating scene show
-// through the whole panel. Interactive button textures stay fully readable.
+// through the whole panel, while keeping the menu art readable.
 void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& panel) {
     constexpr Uint8 panelOpacity = 224; // About 88% opaque; keep the frosted scene subtle.
     bool textured = false;
@@ -1726,6 +1728,34 @@ void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, con
         SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(ren, 34, 49, 65, panelOpacity);
         SDL_RenderFillRect(ren, &panel);
+        SDL_SetRenderDrawBlendMode(ren, previousBlend);
+    }
+}
+
+// Keep the bevels, outlines, badges and text sharp; only the button fill
+// reveals the lightly blurred panel. The difficulty dialog already has a
+// blurred parent backdrop, so it can use the same translucent artwork.
+void drawFrostedMenuButton(SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& rect,
+                           SDL_Color fallback, ModalBackdrop* backdrop = nullptr) {
+    constexpr Uint8 opacity = 242; // ~95% opaque.
+    if (backdrop && rect.w > 6 && rect.h > 6) {
+        const SDL_FRect inside{float(rect.x+3), float(rect.y+3), float(rect.w-6), float(rect.h-6)};
+        backdrop->drawRegion(ren, inside);
+    }
+    bool textured = false;
+    if (runtime.menuTexture) {
+        Uint8 previousAlpha = 255;
+        SDL_GetTextureAlphaMod(runtime.menuTexture, &previousAlpha);
+        SDL_SetTextureAlphaMod(runtime.menuTexture, opacity);
+        textured = drawMenuSprite(runtime, ren, "button_genreaic", rect, 6.0f);
+        SDL_SetTextureAlphaMod(runtime.menuTexture, previousAlpha);
+    }
+    if (!textured) {
+        SDL_BlendMode previousBlend = SDL_BLENDMODE_NONE;
+        SDL_GetRenderDrawBlendMode(ren, &previousBlend);
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(ren, fallback.r, fallback.g, fallback.b, opacity);
+        SDL_RenderFillRect(ren, &rect);
         SDL_SetRenderDrawBlendMode(ren, previousBlend);
     }
 }
@@ -1819,10 +1849,8 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         const bool focused = i == runtime.difficultyFocus;
         const auto rect = runtime.buttonAnimations.drawRect(10000 + i, layout.buttons[i], focused,
             ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, !runtime.difficultySaving);
-        if (!drawMenuSprite(runtime, ctx.ren, "button_genreaic", rect, 6.0f)) {
-            SDL_SetRenderDrawColor(ctx.ren, chosen ? 65 : 48, chosen ? 135 : 73, chosen ? 170 : 98, 255);
-            SDL_RenderFillRect(ctx.ren, &rect);
-        }
+        drawFrostedMenuButton(runtime, ctx.ren, rect,
+            chosen ? SDL_Color{65,135,170,255} : SDL_Color{48,73,98,255});
         if (i <= 9) {
             const int size = std::max(1, std::min(rect.w - 8, rect.h - 8));
             const SDL_Rect badge{i == 0 ? rect.x + 8 : rect.x + (rect.w - size) / 2,
@@ -1889,6 +1917,17 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     const SDL_Rect panel = layout.panel;
     SDL_SetRenderClipRect(ctx.ren, &panel);
     drawTranslucentMenuPanel(runtime, ctx.ren, panel);
+    // Capture only the scene and panel, before any text or controls. One
+    // lightweight cache serves every scrolling/animated button at 10 Hz.
+    const Uint64 now = SDL_GetTicks();
+    if (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
+        !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale) {
+        runtime.buttonBackdropAttempted = true;
+        runtime.lastButtonBackdropTicks = now;
+        runtime.buttonBackdropPanel = panel;
+        runtime.buttonBackdropScale = layout.scale;
+        runtime.buttonBackdrop.capture(ctx.ren, ctx.gameTarget, ModalBackdrop::Profile::SlimButtons);
+    }
 
     const std::string title = expandVars(menu.title, runtime, ctx);
     const bool characterPreview = (menu.name == "charactercreator" || menu.name == "characterpresets" ||
@@ -2021,12 +2060,9 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const Uint8 brightness = isSelected ? 255 : 205;
             SDL_SetTextureColorMod(runtime.menuTexture, brightness, brightness, brightness);
         }
-        const bool textured = drawMenuSprite(runtime, ctx.ren, "button_genreaic", r, 6.0f);
+        drawFrostedMenuButton(runtime, ctx.ren, r,
+            isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, &runtime.buttonBackdrop);
         if (runtime.menuTexture) SDL_SetTextureColorMod(runtime.menuTexture, 255, 255, 255);
-        if (!textured) {
-            SDL_SetRenderDrawColor(ctx.ren, isSelected ? 96 : 54, isSelected ? 116 : 74, isSelected ? 134 : 92, 255);
-            SDL_RenderFillRect(ctx.ren, &r);
-        }
         SDL_SetRenderDrawColor(ctx.ren, isSelected ? 220 : 160, isSelected ? 232 : 184, isSelected ? 242 : 204, 255);
         SDL_RenderRect(ctx.ren, &r);
         const int iconSize = std::max(12, std::min(36, r.h - 6));
@@ -2918,6 +2954,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             runtime.accountForm.password.clear();
         }
         runtime.buttonAnimations.clear();
+        runtime.buttonBackdrop.reset();
+        runtime.buttonBackdropAttempted = false;
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
         const bool enteringDialog = menu.dialogWidth > 0 && !runtime.dialogOpen;
         if (enteringDialog && runtime.hasRenderedMenu)

@@ -84,6 +84,20 @@ int main() {
         }
         require(SDL_ReadSurfacePixel(surface,0,48,&r,&g,&b,&a) && r>=250 && b<=4,"Blur darkened the image edge");
 
+        // SlimMenu buttons sample only their own area, even when their
+        // layout is scaled. The single-pass blur blends nearby pixels.
+        require(backdrop.capture(renderer,scene,ModalBackdrop::Profile::SlimButtons),"Button blur capture failed");
+        require(SDL_SetRenderTarget(renderer,nullptr),"Button output target failed");
+        SDL_SetRenderDrawColor(renderer,0,255,0,255);
+        require(SDL_RenderClear(renderer),"Button output clear failed");
+        require(SDL_SetRenderScale(renderer,2,2),"Set scaled button layout");
+        require(backdrop.drawRegion(renderer,{24,14,16,20}),"Button blur draw failed");
+        require(SDL_SetRenderScale(renderer,1,1) && SDL_RenderPresent(renderer),"Button blur presentation failed");
+        require(SDL_ReadSurfacePixel(surface,64,48,&r,&g,&b,&a) && r>15 && b>15 && g<5,
+                "Button blur must sample the scene at the correct scale");
+        require(SDL_ReadSurfacePixel(surface,46,48,&r,&g,&b,&a) && r<5 && b<5 && g>=250,
+                "Button blur must remain inside the button bounds");
+
         // Flashing-player blur is local, with texture UVs matching the scene
         // even at gameplay zoom. Outside the feathered area nothing changes.
         require(backdrop.capture(renderer,scene,ModalBackdrop::Profile::TouchControls),"Local blur capture failed");
