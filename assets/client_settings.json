@@ -25,7 +25,8 @@
       "menu_music_enabled": true,
       "mute_all_audio": false,
       "music_volume": 67,
-      "sfx_volume": 50
+      "sfx_volume": 50,
+      "ios_background_audio": "mix"
     },
     "controls": {
       "move_left": 4,

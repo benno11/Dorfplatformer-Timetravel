@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <optional>
+#include "IosBackgroundAudio.h"
 
 class AudioSystem {
 public:
@@ -25,6 +27,7 @@ public:
     void unloadGlobalAssets();
 
     void applyVolumes(bool muteAllAudio, int musicVolume, int sfxVolume);
+    void setBackgroundAudioMode(IosBackgroundAudio::Mode mode);
     void applyMenuMusicToggle(bool menuMusicEnabled);
     void setLoopingEnabled(bool enabled);
     bool isLoopingEnabled() const;
@@ -48,6 +51,9 @@ public:
 
 private:
     void applyOutputGain();
+    void applyBackgroundAudioPolicy();
+    IosBackgroundAudio::Mode backgroundAudioMode_ = IosBackgroundAudio::Mode::Mix;
+    std::optional<IosBackgroundAudio::Mode> appliedBackgroundAudioMode_;
     bool loading_ = false, sleeping_ = false;
     bool editorActive_ = false, menuMusicRequested_ = false;
     float pauseGain_ = 1.0f;

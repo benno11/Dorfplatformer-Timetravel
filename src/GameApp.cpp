@@ -1717,6 +1717,7 @@ int RunGameApp(int argc, char** argv) {
     float fastTravelChangeDelay = 0.0f;
     int musicVolume = 96; // 0..128
     int sfxVolume = 96;   // 0..128
+    auto iosBackgroundAudio = IosBackgroundAudio::Mode::Mix;
     const std::string localClientSettingsPath = Edition::lite ? "client_settings_lite.json" : "client_settings.json";
     const std::string appSaveRootPath = GetAppSaveRootPath();
     bool restartRequested = false;
@@ -1889,7 +1890,8 @@ int RunGameApp(int argc, char** argv) {
             {"menu_music_enabled", menuMusicEnabled},
             {"mute_all_audio", muteAllAudio},
             {"music_volume", musicVolume},
-            {"sfx_volume", sfxVolume}
+            {"sfx_volume", sfxVolume},
+            {"ios_background_audio", IosBackgroundAudio::setting(iosBackgroundAudio)}
         };
         settings["controls"] = {
             {"move_left", (int)keybinds.moveLeft},
@@ -2083,6 +2085,8 @@ int RunGameApp(int argc, char** argv) {
                     if (a.contains("mute_all_audio") && a["mute_all_audio"].is_boolean()) muteAllAudio = a["mute_all_audio"].get<bool>();
                     if (a.contains("music_volume") && a["music_volume"].is_number_integer()) musicVolume = std::clamp(a["music_volume"].get<int>(), 0, 128);
                     if (a.contains("sfx_volume") && a["sfx_volume"].is_number_integer()) sfxVolume = std::clamp(a["sfx_volume"].get<int>(), 0, 128);
+                    if (a.contains("ios_background_audio") && a["ios_background_audio"].is_string())
+                        iosBackgroundAudio = IosBackgroundAudio::parse(a["ios_background_audio"].get<std::string>());
                 }
                 if (s.contains("controls") && s["controls"].is_object()) {
                     const auto& c = s["controls"];
@@ -2349,6 +2353,7 @@ int RunGameApp(int argc, char** argv) {
     SDL_Log("Build UUID: %s", buildUuid.c_str());
     auto applyAudioVolumes = [&]() {
         audio.applyVolumes(muteAllAudio, musicVolume, sfxVolume);
+        audio.setBackgroundAudioMode(iosBackgroundAudio);
     };
     applyAudioVolumes();
     auto applyMenuMusicToggle = [&]() {
@@ -2710,6 +2715,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.keyPause = &keybinds.pause;
     frontendCtx.musicVolume = &musicVolume;
     frontendCtx.sfxVolume = &sfxVolume;
+    frontendCtx.iosBackgroundAudio = &iosBackgroundAudio;
     frontendCtx.uiScalePercent = &uiScalePercent;
     frontendCtx.uiEdgePadding = &uiEdgePadding;
     frontendCtx.levelListPageSize = &levelListPageSize;

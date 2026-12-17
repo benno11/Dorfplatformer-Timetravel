@@ -567,6 +567,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.androidPauseButtonEnabled = ctx.androidPauseButtonEnabled;
         slim.musicVolume = ctx.musicVolume;
         slim.sfxVolume = ctx.sfxVolume;
+        slim.iosBackgroundAudio = ctx.iosBackgroundAudio;
         slim.uiScalePercent = ctx.uiScalePercent;
         slim.uiEdgePadding = ctx.uiEdgePadding;
         slim.levelListPageSize = ctx.levelListPageSize;

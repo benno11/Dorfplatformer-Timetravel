@@ -438,6 +438,8 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (!keyValue.empty()) return keyValue;
     if (var == "music_volume" && ctx.musicVolume) return std::to_string(*ctx.musicVolume);
     if (var == "sfx_volume" && ctx.sfxVolume) return std::to_string(*ctx.sfxVolume);
+    if (var == "ios_background_audio" && ctx.iosBackgroundAudio)
+        return IosBackgroundAudio::label(*ctx.iosBackgroundAudio);
     if (var == "ui_scale_percent" && ctx.uiScalePercent) return std::to_string(UiScale::effectivePercent(*ctx.uiScalePercent));
     if (var == "ui_edge_padding" && ctx.uiEdgePadding) return std::to_string(*ctx.uiEdgePadding);
     if (var == "level_list_page_size") return std::to_string(LevelListPagination::clamp(ctx.levelListPageSize ? *ctx.levelListPageSize : LevelListPagination::kDefault));
@@ -2814,6 +2816,14 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         const bool ok = putServerUpdateTrigger(ctx, status);
         runtime.vars["account_action_status"] = status.empty() ? (ok ? "Server update triggered." : "Server update failed.") : status;
         runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
+    if (command == "cycle_ios_background_audio") {
+        if (PLATFORMER_IOS && ctx.iosBackgroundAudio) {
+            *ctx.iosBackgroundAudio = IosBackgroundAudio::next(*ctx.iosBackgroundAudio);
+            if (ctx.applyAudioVolumes) ctx.applyAudioVolumes();
+            if (ctx.saveClientSettings) ctx.saveClientSettings();
+        }
         return SlimMenuExit::Continue;
     }
     if (command == "toggle") {

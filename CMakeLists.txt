@@ -239,6 +239,10 @@ if(PLATFORMER_LITE_EDITION AND NOT ANDROID AND NOT WIN32 AND NOT IOS)
   set_target_properties(platformer PROPERTIES OUTPUT_NAME "platformer-lite")
 endif()
 if(APPLE AND IOS)
+  enable_language(OBJCXX)
+  target_sources(platformer PRIVATE src/IosBackgroundAudio.mm)
+  set_target_properties(platformer PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+  target_link_libraries(platformer PRIVATE "-framework AVFoundation")
   # Each SDK has its own build tree (comp/ios.sh). Avoid Xcode leaking a
   # literal ${EFFECTIVE_PLATFORM_NAME} into TARGET_BUNDLE_DIR and copy paths.
   set_property(GLOBAL PROPERTY XCODE_EMIT_EFFECTIVE_PLATFORM_NAME OFF)

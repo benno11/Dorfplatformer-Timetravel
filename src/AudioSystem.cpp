@@ -457,6 +457,7 @@ bool AudioSystem::initialize() {
 #endif
 
     setLoading(loading_);
+    applyBackgroundAudioPolicy();
     return impl_->ready;
 }
 
@@ -464,6 +465,12 @@ void AudioSystem::shutdown() {
     if (eventAudio == this) { eventAudio = nullptr; SoundEvents::take(); }
     if (!impl_) return;
     if (impl_->shuttingDown) return;
+#if PLATFORMER_IOS
+    if (impl_->ready && appliedBackgroundAudioMode_ &&
+        *appliedBackgroundAudioMode_ != IosBackgroundAudio::Mode::Mix)
+        IosBackgroundAudio::apply(IosBackgroundAudio::Mode::Mix);
+    appliedBackgroundAudioMode_.reset();
+#endif
     impl_->shuttingDown = true;
 
 #if defined(__ANDROID__)
@@ -527,13 +534,34 @@ void AudioSystem::resetGameplayPause() {
     applyOutputGain();
 }
 
+void AudioSystem::applyBackgroundAudioPolicy() {
+#if PLATFORMER_IOS
+    if (!isReady() || impl_->shuttingDown) return;
+    const auto desired = IosBackgroundAudio::effective(backgroundAudioMode_, loading_, sleeping_,
+                                                        muted_, musicVolume_, sfxVolume_);
+    if (appliedBackgroundAudioMode_ == desired) return;
+    if (IosBackgroundAudio::apply(desired)) appliedBackgroundAudioMode_ = desired;
+#endif
+}
+
+void AudioSystem::setBackgroundAudioMode(IosBackgroundAudio::Mode mode) {
+    backgroundAudioMode_ = mode;
+    applyBackgroundAudioPolicy();
+}
+
 void AudioSystem::setLoading(bool loading) {
+    const bool changed = loading_ != loading;
     loading_ = loading;
     applyOutputGain();
+    if (changed) applyBackgroundAudioPolicy();
 }
 
 void AudioSystem::setSleeping(bool sleeping) {
     sleeping_ = sleeping;
+#if PLATFORMER_IOS
+    // SDL can restore its audio session during a foreground transition.
+    appliedBackgroundAudioMode_.reset();
+#endif
 #if AUDIO_HAS_SDL3_MIXER
     if (g_mix_mixer) {
         if (sleeping) (void)MIX_PauseAllTracks(g_mix_mixer);
@@ -541,6 +569,7 @@ void AudioSystem::setSleeping(bool sleeping) {
     }
 #endif
     applyOutputGain();
+    applyBackgroundAudioPolicy();
 }
 
 bool AudioSystem::isReady() const { return impl_ && impl_->ready; }
@@ -668,6 +697,7 @@ void AudioSystem::unloadGlobalAssets() {
 
 void AudioSystem::applyVolumes(bool muteAllAudio, int musicVolume, int sfxVolume) {
     muted_ = muteAllAudio; musicVolume_ = musicVolume; sfxVolume_ = sfxVolume;
+    applyBackgroundAudioPolicy();
     if (!isReady() || impl_->shuttingDown) return;
 #if defined(__ANDROID__)
     if (impl_->usingJavaBackend) {

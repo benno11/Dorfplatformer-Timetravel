@@ -1,4 +1,5 @@
 #pragma once
+#include "IosBackgroundAudio.h"
 
 #include <SDL3/SDL.h>
 
@@ -67,6 +68,7 @@ struct SlimMenuContext {
     bool* androidPauseButtonEnabled = nullptr;
     int* musicVolume = nullptr;
     int* sfxVolume = nullptr;
+    IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;
     int* uiScalePercent = nullptr;
     int* uiEdgePadding = nullptr;
     int* levelListPageSize = nullptr;
