@@ -26,6 +26,7 @@ struct TextCacheEntry {
     SDL_Texture* tex = nullptr;
     int w = 0;
     int h = 0;
+    int contentTextureW = 0, contentTextureH = 0, shadowPadding = 0;
     Uint64 lastUsedTicks = 0;
 };
 struct RendererTextCache {
@@ -137,7 +138,21 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
 
         const int rasterWidth = composed->w, rasterHeight = composed->h;
         SDL_Surface* smoothed = DownsampleTextSurface(composed, kTextDownsampleFactor);
-        SDL_Texture* tex = smoothed ? SDL_CreateTextureFromSurface(ren, smoothed) : nullptr;
+        // Add the blur after filtering at the cached texture resolution. The
+        // padded output retains the original glyph dimensions and alignment.
+        int shadowPadding = 0;
+        const int contentTextureW = smoothed ? smoothed->w : 0;
+        const int contentTextureH = smoothed ? smoothed->h : 0;
+        const int shadowRadius = std::clamp((int)std::ceil((1.1f + scaled * .20f) * normalizedRaster), 1, 24);
+        const Uint8 shadowOpacity = (Uint8)((unsigned(fillColor.a) * 170 + 127) / 255);
+        SDL_Surface* shadowed = smoothed ? AddTextBlurShadow(smoothed, shadowRadius, shadowOpacity, shadowPadding) : nullptr;
+        SDL_Surface* textureSurface = shadowed ? shadowed : smoothed;
+        SDL_Texture* tex = textureSurface ? SDL_CreateTextureFromSurface(ren, textureSurface) : nullptr;
+        if (!tex && shadowed) {
+            shadowPadding = 0;
+            tex = SDL_CreateTextureFromSurface(ren, smoothed);
+        }
+        if (shadowed) SDL_FreeSurface(shadowed);
         if (smoothed) SDL_FreeSurface(smoothed);
         SDL_FreeSurface(fillSurf);
         SDL_FreeSurface(outlineSurf);
@@ -151,6 +166,9 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
         // Preserve layout dimensions independently of the filtered texture size.
         entry.w = rasterWidth;
         entry.h = rasterHeight;
+        entry.contentTextureW = contentTextureW;
+        entry.contentTextureH = contentTextureH;
+        entry.shadowPadding = shadowPadding;
         entry.lastUsedTicks = SDL_GetTicks();
         rendererCache.entries[key] = entry;
         rendererCache.order.push_back(key);
@@ -169,12 +187,12 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
     itCached->second.lastUsedTicks = SDL_GetTicks();
 
     const float textureDivisor = (float)kFontRenderScale * normalizedRaster;
-    SDL_FRect dst{
-        x,
-        y,
-        std::max(1.0f, ((float)itCached->second.w / textureDivisor) * scaleX),
-        std::max(1.0f, ((float)itCached->second.h / textureDivisor) * scaleY)
-    };
+    const auto& entry = itCached->second;
+    const float contentW = std::max(1.0f, (float)entry.w / textureDivisor * scaleX);
+    const float contentH = std::max(1.0f, (float)entry.h / textureDivisor * scaleY);
+    const float padX = entry.shadowPadding * contentW / std::max(1, entry.contentTextureW);
+    const float padY = entry.shadowPadding * contentH / std::max(1, entry.contentTextureH);
+    SDL_FRect dst{x - padX, y - padY, contentW + padX * 2, contentH + padY * 2};
     SDL_RenderTexture(ren, itCached->second.tex, nullptr, &dst);
 }
 }

@@ -3056,15 +3056,7 @@ int RunGameApp(int argc, char** argv) {
                         id == ObjectIds::DiagonalCameraExclusion ? std::clamp(obj.parameterValue.value_or(0), 0, 3) + 1 : 0});
             }
         };
-        enum class EndSignPhase {
-            Idle,
-            SignForward,
-            SignBackward,
-            PlayerForward,
-            PlayerBackward,
-            TriggerComplete,
-            Done
-        };
+        using EndSignPhase = SignpostRendering::Phase;
         struct EndSignRuntimeState {
             bool present = false;
             bool triggered = false;
@@ -3077,6 +3069,7 @@ int RunGameApp(int argc, char** argv) {
             int signLoopCount = 0;
             int playerFrame = 1;
             int playerLoopCount = 0;
+            SignpostRendering::VisualFrame previousVisualFrame;
             bool lockPlayerRight = false;
         };
         EndSignRuntimeState endSignState;
@@ -4376,6 +4369,7 @@ int RunGameApp(int argc, char** argv) {
         ModalBackdrop pauseBackdrop;
         ModalBackdrop touchControlBackdrop;
         ModalBackdrop playerFlashBackdrop;
+        ModalBackdrop endpointSpinBackdrop;
         bool pauseVolumeDirty=false;
         SDL_Rect pauseBtnContinue{0,0,0,0};
         SDL_Rect pauseBtnRestart{0,0,0,0};
@@ -5722,12 +5716,14 @@ int RunGameApp(int argc, char** argv) {
             bool fastTravelTriggered = false;
             auto updateEndSignState = [&]() {
                 if (!endSignState.present || levelCompleteActive) return;
-                const float kFrameTime = 0.0166667f;
+                constexpr float kFrameTime = SignpostRendering::frameTime;
                 if (endSignState.phase == EndSignPhase::Idle) return;
                 const float animStepDt = std::clamp(dt, 0.0f, 0.05f);
                 endSignState.frameTimer += animStepDt;
                 while (endSignState.frameTimer >= kFrameTime) {
                     endSignState.frameTimer -= kFrameTime;
+                    endSignState.previousVisualFrame = SignpostRendering::visualFrame(
+                        endSignState.phase, endSignState.signFrame, endSignState.playerFrame);
                     if (endSignState.phase == EndSignPhase::SignForward) {
                         if (endSignState.signFrame < 15) {
                             endSignState.signFrame++;
@@ -7608,6 +7604,7 @@ int RunGameApp(int argc, char** argv) {
                     SoundEvents::emit(SoundEvents::Event::Sign);
                     endSignState.phase = EndSignPhase::SignForward;
                     endSignState.frameTimer = 0.0f;
+                    endSignState.previousVisualFrame = {};
                     cameraDisabledBySignpost = true;
                     cameraDisabledBySignpostLocked = false;
                     cameraDisabledBySignpostX = 0.0f;
@@ -8161,26 +8158,39 @@ int RunGameApp(int argc, char** argv) {
                     renderWrapY ? static_cast<float>(map.h*map.tileSize) : 0.0f);
             };
             const Frame* of = nullptr;
+            const Frame* nextSignFrame = nullptr;
+            float signMix = 0.0f;
+            bool signSpinning = false;
             SDL_Texture* objectTex = entitiesTex;
             bool objectTypeKnown = knownObjectIds.find(objId) != knownObjectIds.end();
             bool objectFrameFound = false;
             if (isEndSign) {
                 objectTex = endSignTex;
-                std::string key = "SignPost9";
-                if (endSignState.present && endSignState.triggered) {
-                    if (endSignState.phase == EndSignPhase::PlayerForward ||
-                        endSignState.phase == EndSignPhase::PlayerBackward ||
-                        endSignState.phase == EndSignPhase::TriggerComplete ||
-                        endSignState.phase == EndSignPhase::Done) {
-                        key = std::string("SignPostPlayer1.") + std::to_string(std::clamp(endSignState.playerFrame, 1, 7));
-                    } else {
-                        key = std::string("SignPost") + std::to_string(std::clamp(endSignState.signFrame, 9, 15));
-                    }
+                auto findSignFrame = [&](const SignpostRendering::VisualFrame& frame) -> const Frame* {
+                    const std::string key = std::string(frame.playerFace ? "SignPostPlayer1." : "SignPost") + std::to_string(frame.index);
+                    auto sit = endSignFrames.find(key);
+                    if (sit == endSignFrames.end()) sit = endSignFrames.find(key + ".png");
+                    return sit == endSignFrames.end() ? nullptr : &sit->second;
+                };
+                const auto phase = endSignState.present && endSignState.triggered ? endSignState.phase : EndSignPhase::Idle;
+                const auto current = SignpostRendering::visualFrame(phase, endSignState.signFrame, endSignState.playerFrame);
+                of = findSignFrame(current);
+                signSpinning = SignpostRendering::spinning(phase);
+                if (signSpinning) {
+                    const auto next = SignpostRendering::nextVisualFrame(phase, endSignState.signFrame,
+                        endSignState.signLoopCount, endSignState.playerFrame);
+                    const auto blend = SignpostRendering::sample(endSignState.previousVisualFrame, current, next, endSignState.frameTimer);
+                    const auto* firstFrame = findSignFrame(blend.first);
+                    const auto* secondFrame = findSignFrame(blend.second);
+                    if (firstFrame && secondFrame) {
+                        of = firstFrame;
+                        if (firstFrame != secondFrame) {
+                            nextSignFrame = secondFrame;
+                            signMix = blend.mix;
+                        }
+                    } else if (!of) of = firstFrame ? firstFrame : secondFrame;
                 }
-                auto sit = endSignFrames.find(key);
-                if (sit == endSignFrames.end()) sit = endSignFrames.find(key + ".png");
-                if (sit != endSignFrames.end()) {
-                    of = &sit->second;
+                if (of) {
                     objectTypeKnown = true;
                     objectFrameFound = true;
                 }
@@ -8209,11 +8219,46 @@ int RunGameApp(int argc, char** argv) {
                 const SDL_Rect fallbackSource{0, 0, 32, 70};
                 const auto dst = SignpostRendering::destination(obj.x - camX, obj.y + 16.0f - camY,
                     of ? of->rect : fallbackSource, of && of->rotated);
-                SignpostRendering::forEachVisible(dst, worldViewW, worldViewH,
+                const auto nextDst = nextSignFrame ? SignpostRendering::destination(obj.x - camX,
+                    obj.y + 16.0f - camY, nextSignFrame->rect, nextSignFrame->rotated) : dst;
+                // Both atlas frames retain their own size and the same bottom
+                // center. Cull their union so wrap/edge transitions cannot pop.
+                const auto bounds = SignpostRendering::unionBounds(dst, nextDst);
+                bool spinCaptureAttempted = false, spinCaptureOk = false;
+                SignpostRendering::forEachVisible(bounds, worldViewW, worldViewH,
                     renderWrapX ? map.w * map.tileSize : 0, renderWrapY ? map.h * map.tileSize : 0,
                     [&](const SDL_Rect& visible) {
-                        if (objectTex && of) renderFrame(ren, objectTex, *of, visible);
-                        else {
+                        if (signSpinning && objectTex && of) {
+                            if (!spinCaptureAttempted) {
+                                spinCaptureAttempted = true;
+                                spinCaptureOk = endpointSpinBackdrop.capture(ren, worldTarget, ModalBackdrop::Profile::TouchControls);
+                            }
+                            if (spinCaptureOk) {
+                                const float strength = .70f + .20f * 4.f * signMix * (1.f - signMix);
+                                endpointSpinBackdrop.drawFeatheredRegion(ren,
+                                    {float(visible.x), float(visible.y), float(visible.w), float(visible.h)}, strength);
+                            }
+                        }
+                        if (objectTex && of) {
+                            const int dx = visible.x - bounds.x, dy = visible.y - bounds.y;
+                            const SDL_Rect first{dst.x + dx, dst.y + dy, dst.w, dst.h};
+                            if (nextSignFrame && signMix > 0) {
+                                const SDL_Rect second{nextDst.x + dx, nextDst.y + dy, nextDst.w, nextDst.h};
+                                Uint8 oldAlpha = 255;
+                                SDL_BlendMode oldBlend = SDL_BLENDMODE_BLEND;
+                                SDL_GetTextureAlphaMod(objectTex, &oldAlpha);
+                                SDL_GetTextureBlendMode(objectTex, &oldBlend);
+                                SDL_SetTextureBlendMode(objectTex, SDL_BLENDMODE_BLEND);
+                                if (signMix < 1.f) {
+                                    SDL_SetTextureAlphaMod(objectTex, (Uint8)std::lround(oldAlpha * (1.f - signMix)));
+                                    renderFrame(ren, objectTex, *of, first);
+                                }
+                                SDL_SetTextureAlphaMod(objectTex, (Uint8)std::lround(oldAlpha * signMix));
+                                renderFrame(ren, objectTex, *nextSignFrame, second);
+                                SDL_SetTextureAlphaMod(objectTex, oldAlpha);
+                                SDL_SetTextureBlendMode(objectTex, oldBlend);
+                            } else renderFrame(ren, objectTex, *of, first);
+                        } else {
                             SDL_SetRenderDrawColor(ren, 120, 220, 120, 255);
                             SDL_RenderDrawRect(ren, &visible);
                         }

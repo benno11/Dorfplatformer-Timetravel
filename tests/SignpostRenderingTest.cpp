@@ -8,6 +8,26 @@
 
 int main() {
     using namespace SignpostRendering;
+    static_assert(frameTime == 0.0166667f);
+    const auto a = visualFrame(Phase::SignForward, 10, 1);
+    const auto b = nextVisualFrame(Phase::SignForward, 10, 0, 1);
+    const auto c = nextVisualFrame(Phase::SignForward, 11, 0, 1);
+    assert((a == VisualFrame{false, 10}) && (b == VisualFrame{false, 11}) && (c == VisualFrame{false, 12}));
+    const auto beforeTick = sample(VisualFrame{false, 9}, a, b, frameTime);
+    const auto afterTick = sample(a, b, c, 0);
+    assert(beforeTick.first == afterTick.first && beforeTick.second == afterTick.second);
+    assert(std::abs(beforeTick.mix - .5f) < .001f && std::abs(afterTick.mix - .5f) < .001f);
+    const auto centered = sample(a, b, c, frameTime * .5f);
+    assert(centered.first == b && centered.mix == 0.f);
+    assert((nextVisualFrame(Phase::SignForward, 15, 0, 1) == VisualFrame{false, 15}));
+    assert((nextVisualFrame(Phase::SignBackward, 9, 1, 1) == VisualFrame{false, 9}));
+    assert((nextVisualFrame(Phase::SignBackward, 9, 2, 1) == VisualFrame{true, 1}));
+    assert((nextVisualFrame(Phase::PlayerForward, 9, 2, 7) == VisualFrame{true, 7}));
+    assert((nextVisualFrame(Phase::PlayerBackward, 9, 2, 1) == VisualFrame{true, 1}));
+    assert(!spinning(Phase::Idle) && !spinning(Phase::Done) && spinning(Phase::SignBackward));
+    const auto joined = unionBounds({10, 0, 20, 70}, {0, 0, 40, 70});
+    assert(joined.x == 0 && joined.y == 0 && joined.w == 40 && joined.h == 70);
+
     const SDL_Rect source{0, 0, 40, 100};
     const auto idle = destination(100, 80, source, false);
     assert(idle.x == 86 && idle.y == 10 && idle.w == 28 && idle.h == 70);

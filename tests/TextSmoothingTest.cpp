@@ -36,5 +36,25 @@ int main() {
     assert(!DownsampleTextSurface(nullptr, 5));
     SDL_DestroySurface(result);
     SDL_DestroySurface(source);
+    // The blurred shadow enlarges only the texture, not the glyph's anchor or
+    // dimensions. The opaque source stays unchanged, with a soft alpha falloff.
+    source = SDL_CreateSurface(9, 9, SDL_PIXELFORMAT_RGBA32);
+    assert(source);
+    assert(SDL_FillSurfaceRect(source, nullptr, SDL_MapSurfaceRGBA(source, 0, 0, 0, 0)));
+    const SDL_Rect glyph{2, 2, 5, 5};
+    assert(SDL_FillSurfaceRect(source, &glyph, SDL_MapSurfaceRGBA(source, 255, 120, 40, 255)));
+    int padding = 0;
+    result = AddTextBlurShadow(source, 2, 170, padding);
+    assert(result && padding == 5 && result->w == 9 + 2 * padding && result->h == 9 + 2 * padding);
+    assert(SDL_ReadSurfacePixel(result, padding + 4, padding + 4, &r, &g, &b, &a));
+    assert(r == 255 && g == 120 && b == 40 && a == 255);
+    assert(SDL_ReadSurfacePixel(result, padding + 7, padding + 5, &r, &g, &b, &a));
+    assert(r == 0 && g == 0 && b == 0 && a > 0 && a < 170);
+    const Uint8 nearAlpha = a;
+    assert(SDL_ReadSurfacePixel(result, padding + 9, padding + 5, &r, &g, &b, &a));
+    assert(a < nearAlpha);
+    assert(SDL_ReadSurfacePixel(result, 0, 0, &r, &g, &b, &a) && a == 0);
+    SDL_DestroySurface(result);
+    SDL_DestroySurface(source);
     SDL_Quit();
 }
