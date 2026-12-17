@@ -1,6 +1,8 @@
 #pragma once
 #include "GameSupport.h"
 #include "TextRenderer.h"
+#include "TouchPausePolicy.h"
+#include "TouchControlStyle.h"
 #include <algorithm>
 
 namespace TouchPauseButton {
@@ -36,22 +38,17 @@ inline bool pressed(const SDL_Event& event, SDL_Window* window, const SDL_Rect& 
     } else return false;
     return SDL_PointInRect(&point, &button);
 }
-inline void draw(SDL_Renderer* renderer, const SDL_Rect& button, const std::string& label, SDL_Texture* icon = nullptr) {
+inline void draw(SDL_Renderer* renderer, const SDL_Rect& button, const std::string& label, SDL_Texture* icon = nullptr,
+                 const ModalBackdrop* backdrop = nullptr) {
+    const SDL_FRect rect{float(button.x), float(button.y), float(button.w), float(button.h)};
+    TouchControlStyle::draw(renderer, rect, backdrop, false, icon != nullptr);
     if(icon) {
-        SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer,240,245,250,225);
-        SDL_RenderFillRect(renderer,&button);
-        SDL_SetRenderDrawColor(renderer,32,46,65,255);SDL_RenderRect(renderer,&button);
         const int size=std::max(1,(int)(std::min(button.w,button.h)*0.8f));
         const SDL_Rect dst{button.x+(button.w-size)/2,button.y+(button.h-size)/2,size,size};
         SDL_SetTextureAlphaMod(icon,255);
         SDL_RenderCopy(renderer,icon,nullptr,&dst);
         return;
     }
-    SDL_SetRenderDrawColor(renderer, 32, 46, 65, 255);
-    SDL_RenderFillRect(renderer, &button);
-    SDL_SetRenderDrawColor(renderer, 210, 225, 245, 255);
-    SDL_RenderRect(renderer, &button);
     int scale = std::clamp(button.h / 20, 2, 5);
     while (scale > 1 && MeasureTextWidth(scale, label) > button.w - 12) --scale;
     DrawGameText(renderer, button.x + (button.w - MeasureTextWidth(scale, label)) / 2,

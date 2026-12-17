@@ -13,7 +13,8 @@ struct LevelEntry {
     int dislikes = 0;
 };
 
-std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialPath, bool* playRequested = nullptr);
+std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialPath, bool* playRequested = nullptr,
+                                       bool androidPauseButtonEnabled = true);
 std::string PromptAuthenticatorCode(SDL_Window* win, SDL_Renderer* ren);
 std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const std::string& title);
 std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery, SDL_Texture* background = nullptr);

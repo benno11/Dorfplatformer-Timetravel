@@ -60,6 +60,7 @@ struct SlimMenuContext {
     bool* levelSelectEnabled = nullptr;
     bool* nativeTextResolutionEnabled = nullptr;
     bool* waterEffectsEnabled = nullptr;
+    bool* androidPauseButtonEnabled = nullptr;
     int* musicVolume = nullptr;
     int* sfxVolume = nullptr;
     int* uiScalePercent = nullptr;

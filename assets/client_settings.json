@@ -33,7 +33,8 @@
       "move_down": 44,
       "slide": 44,
       "jump": 26,
-      "pause": 41
+      "pause": 41,
+      "android_pause_button_enabled": true
     },
     "gameplay": {
       "power_management": true,
