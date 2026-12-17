@@ -319,6 +319,9 @@ bool* boolSettingPtr(const std::string& var, SlimMenuContext& ctx) {
     if (var == "level_select_enabled") return ctx.levelSelectEnabled;
     if (var == "native_text_resolution_enabled") return ctx.nativeTextResolutionEnabled;
     if (var == "water_effects_enabled") return ctx.waterEffectsEnabled;
+#if defined(__ANDROID__)
+    if (var == "android_pause_button_enabled") return ctx.androidPauseButtonEnabled;
+#endif
     if (var == "send_anonymous_metrics" && ctx.extraSettings && ctx.extraSettingsCount > 44) return &ctx.extraSettings[44];
     return nullptr;
 }
@@ -2474,7 +2477,8 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     }
     if (command == "create_level") {
         bool playRequested = false;
-        const std::string createdPath = OpenLocalLevelEditorForMenu(ctx.win, ctx.ren, {}, &playRequested);
+        const std::string createdPath = OpenLocalLevelEditorForMenu(ctx.win, ctx.ren, {}, &playRequested,
+            !ctx.androidPauseButtonEnabled || *ctx.androidPauseButtonEnabled);
         runtime.localLevelsLoaded = false;
         if (playRequested && !createdPath.empty() && ctx.selectedLevelPath) {
             *ctx.selectedLevelPath = createdPath;
@@ -2494,7 +2498,8 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
             return SlimMenuExit::Continue;
         }
         bool playRequested = false;
-        const std::string editedPath = OpenLocalLevelEditorForMenu(ctx.win, ctx.ren, levels[index].path, &playRequested);
+        const std::string editedPath = OpenLocalLevelEditorForMenu(ctx.win, ctx.ren, levels[index].path, &playRequested,
+            !ctx.androidPauseButtonEnabled || *ctx.androidPauseButtonEnabled);
         runtime.localLevelsLoaded = false;
         if (playRequested && !editedPath.empty() && ctx.selectedLevelPath) {
             *ctx.selectedLevelPath = editedPath;

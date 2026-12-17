@@ -7,6 +7,7 @@
 #include "GameSupport.h"
 #include "SoundEvents.h"
 #include "UiClickRelease.h"
+#include "UiHoverInput.h"
 #include "AudioSystem.h"
 
 // Animate the drawing rectangle only; input keeps using the stable layout rectangle.
@@ -29,7 +30,7 @@ public:
         const auto buttons = SDL_GetMouseState(&mx, &my);
         int w = 0, h = 0, x = 0, y = 0;
         SDL_GetWindowSize(window, &w, &h);
-        const bool hover = enabled && SDL_GetMouseFocus() == window &&
+        const bool hover = enabled && UiHoverInput::allowsHover() && SDL_GetMouseFocus() == window &&
             windowToGamePoint((int)mx, (int)my, w, h, baseW, baseH, x, y) &&
             x / scale >= rect.x && x / scale < rect.x + rect.w &&
             y / scale >= rect.y && y / scale < rect.y + rect.h;

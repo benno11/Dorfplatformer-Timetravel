@@ -12,6 +12,7 @@
 #include "AssetPath.h"
 #include "NetworkTransport.h"
 #include "TouchPauseButton.h"
+#include "TouchControlStyle.h"
 
 #include <SDL3_image/SDL_image.h>
 
@@ -717,7 +718,9 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
 
 
 std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::string& initialPath = "",
-                                const std::string& newLevelName = "", int newLevelW = -1, int newLevelH = -1, bool* playRequested = nullptr) {
+                                const std::string& newLevelName = "", int newLevelW = -1, int newLevelH = -1, bool* playRequested = nullptr,
+                                bool androidPauseButtonEnabled = true) {
+    CancelNativeTextOverlay(ren);
     EditorCanvas canvas(ren);
     PauseUiIcons editorIcons(ren);
     struct EditorMusicGuard {
@@ -776,6 +779,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     const Uint64 inputBlockUntilTicks = SDL_GetTicks() + 1000;
     bool paused = false;
     ModalBackdrop editorPauseBlur;
+    ModalBackdrop editorTouchBlur;
+    const bool showTouchPauseButton = TouchPauseButton::enabled(androidPauseButtonEnabled);
     SDL_Texture* editorPauseScene = nullptr;
     int pauseSceneW=0,pauseSceneH=0;
     int pauseSel = 0; // Resume, Save & Resume, Save & Exit, Exit
@@ -1111,11 +1116,14 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         while (running && IosAppSleep::pollEvent(&e)) {
             if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) {
                 generatedTerrain.reset();generatedTerrain.regenerate(ren,initialPath);
+                editorPauseBlur.reset();editorTouchBlur.reset();
+                if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
+                editorPauseScene = nullptr;
             }
             editorInput.handleEvent(e);
             if (e.type == SDL_QUIT) { running = false; break; }
             if (SDL_GetTicks() < inputBlockUntilTicks) continue;
-            if (PLATFORMER_IOS && !paused && TouchPauseButton::pressed(e, win, touchPauseButton, winW, winH)) {
+            if (showTouchPauseButton && !paused && TouchPauseButton::pressed(e, win, touchPauseButton, winW, winH)) {
                 editorFingerActive = fingerPainting = false;
                 paused = true;
                 pauseSel = 0;
@@ -1556,9 +1564,9 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             }
         }
 
-        // The editor normally draws to the window. Only while paused, render
-        // its scene into a temporary target so blur does not require readback.
-        if (paused && winW>0 && winH>0) {
+        // Render into a temporary texture when the pause panel or touch pause
+        // control needs a backdrop. Other editor sessions draw to the window.
+        if ((paused || showTouchPauseButton) && winW>0 && winH>0) {
             if (!editorPauseScene || pauseSceneW!=winW || pauseSceneH!=winH) {
                 if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
                 editorPauseScene=SDL_CreateTexture(ren,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,winW,winH);
@@ -1566,9 +1574,9 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             }
         } else {
             if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
-            editorPauseScene=nullptr; editorPauseBlur.reset();
+            editorPauseScene=nullptr; editorPauseBlur.reset(); editorTouchBlur.reset();
         }
-        const bool pauseSceneActive=paused && editorPauseScene && SDL_SetRenderTarget(ren,editorPauseScene);
+        const bool pauseSceneActive=(paused || showTouchPauseButton) && editorPauseScene && SDL_SetRenderTarget(ren,editorPauseScene);
         if (pauseSceneActive) {
             SDL_SetRenderLogicalPresentation(ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
             SDL_SetRenderScale(ren,1,1);
@@ -1834,8 +1842,17 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         }
 
 
-        if (PLATFORMER_IOS && !paused)
-            TouchPauseButton::draw(ren, touchPauseButton, menuScript.control("pause").label,editorIcons.pause());
+        if (showTouchPauseButton && !paused) {
+            editorPauseBlur.reset();
+            if (pauseSceneActive) {
+                editorTouchBlur.capture(ren,editorPauseScene,ModalBackdrop::Profile::TouchControls);
+                canvas.prepare();
+                SDL_SetTextureBlendMode(editorPauseScene,SDL_BLENDMODE_NONE);
+                SDL_RenderTexture(ren,editorPauseScene,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
+            } else editorTouchBlur.reset();
+            TouchPauseButton::draw(ren, touchPauseButton, menuScript.control("pause").label,
+                editorIcons.pause(), &editorTouchBlur);
+        } else editorTouchBlur.reset();
 
         if (paused) {
             if (pauseSceneActive) {
@@ -1891,8 +1908,9 @@ std::string localLevelsFolderPath() {
 
 } // namespace
 
-std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialPath, bool* playRequested) {
-    return RunLocalLevelEditor(win, ren, initialPath, "", -1, -1, playRequested);
+std::string OpenLocalLevelEditorForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialPath, bool* playRequested,
+                                       bool androidPauseButtonEnabled) {
+    return RunLocalLevelEditor(win, ren, initialPath, "", -1, -1, playRequested, androidPauseButtonEnabled);
 }
 
 std::string PromptAuthenticatorCode(SDL_Window* win, SDL_Renderer* ren) {

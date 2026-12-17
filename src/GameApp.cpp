@@ -81,6 +81,7 @@
 #include "AndroidRetirement.h"
 #include "NetworkTls.h"
 #include "TouchPauseButton.h"
+#include "TouchControlStyle.h"
 #include "LevelManager.h"
 #include "GameProgression.h"
 #include "Achievements.h"
@@ -1701,6 +1702,7 @@ int RunGameApp(int argc, char** argv) {
     bool showOptionalSidebar = true;
     bool nativeTextResolutionEnabled = true;
     bool waterEffectsEnabled = true;
+    bool androidPauseButtonEnabled = TouchPauseButton::defaultAndroidEnabled;
     KeyboardBindings keybinds{};
     int uiScalePercent = UiScale::kMaxPercent;
     int uiEdgePadding = 0;
@@ -1895,7 +1897,8 @@ int RunGameApp(int argc, char** argv) {
             {"move_down", (int)keybinds.moveDown},
             {"slide", (int)keybinds.moveDown},
             {"jump", (int)keybinds.jump},
-            {"pause", (int)keybinds.pause}
+            {"pause", (int)keybinds.pause},
+            {"android_pause_button_enabled", androidPauseButtonEnabled}
         };
         settings["gameplay"] = {
             {"power_management", powerManagementEnabled},
@@ -1947,6 +1950,7 @@ int RunGameApp(int argc, char** argv) {
         j["key_slide"] = (int)keybinds.moveDown;
         j["key_jump"] = (int)keybinds.jump;
         j["key_pause"] = (int)keybinds.pause;
+        j["android_pause_button_enabled"] = androidPauseButtonEnabled;
         j["ui_scale_percent"] = uiScalePercent;
         j["ui_edge_padding"] = uiEdgePadding;
         j["level_list_page_size"] = levelListPageSize;
@@ -2087,6 +2091,8 @@ int RunGameApp(int argc, char** argv) {
                     if (c.contains("move_down")) keybinds.moveDown = parseScancode(c["move_down"], keybinds.moveDown);
                     if (c.contains("jump")) keybinds.jump = parseScancode(c["jump"], keybinds.jump);
                     if (c.contains("pause")) keybinds.pause = parseScancode(c["pause"], keybinds.pause);
+                    if (c.contains("android_pause_button_enabled") && c["android_pause_button_enabled"].is_boolean())
+                        androidPauseButtonEnabled = c["android_pause_button_enabled"].get<bool>();
                     if (c.contains("slide")) keybinds.moveDown = parseScancode(c["slide"], keybinds.moveDown);
                     else MigrateLegacySlideBindings(keybinds);
                 }
@@ -2170,6 +2176,8 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("key_move_down")) keybinds.moveDown = parseScancode(j["key_move_down"], keybinds.moveDown);
             if (j.contains("key_jump")) keybinds.jump = parseScancode(j["key_jump"], keybinds.jump);
             if (j.contains("key_pause")) keybinds.pause = parseScancode(j["key_pause"], keybinds.pause);
+            if (j.contains("android_pause_button_enabled") && j["android_pause_button_enabled"].is_boolean())
+                androidPauseButtonEnabled = j["android_pause_button_enabled"].get<bool>();
             if (j.contains("key_slide")) keybinds.moveDown = parseScancode(j["key_slide"], keybinds.moveDown);
             else if (j.contains("key_move_down") || j.contains("key_jump")) MigrateLegacySlideBindings(keybinds);
             if (j.contains("ui_scale_percent") && j["ui_scale_percent"].is_number_integer()) {
@@ -2694,6 +2702,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.muteAllAudio = &muteAllAudio;
     frontendCtx.nativeTextResolutionEnabled = &nativeTextResolutionEnabled;
     frontendCtx.waterEffectsEnabled = &waterEffectsEnabled;
+    frontendCtx.androidPauseButtonEnabled = &androidPauseButtonEnabled;
     frontendCtx.keyMoveLeft = &keybinds.moveLeft;
     frontendCtx.keyMoveRight = &keybinds.moveRight;
     frontendCtx.keyMoveDown = &keybinds.moveDown;
@@ -4365,6 +4374,7 @@ int RunGameApp(int argc, char** argv) {
 
         PauseAudioSliders pauseAudioSliders(ren);
         ModalBackdrop pauseBackdrop;
+        ModalBackdrop touchControlBackdrop;
         bool pauseVolumeDirty=false;
         SDL_Rect pauseBtnContinue{0,0,0,0};
         SDL_Rect pauseBtnRestart{0,0,0,0};
@@ -5087,6 +5097,7 @@ int RunGameApp(int argc, char** argv) {
         int screenW = kBaseScreenW;
         int screenH = kBaseScreenH;
         const auto touchPauseButton = TouchPauseButton::layout(win, kBaseScreenW, kBaseScreenH);
+        const bool showTouchPauseButton = TouchPauseButton::enabled(androidPauseButtonEnabled);
         const float mobileUiScale = UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(screenW, screenH);
         const float minScreenDim = std::min((float)screenW, (float)screenH);
         const float baseUiSize = std::clamp(minScreenDim * 0.16f, 110.0f, 190.0f);
@@ -5100,7 +5111,7 @@ int RunGameApp(int argc, char** argv) {
         const float cameraButtonW=std::clamp(180.0f*mobileUiScale,140.0f,240.0f);
         const float cameraButtonH=std::clamp(52.0f*mobileUiScale,44.0f,72.0f);
         const SDL_FRect touchCameraBtn{screenW-uiPad-cameraButtonW,
-            std::max({76.0f, screenH * 0.12f, PLATFORMER_IOS ?
+            std::max({76.0f, screenH * 0.12f, showTouchPauseButton ?
                 static_cast<float>(touchPauseButton.y + touchPauseButton.h + 16) : 0.0f}),cameraButtonW,cameraButtonH};
         bool touchLeft = false;
         bool touchRight = false;
@@ -5145,7 +5156,10 @@ int RunGameApp(int argc, char** argv) {
             if(pauseVolumeDirty) {saveClientSettings();pauseVolumeDirty=false;}
         }
         while (IosAppSleep::pollEvent(&e)) {
-            if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) generatedTerrain.reset();
+            if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) {
+                generatedTerrain.reset();
+                touchControlBackdrop.reset();
+            }
             const bool slidersInteractive=paused && !pauseMenuClosing && pauseMenuAnim>=0.98f;
             if (slidersInteractive) {
                 bool changed=false;
@@ -5170,7 +5184,7 @@ int RunGameApp(int argc, char** argv) {
                 if(pauseVolumeDirty && !pauseAudioSliders.dragging()) {saveClientSettings();pauseVolumeDirty=false;}
                 if(consumed) continue;
             }
-            if (PLATFORMER_IOS && !paused && !deathSequenceActive && !levelCompleteActive &&
+            if (showTouchPauseButton && !paused && !deathSequenceActive && !levelCompleteActive &&
                 TouchPauseButton::pressed(e, win, touchPauseButton, kBaseScreenW, kBaseScreenH)) {
                 activeTouches.clear();
                 openPauseMenu();
@@ -9184,16 +9198,16 @@ int RunGameApp(int argc, char** argv) {
             }
         }
 
+        // One lightweight snapshot of the scene before drawing any touch buttons.
+        if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
+            touchControlBackdrop.capture(ren, gameTarget, ModalBackdrop::Profile::TouchControls);
+        else touchControlBackdrop.reset();
+
         if (!paused) {
-            bool showMobileUi = false;
-            showMobileUi = hasTouchScreenDevice;
+            const bool showMobileUi = hasTouchScreenDevice;
             if (showMobileUi) {
                 auto drawTouchBtn = [&](const SDL_FRect& r, bool active) {
-                    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-                    SDL_SetRenderDrawColor(ren, active ? 180 : 120, active ? 180 : 120, active ? 180 : 120, active ? 120 : 80);
-                    SDL_RenderFillRectF(ren, &r);
-                    SDL_SetRenderDrawColor(ren, 230, 230, 230, 180);
-                    SDL_RenderDrawRectF(ren, &r);
+                    TouchControlStyle::draw(ren, r, &touchControlBackdrop, active);
                 };
                 drawTouchBtn(touchLeftBtn, touchLeft);
                 drawTouchBtn(touchRightBtn, touchRight);
@@ -9338,16 +9352,12 @@ int RunGameApp(int argc, char** argv) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
         }
 
-        if (PLATFORMER_IOS && !paused && !deathSequenceActive && !levelCompleteActive)
-            TouchPauseButton::draw(ren, touchPauseButton, pauseMenuScript.control("pause").label,pauseAudioSliders.pauseIcon());
+        if (showTouchPauseButton && !paused && !deathSequenceActive && !levelCompleteActive)
+            TouchPauseButton::draw(ren, touchPauseButton, pauseMenuScript.control("pause").label,
+                pauseAudioSliders.pauseIcon(), &touchControlBackdrop);
 
         if (hasTouchScreenDevice && !paused && debugToolsEnabled()) {
-            SDL_SetRenderDrawBlendMode(ren,SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(ren,debugFreeCamera.active?38:32,debugFreeCamera.active?108:42,
-                debugFreeCamera.active?160:58,220);
-            SDL_RenderFillRectF(ren,&touchCameraBtn);
-            SDL_SetRenderDrawColor(ren,180,210,240,240);
-            SDL_RenderDrawRectF(ren,&touchCameraBtn);
+            TouchControlStyle::draw(ren, touchCameraBtn, &touchControlBackdrop, debugFreeCamera.active);
             const std::string label=debugFreeCamera.active ? "CAMERA: ON" : "FREE CAMERA";
             const int scale=MeasureTextWidth(2,label)<touchCameraBtn.w-12 ? 2 : 1;
             DrawTextColored(ren,static_cast<int>(touchCameraBtn.x+(touchCameraBtn.w-MeasureTextWidth(scale,label))/2),

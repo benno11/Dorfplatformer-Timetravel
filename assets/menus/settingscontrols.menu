@@ -11,5 +11,8 @@ button "Move Right: ${move_right}" bind move_right
 button "Slide: ${slide}" bind slide
 button "Jump: ${jump}" bind jump
 button "Pause: ${pause}" bind pause
+when platform_android
+button "Pause Button: ${android_pause_button_enabled}" toggle android_pause_button_enabled
+endwhen
 snap center bottom
 button "Back" menu settingsgeneral

@@ -59,6 +59,7 @@ struct FrontendMenuContext {
     bool* muteAllAudio = nullptr;
     bool* nativeTextResolutionEnabled = nullptr;
     bool* waterEffectsEnabled = nullptr;
+    bool* androidPauseButtonEnabled = nullptr;
     SDL_Scancode* keyMoveLeft = nullptr;
     SDL_Scancode* keyMoveRight = nullptr;
     SDL_Scancode* keyMoveDown = nullptr;

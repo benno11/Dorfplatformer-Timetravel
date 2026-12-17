@@ -5,12 +5,12 @@
 #include <cmath>
 
 // Repeated separable five-tap binomial blur with contiguous texel samples.
-// Quarter-resolution ping-pong targets keep the convolution inexpensive. No readback,
+// Reduced-resolution ping-pong targets keep the convolution inexpensive. No readback,
 // pixelation shader or renderer-specific shader is required.
 class ModalBackdrop {
     SDL_Texture* scratch_ = nullptr;
     SDL_Texture* blurred_ = nullptr;
-    int w_ = 0, h_ = 0;
+    int w_ = 0, h_ = 0, divisor_ = 0;
     bool valid_ = false;
     static bool target(SDL_Renderer* renderer, SDL_Texture* texture) {
         if(!SDL_SetRenderTarget(renderer,texture))return false;
@@ -55,6 +55,7 @@ class ModalBackdrop {
         return ok;
     }
 public:
+    enum class Profile { Modal, TouchControls };
     ModalBackdrop() = default;
     ModalBackdrop(const ModalBackdrop&) = delete;
     ModalBackdrop& operator=(const ModalBackdrop&) = delete;
@@ -62,15 +63,18 @@ public:
     void reset() {
         if(scratch_)SDL_DestroyTexture(scratch_);
         if(blurred_)SDL_DestroyTexture(blurred_);
-        scratch_=blurred_=nullptr;w_=h_=0;valid_=false;
+        scratch_=blurred_=nullptr;w_=h_=divisor_=0;valid_=false;
     }
-    bool capture(SDL_Renderer* renderer,SDL_Texture* source) {
+    bool capture(SDL_Renderer* renderer,SDL_Texture* source,Profile profile=Profile::Modal) {
         valid_=false;
         float w=0,h=0;
         if(!renderer||!source||!SDL_GetTextureSize(source,&w,&h)||w<1||h<1)return false;
-        if(!scratch_||!blurred_||w_!=(int)w||h_!=(int)h) {
-            reset();w_=(int)w;h_=(int)h;
-            const int bw=std::max(1,(w_+3)/4),bh=std::max(1,(h_+3)/4);
+        // Touch controls are updated each frame: use one much smaller blur
+        // shared by all controls, while retaining the modal blur profile.
+        const int divisor=profile==Profile::TouchControls?8:4;
+        if(!scratch_||!blurred_||w_!=(int)w||h_!=(int)h||divisor_!=divisor) {
+            reset();w_=(int)w;h_=(int)h;divisor_=divisor;
+            const int bw=std::max(1,(w_+divisor-1)/divisor),bh=std::max(1,(h_+divisor-1)/divisor);
             scratch_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,bw,bh);
             blurred_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,bw,bh);
             if(!scratch_||!blurred_){reset();return false;}
@@ -96,7 +100,7 @@ public:
         // Never widen the tap spacing: skipping texels makes high-contrast
         // text and borders appear as detached ghost copies. Repeated contiguous
         // passes grow a dense Gaussian-like kernel instead.
-        const int passes=std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
+        const int passes=profile==Profile::TouchControls?1:std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
         bool success=target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         for(int pass=0;pass<passes && success;++pass) {
@@ -116,6 +120,9 @@ public:
         valid_=success&&restored;
         return valid_;
     }
+    SDL_Texture* texture() const { return valid_ ? blurred_ : nullptr; }
+    int sourceWidth() const { return w_; }
+    int sourceHeight() const { return h_; }
     bool draw(SDL_Renderer* renderer,Uint8 opacity=255) {
         if(!valid_||!blurred_)return false;
         SDL_SetTextureBlendMode(blurred_,opacity==255?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND);
