@@ -1,13 +1,18 @@
 #ifndef PanelArch
   #define PanelArch "x64"
 #endif
+#ifndef PanelBuildId
+  #error "PanelBuildId (YYYYMMDDHHmm UTC) must match the published launcher."
+#endif
 #ifndef PanelVersion
-  #define PanelVersion "3.0.0.499"
+  #error "PanelVersion (YYYY.MM.DD.HHmm) must match the published launcher."
 #endif
 [Setup]
 AppId={{4C4EA40C-4477-44A1-8C45-FFCD7FFB892B}
 AppName=Dorfplatformer Timetravel Launcher
-AppVersion={#PanelVersion}
+AppVersion={#PanelBuildId}
+VersionInfoVersion={#PanelVersion}
+VersionInfoProductTextVersion={#PanelBuildId}
 AppPublisher=Benno111
 DefaultDirName={localappdata}\Programs\Dorfplatformer Timetravel Launcher
 DefaultGroupName=Dorfplatformer Timetravel Launcher

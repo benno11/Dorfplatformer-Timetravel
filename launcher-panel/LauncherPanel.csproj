@@ -10,6 +10,15 @@
     <Title>Dorfplatformer Timetravel Launcher</Title>
     <Description>Dorfplatformer Timetravel Launcher</Description>
     <Company>Benno111</Company>
+    <!-- Independent of the selected game's build ID. Capture once, or use the shared CI stamp. -->
+    <LauncherBuildId Condition="'$(LauncherBuildId)' == ''">$([System.DateTime]::UtcNow.ToString('yyyyMMddHHmm', $([System.Globalization.CultureInfo]::GetCultureInfo('en-US'))))</LauncherBuildId>
+    <LauncherFileVersion>$(LauncherBuildId.Substring(0,4)).$(LauncherBuildId.Substring(4,2)).$(LauncherBuildId.Substring(6,2)).$(LauncherBuildId.Substring(8,4))</LauncherFileVersion>
+    <!-- Windows stores four 16-bit version fields; the complete 12-digit build ID is textual. -->
+    <Version>$(LauncherFileVersion)</Version>
+    <AssemblyVersion>$(LauncherFileVersion)</AssemblyVersion>
+    <FileVersion>$(LauncherFileVersion)</FileVersion>
+    <InformationalVersion>$(LauncherBuildId)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>..\icon.ico</ApplicationIcon>
     <Platforms>x86;x64</Platforms>
     <RuntimeIdentifiers>win-x86;win-x64</RuntimeIdentifiers>

@@ -33,6 +33,24 @@ msbuild launcher-panel/LauncherPanel.csproj /restore /t:Publish /p:Configuration
 The WinUI application is unpackaged and self-contained, including .NET and
 Windows App SDK runtime files. Build CI uses the existing Inno Setup tooling.
 
+## Independent launcher build number
+
+The launcher's build ID is the UTC build date and time to the minute:
+`YYYYMMDDHHmm` (for example, `202612170905`). It is generated once per CI
+run, shared by x86 and x64, and displayed in the launcher, executable's
+product version, installer and Windows Installed Apps. It is not the game's
+version ID, and the game build ID override has no effect on the launcher.
+The game's native UI-free bootstrapper still belongs to the game package.
+
+Windows requires a four-part numeric file version, so the example above is
+represented as `2026.12.17.0905` (the numeric revision may display as `905`).
+Local MSBuild publishes generate a UTC ID automatically; CI supplies
+`/p:LauncherBuildId=202612170905` to reproduce a particular minute.
+When packaging a local publish with Inno Setup, pass both
+`/DPanelBuildId=202612170905` and `/DPanelVersion=2026.12.17.0905` using the
+actual ID of the published executable. Builds within the same UTC minute
+intentionally share one ID.
+
 ## RC2 installation manager
 
 The native df-launcher.exe is now a UI-free bootstrapper. It launches the

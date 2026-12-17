@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -38,6 +39,8 @@ public sealed class PanelWindow : Window
         AppWindow.Resize(new Windows.Graphics.SizeInt32(780, 650));
         var page = new StackPanel { Padding = new Thickness(26), Spacing = 14 };
         page.Children.Add(new TextBlock { Text = "Dorfplatformer Timetravel Launcher", FontSize = 30 });
+        var launcherBuild = typeof(PanelWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "Unknown";
+        page.Children.Add(new TextBlock { Text = $"Launcher build {launcherBuild} (UTC)", TextWrapping = TextWrapping.Wrap });
         page.Children.Add(new TextBlock { Text = "Manage Full and Lite independently. The original game launcher remains installed.", TextWrapping = TextWrapping.Wrap });
         editionBox.Items.Add("Full game");
         editionBox.Items.Add("Lite edition");

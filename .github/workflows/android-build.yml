@@ -131,7 +131,6 @@ jobs:
     with:
       release_tag: ${{ needs.prepare_release.outputs.release_tag }}
       release_name: ${{ needs.prepare_release.outputs.release_name }}
-      build_id_override: ${{ inputs.build_id_override || '' }}
 
   desktop:
     name: Desktop (${{ matrix.triplet }}, ${{ matrix.edition }})
