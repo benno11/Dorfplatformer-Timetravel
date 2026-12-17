@@ -83,6 +83,22 @@ int main() {
             require(r>5 && b>5 && int(r)+int(b)>=245,"Blur must blend adjacent colors, not pixelate");
         }
         require(SDL_ReadSurfacePixel(surface,0,48,&r,&g,&b,&a) && r>=250 && b<=4,"Blur darkened the image edge");
+
+        // Flashing-player blur is local, with texture UVs matching the scene
+        // even at gameplay zoom. Outside the feathered area nothing changes.
+        require(backdrop.capture(renderer,scene,ModalBackdrop::Profile::TouchControls),"Local blur capture failed");
+        require(SDL_SetRenderTarget(renderer,nullptr),"Local output target failed");
+        SDL_SetRenderDrawColor(renderer,0,255,0,255);
+        require(SDL_RenderClear(renderer),"Local output clear failed");
+        require(SDL_SetRenderScale(renderer,2,2),"Set gameplay zoom for local blur");
+        require(backdrop.drawFeatheredRegion(renderer,{24,14,16,20},1.0f),"Local blur draw failed");
+        require(SDL_SetRenderScale(renderer,1,1) && SDL_RenderPresent(renderer),"Local blur presentation failed");
+        require(SDL_ReadSurfacePixel(surface,64,48,&r,&g,&b,&a) && r>15 && b>15 && g<40,
+                "Local blur must sample the world behind the player at the correct zoom");
+        require(SDL_ReadSurfacePixel(surface,5,5,&r,&g,&b,&a) && r<5 && b<5 && g>=250,
+                "Local blur must not affect pixels outside the feathered region");
+        require(SDL_ReadSurfacePixel(surface,93,48,&r,&g,&b,&a) && g>20 && g<250,
+                "Local blur must blend smoothly at the outer edge");
     }
     SDL_DestroyTexture(scene);
     SDL_DestroyRenderer(renderer);

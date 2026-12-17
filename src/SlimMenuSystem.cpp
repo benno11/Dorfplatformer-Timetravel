@@ -169,8 +169,10 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 }
 
 struct SlimRuntime {
-    ModalBackdrop dialogBackdrop, difficultyBackdrop;
-    bool dialogCaptured=false;
+    ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop;
+    Uint64 lastTitleBackdropTicks = 0;
+    bool titleBackdropAttempted = false;
+    bool dialogOpen = false, dialogCaptured = false, hasRenderedMenu = false;
     ButtonAnimations buttonAnimations;
     AccountMenu::Form accountForm;
     SDL_Window* accountInputWindow = nullptr;
@@ -1706,6 +1708,28 @@ bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* n
     return true;
 }
 
+// Preserve the existing window art but let the blurred originating scene show
+// through the whole panel. Interactive button textures stay fully readable.
+void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& panel) {
+    constexpr Uint8 panelOpacity = 136;
+    bool textured = false;
+    if (runtime.menuTexture) {
+        Uint8 previousAlpha = 255;
+        SDL_GetTextureAlphaMod(runtime.menuTexture, &previousAlpha);
+        SDL_SetTextureAlphaMod(runtime.menuTexture, panelOpacity);
+        textured = drawMenuSprite(runtime, ren, "window", panel, 56.0f);
+        SDL_SetTextureAlphaMod(runtime.menuTexture, previousAlpha);
+    }
+    if (!textured) {
+        SDL_BlendMode previousBlend = SDL_BLENDMODE_NONE;
+        SDL_GetRenderDrawBlendMode(ren, &previousBlend);
+        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(ren, 34, 49, 65, panelOpacity);
+        SDL_RenderFillRect(ren, &panel);
+        SDL_SetRenderDrawBlendMode(ren, previousBlend);
+    }
+}
+
 int* audioSliderValue(const MenuItem& item, const SlimMenuContext& ctx) {
     if (item.type != MenuItem::Type::Slider) return nullptr;
     const std::string name = normalizeVarName(item.command);
@@ -1778,15 +1802,12 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
     SDL_SetRenderViewport(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, 185);
+    SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, 100);
     const SDL_Rect canvas{0, 0, ctx.baseScreenW, ctx.baseScreenH};
     SDL_RenderFillRect(ctx.ren, &canvas);
     SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
     const auto layout = DifficultySelector::build(ctx.baseScreenW, ctx.baseScreenH);
-    if (!drawMenuSprite(runtime, ctx.ren, "window", layout.panel, 56.0f)) {
-        SDL_SetRenderDrawColor(ctx.ren, 34, 49, 65, 255);
-        SDL_RenderFillRect(ctx.ren, &layout.panel);
-    }
+    drawTranslucentMenuPanel(runtime, ctx.ren, layout.panel);
     auto centered = [&](const std::string& text, int y, int scale) {
         while (scale > 1 && MeasureTextWidth(scale, text) > layout.panel.w - 24) --scale;
         DrawGameText(ctx.ren, layout.panel.x + (layout.panel.w - MeasureTextWidth(scale, text)) / 2, y, scale, text);
@@ -1833,25 +1854,41 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderViewport(ctx.ren, nullptr);
     SDL_SetRenderClipRect(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
-    SDL_SetRenderDrawColor(ctx.ren, 20, 26, 34, 255);
-    SDL_RenderClear(ctx.ren);
-    if(menu.dialogWidth>0 && runtime.dialogCaptured){
-        runtime.dialogBackdrop.draw(ctx.ren);
-        SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(ctx.ren,0,0,0,140);SDL_RenderFillRect(ctx.ren,(const SDL_FRect*)nullptr);
-        SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
+    bool backgroundDrawn = false;
+    const bool parentDialog = menu.dialogWidth > 0 && runtime.dialogCaptured;
+    if (parentDialog) {
+        backgroundDrawn = runtime.dialogBackdrop.draw(ctx.ren);
+    } else if (ctx.renderTitleBackground) {
+        const Uint64 now = SDL_GetTicks();
+        // Keep the parallax moving at 10 Hz under the menu, rather than doing
+        // a full modal blur on every UI frame. Never sample the menu itself.
+        if (!runtime.titleBackdropAttempted || now - runtime.lastTitleBackdropTicks >= 100) {
+            runtime.titleBackdropAttempted = true;
+            runtime.lastTitleBackdropTicks = now;
+            ctx.renderTitleBackground();
+            runtime.titleBackdrop.capture(ctx.ren, ctx.gameTarget);
+            backgroundDrawn = true;
+        }
+        if (runtime.titleBackdrop.texture()) backgroundDrawn = runtime.titleBackdrop.draw(ctx.ren);
+        else if (!backgroundDrawn) { ctx.renderTitleBackground(); backgroundDrawn = true; }
+    } else if (ctx.pausedGameplayBackdrop) {
+        // The pause renderer captured this before drawing its own panel.
+        backgroundDrawn = ctx.pausedGameplayBackdrop->draw(ctx.ren);
     }
+    if (!backgroundDrawn) {
+        SDL_SetRenderDrawColor(ctx.ren, 20, 26, 34, 255);
+        SDL_RenderClear(ctx.ren);
+    }
+    SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(ctx.ren, 10, 14, 20, parentDialog ? 92 : 52);
+    SDL_RenderFillRect(ctx.ren, static_cast<const SDL_FRect*>(nullptr));
+    SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
 
     runtime.scrollY = std::clamp(runtime.scrollY, 0.0f, (float)layout.maxScroll);
     SDL_SetRenderScale(ctx.ren, layout.scale, layout.scale);
     const SDL_Rect panel = layout.panel;
     SDL_SetRenderClipRect(ctx.ren, &panel);
-    if (!drawMenuSprite(runtime, ctx.ren, "window", panel, 56.0f)) {
-        SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(ctx.ren, 66, 101, 126, 255);
-        SDL_RenderFillRect(ctx.ren, &panel);
-        SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
-    }
+    drawTranslucentMenuPanel(runtime, ctx.ren, panel);
 
     const std::string title = expandVars(menu.title, runtime, ctx);
     const bool characterPreview = (menu.name == "charactercreator" || menu.name == "characterpresets" ||
@@ -2063,6 +2100,7 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
     if (runtime.difficultyPopupOpen) CancelNativeTextOverlay(ctx.ren);
     else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
     renderMenu(menu, runtime, ctx, selected, prepared ? *prepared : computed);
+    runtime.hasRenderedMenu = true;
     if (runtime.difficultyPopupOpen) {
         if (runtime.difficultyBackdrop.capture(ctx.ren,ctx.gameTarget)) runtime.difficultyBackdrop.draw(ctx.ren);
     } else runtime.difficultyBackdrop.reset();
@@ -2881,11 +2919,14 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         }
         runtime.buttonAnimations.clear();
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
-        if(menu.dialogWidth>0 && !runtime.dialogCaptured)
-            runtime.dialogCaptured=runtime.dialogBackdrop.capture(ctx.ren,ctx.gameTarget);
-        if(menu.dialogWidth<=0 && runtime.dialogCaptured){
-            runtime.dialogBackdrop.reset(); runtime.dialogCaptured=false;
+        const bool enteringDialog = menu.dialogWidth > 0 && !runtime.dialogOpen;
+        if (enteringDialog && runtime.hasRenderedMenu)
+            runtime.dialogCaptured = runtime.dialogBackdrop.capture(ctx.ren, ctx.gameTarget);
+        if (menu.dialogWidth <= 0 && runtime.dialogOpen) {
+            runtime.dialogBackdrop.reset();
+            runtime.dialogCaptured = false;
         }
+        runtime.dialogOpen = menu.dialogWidth > 0;
         // Generated and scripted menus share the fixed Back footer convention.
         for (auto& item : menu.items) if (item.type == MenuItem::Type::Button && item.label == "Back" && !item.docked) {
             item.docked = true; item.horizontal = SlimMenuLayout::Align::Start;
