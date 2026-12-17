@@ -41,7 +41,7 @@ inline bool pressed(const SDL_Event& event, SDL_Window* window, const SDL_Rect& 
 inline void draw(SDL_Renderer* renderer, const SDL_Rect& button, const std::string& label, SDL_Texture* icon = nullptr,
                  const ModalBackdrop* backdrop = nullptr) {
     const SDL_FRect rect{float(button.x), float(button.y), float(button.w), float(button.h)};
-    TouchControlStyle::draw(renderer, rect, backdrop, false, icon != nullptr);
+    TouchControlStyle::draw(renderer, rect, backdrop);
     if(icon) {
         const int size=std::max(1,(int)(std::min(button.w,button.h)*0.8f));
         const SDL_Rect dst{button.x+(button.w-size)/2,button.y+(button.h-size)/2,size,size};
