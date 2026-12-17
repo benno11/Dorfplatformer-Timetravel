@@ -34,6 +34,21 @@ int main() {
     static_assert(!TouchPauseButton::shouldShow(false,false,true));
 
     require(SDL_Init(0), "SDL initialization failed");
+    auto* iconSource = SDL_CreateSurface(2, 1, SDL_PIXELFORMAT_RGBA32);
+    require(iconSource != nullptr, "Icon surface allocation");
+    require(SDL_WriteSurfacePixel(iconSource, 0, 0, 0, 0, 0, 123), "Write black icon");
+    require(SDL_WriteSurfacePixel(iconSource, 1, 0, 0, 0, 0, 0), "Write transparent edge");
+    auto* whiteIcon = TouchControlStyle::whiteIconSurface(iconSource);
+    require(whiteIcon != nullptr, "Convert pause icon to white");
+    Uint8 iconR=0, iconG=0, iconB=0, iconA=0;
+    require(SDL_ReadSurfacePixel(whiteIcon, 0, 0, &iconR, &iconG, &iconB, &iconA) &&
+            iconR==255 && iconG==255 && iconB==255 && iconA==123, "Pause icon should be white with unchanged alpha");
+    require(SDL_ReadSurfacePixel(whiteIcon, 1, 0, &iconR, &iconG, &iconB, &iconA) &&
+            iconR==255 && iconG==255 && iconB==255 && iconA==0, "Transparent icon edge should stay transparent");
+    require(SDL_ReadSurfacePixel(iconSource, 0, 0, &iconR, &iconG, &iconB, &iconA) &&
+            iconR==0 && iconG==0 && iconB==0 && iconA==123, "The original icon must not be modified");
+    SDL_DestroySurface(whiteIcon);
+    SDL_DestroySurface(iconSource);
     auto* surface=SDL_CreateSurface(128,96,SDL_PIXELFORMAT_RGBA32);
     require(surface!=nullptr,"Surface allocation");
     auto* renderer=SDL_CreateSoftwareRenderer(surface);

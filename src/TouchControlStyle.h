@@ -29,10 +29,28 @@ inline std::array<SDL_FPoint, kPerimeter + 1> roundedOutline(const SDL_FRect& re
     return points;
 }
 
+// Convert a source icon into a white alpha silhouette once when loading it.
+// RGB is white even at transparent edges to avoid dark bilinear fringes.
+// The original surface and its alpha coverage remain unchanged.
+inline SDL_Surface* whiteIconSurface(SDL_Surface* source) {
+    if (!source) return nullptr;
+    auto* white = SDL_ConvertSurface(source, SDL_PIXELFORMAT_RGBA32);
+    if (!white) return nullptr;
+    if (!SDL_LockSurface(white)) { SDL_DestroySurface(white); return nullptr; }
+    for (int y = 0; y < white->h; ++y) {
+        auto* pixel = static_cast<Uint8*>(white->pixels) + y * white->pitch;
+        for (int x = 0; x < white->w; ++x, pixel += 4) {
+            pixel[0] = pixel[1] = pixel[2] = 255;
+        }
+    }
+    SDL_UnlockSurface(white);
+    return white;
+}
+
 // Draw the actual blurred scene only inside the rounded geometry. Sampling
 // uses canvas coordinates, so the background aligns with the scene underneath.
 inline void draw(SDL_Renderer* renderer, const SDL_FRect& rect, const ModalBackdrop* backdrop,
-                 bool active = false, bool light = false) {
+                 bool active = false) {
     if (rect.w <= 0 || rect.h <= 0) return;
     const auto outline = roundedOutline(rect);
     std::array<SDL_Vertex, kPerimeter + 1> vertices{};
@@ -63,13 +81,12 @@ inline void draw(SDL_Renderer* renderer, const SDL_FRect& rect, const ModalBackd
     }
     // A translucent tint maintains label/icon contrast. If a render target
     // cannot be allocated, retain the rounded control with a stronger tint.
-    const SDL_FColor tint = light
-        ? SDL_FColor{0.88f, 0.92f, 0.97f, blurred ? 0.58f : 0.88f}
-        : active ? SDL_FColor{0.30f, 0.46f, 0.62f, blurred ? 0.67f : 0.88f}
-                 : SDL_FColor{0.10f, 0.16f, 0.23f, blurred ? 0.44f : 0.76f};
+    const SDL_FColor tint = active
+        ? SDL_FColor{0.30f, 0.46f, 0.62f, blurred ? 0.67f : 0.88f}
+        : SDL_FColor{0.10f, 0.16f, 0.23f, blurred ? 0.44f : 0.76f};
     for (auto& vertex : vertices) vertex.color = tint;
     SDL_RenderGeometry(renderer, nullptr, vertices.data(), int(vertices.size()), indices.data(), int(indices.size()));
-    SDL_SetRenderDrawColor(renderer, light ? 58 : 218, light ? 72 : 233, light ? 90 : 248, light ? 210 : 190);
+    SDL_SetRenderDrawColor(renderer, 218, 233, 248, 190);
     SDL_RenderLines(renderer, outline.data(), int(outline.size()));
     SDL_SetRenderDrawColor(renderer,oldR,oldG,oldB,oldA);
     SDL_SetRenderDrawBlendMode(renderer, previousBlend);
