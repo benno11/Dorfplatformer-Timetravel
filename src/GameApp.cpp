@@ -4375,6 +4375,7 @@ int RunGameApp(int argc, char** argv) {
         PauseAudioSliders pauseAudioSliders(ren);
         ModalBackdrop pauseBackdrop;
         ModalBackdrop touchControlBackdrop;
+        ModalBackdrop playerFlashBackdrop;
         bool pauseVolumeDirty=false;
         SDL_Rect pauseBtnContinue{0,0,0,0};
         SDL_Rect pauseBtnRestart{0,0,0,0};
@@ -5553,6 +5554,10 @@ int RunGameApp(int argc, char** argv) {
             pauseSettingsRequested = false;
             auto settingsCtx = frontendCtx;
             settingsCtx.gameTarget = gameTarget;
+            // Keep the last gameplay frame, not the already-dimmed pause UI.
+            // A settings request may arrive before the first rendered pause frame.
+            if (!pauseBackdrop.texture()) pauseBackdrop.capture(ren, worldTarget);
+            settingsCtx.pausedGameplayBackdrop = &pauseBackdrop;
             settingsCtx.menuSession.reset();
             // Restoring while a live level is paused could overwrite restored slots.
             settingsCtx.localBackup = {};
@@ -8501,12 +8506,25 @@ int RunGameApp(int argc, char** argv) {
             const bool useCustomCharacter = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled;
             if (useCustomCharacter || (playerTex && renderFramePtr)) {
                 Uint8 playerAlpha = 255;
-                if (!deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f)) {
+                const bool playerFlashing = !deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f);
+                if (playerFlashing) {
                     const float phase = (float)(SDL_GetTicksNS() / 1000000000.0) * 14.0f;
                     const float wave = 0.5f + 0.5f * std::sin(phase);
                     playerAlpha = (Uint8)std::clamp((int)std::lround(95.0f + 160.0f * wave), 70, 255);
                 }
                 if (playerTex) SDL_SetTextureAlphaMod(playerTex, playerAlpha);
+                bool flashCaptureAttempted = false, flashCaptureOk = false;
+                const float blurStrength = playerFlashing ? (255.0f - playerAlpha) / 160.0f * .9f : 0.0f;
+                auto blurBehindPlayer = [&](const SDL_FRect& bounds) {
+                    if (blurStrength <= 0.0f) return;
+                    // Snapshot once before drawing any visible copy of the
+                    // player. Wrap copies reuse it; the sprite itself stays sharp.
+                    if (!flashCaptureAttempted) {
+                        flashCaptureAttempted = true;
+                        flashCaptureOk = playerFlashBackdrop.capture(ren, worldTarget, ModalBackdrop::Profile::TouchControls);
+                    }
+                    if (flashCaptureOk) playerFlashBackdrop.drawFeatheredRegion(ren, bounds, blurStrength);
+                };
                 bool hairInputUpdated = false;
                 auto drawPlayerFrame = [&](const SDL_Rect& out) {
                     if (useCustomCharacter) {
@@ -8540,10 +8558,13 @@ int RunGameApp(int argc, char** argv) {
                         }
                         const auto bounds = CharacterCreator::visualBounds(characterAppearance, destination, pose, player.animTime, &characterParts);
                         if (bounds.x + bounds.w <= 0 || bounds.y + bounds.h <= 0 || bounds.x >= worldViewW || bounds.y >= worldViewH) return;
+                        // Uncapped procedural hair can extend far offscreen; keep the blur local to the body.
+                        blurBehindPlayer(destination);
                         CharacterCreator::render(ren, characterAppearance, destination,
                             pose, player.animTime, player.facing, playerAlpha, &characterParts);
                     } else {
                         if (out.x + out.w <= 0 || out.y + out.h <= 0 || out.x >= worldViewW || out.y >= worldViewH) return;
+                        blurBehindPlayer({float(out.x), float(out.y), float(out.w), float(out.h)});
                         renderFrameEx(ren, playerTex, *renderFramePtr, out,
                             player.facing < 0 ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
                     }

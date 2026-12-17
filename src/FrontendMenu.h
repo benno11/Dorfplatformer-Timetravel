@@ -12,6 +12,7 @@ struct SlimMenuSession;
 namespace NativeMods { class Loader; }
 struct GameProgression;
 class Achievements;
+class ModalBackdrop;
 namespace CharacterCreator { struct Appearance; }
 
 enum class FrontendAction {
@@ -30,6 +31,8 @@ struct FrontendMenuContext {
     SDL_Renderer* ren = nullptr;
     SDL_Texture* gameTarget = nullptr;
     SDL_Texture** gameTargetRef = nullptr;
+    // Borrowed clean, already-blurred gameplay frame for pause settings.
+    ModalBackdrop* pausedGameplayBackdrop = nullptr;
     int baseScreenW = 0;
     int baseScreenH = 0;
     std::string buildUuid;

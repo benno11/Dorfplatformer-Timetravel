@@ -123,6 +123,51 @@ public:
     SDL_Texture* texture() const { return valid_ ? blurred_ : nullptr; }
     int sourceWidth() const { return w_; }
     int sourceHeight() const { return h_; }
+    // Composite the captured background through a feathered ellipse behind a
+    // translucent sprite. Bounds and geometry use the current render scale;
+    // UVs sample the same physical scene pixels, not a stretched blur patch.
+    bool drawFeatheredRegion(SDL_Renderer* renderer, const SDL_FRect& bounds, float strength) {
+        if (!valid_ || !blurred_ || !renderer || !(strength > 0) ||
+            !(bounds.w > 0) || !(bounds.h > 0)) return false;
+        float sx = 1, sy = 1;
+        if (!SDL_GetRenderScale(renderer, &sx, &sy) || sx <= 0 || sy <= 0) return false;
+        const float canvasW = w_ / sx, canvasH = h_ / sy;
+        const float cx = bounds.x + bounds.w * .5f, cy = bounds.y + bounds.h * .5f;
+        const float rx = bounds.w * .72f + 6.f, ry = bounds.h * .72f + 6.f;
+        if (cx + rx <= 0 || cy + ry <= 0 || cx - rx >= canvasW || cy - ry >= canvasH) return false;
+        strength = std::clamp(strength, 0.f, 1.f);
+        constexpr int segments = 32;
+        constexpr float tau = 6.28318530718f, inner = .64f;
+        std::array<SDL_Vertex, 1 + 2 * segments> vertices{};
+        std::array<int, 9 * segments> indices{};
+        auto put = [&](int index, float x, float y, float alpha) {
+            // Clamp the geometry and its UVs together so clipped screen edges
+            // still sample the original scene at the correct coordinates.
+            x = std::clamp(x, 0.f, canvasW);
+            y = std::clamp(y, 0.f, canvasH);
+            vertices[index] = {{x,y}, {1,1,1,alpha}, {x / canvasW,y / canvasH}};
+        };
+        put(0, cx, cy, strength);
+        for (int i = 0; i < segments; ++i) {
+            const float angle = tau * i / segments;
+            const float x = std::cos(angle) * rx, y = std::sin(angle) * ry;
+            const int a = 1 + i, b = 1 + (i + 1) % segments;
+            put(a, cx + x * inner, cy + y * inner, strength);
+            put(a + segments, cx + x, cy + y, 0);
+            const int offset = i * 9;
+            indices[offset] = 0; indices[offset+1] = a; indices[offset+2] = b;
+            indices[offset+3] = a; indices[offset+4] = a+segments; indices[offset+5] = b+segments;
+            indices[offset+6] = a; indices[offset+7] = b+segments; indices[offset+8] = b;
+        }
+        SDL_BlendMode previousBlend = SDL_BLENDMODE_NONE;
+        SDL_GetTextureBlendMode(blurred_, &previousBlend);
+        if (!SDL_SetTextureBlendMode(blurred_, SDL_BLENDMODE_BLEND)) return false;
+        const bool ok = SDL_RenderGeometry(renderer, blurred_, vertices.data(), int(vertices.size()),
+            indices.data(), int(indices.size()));
+        SDL_SetTextureBlendMode(blurred_, previousBlend);
+        return ok;
+    }
+
     bool draw(SDL_Renderer* renderer,Uint8 opacity=255) {
         if(!valid_||!blurred_)return false;
         SDL_SetTextureBlendMode(blurred_,opacity==255?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND);

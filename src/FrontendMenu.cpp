@@ -469,6 +469,62 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             menuBgTex = nullptr;
         }
     };
+    // Shared by the actual title screen and title-origin SlimMenu sessions.
+    // Only scenery is rendered here, never the logo or title buttons.
+    auto renderTitleBackground = [&]() {
+        SDL_SetRenderDrawColor(ctx.ren, 118, 225, 255, 255); // #76e1ff
+        SDL_RenderClear(ctx.ren);
+        if (menuBgTex && !menuBgFrames.empty()) {
+            auto getBgFrame = [&](const char* name) -> const Frame* {
+                auto it = menuBgFrames.find(name);
+                if (it != menuBgFrames.end()) return &it->second;
+                std::string withPng = std::string(name) + ".png";
+                auto itPng = menuBgFrames.find(withPng);
+                if (itPng != menuBgFrames.end()) return &itPng->second;
+                return nullptr;
+            };
+            const Frame* bgBack = getBgFrame("far");
+            const Frame* bgMiddle = getBgFrame("middle");
+            if (!bgMiddle) bgMiddle = getBgFrame("mid");
+            const Frame* bgFront = getBgFrame("front");
+
+            struct MenuParallaxLayer {
+                const Frame* frame;
+                float speed;
+                float yBias;
+                float alpha;
+                float scaleMul;
+            };
+            MenuParallaxLayer layers[] = {
+                {bgBack, 0.015f, 0.0f, 255.0f, 1.0f},
+                {bgMiddle, 0.045f, 10.0f, 255.0f, 1.0f},
+                {bgFront ? bgFront : bgMiddle, 0.075f, 20.0f, 255.0f, 1.0f},
+            };
+            const Uint64 ticks = SDL_GetTicks();
+            const Frame* canvas = bgMiddle ? bgMiddle : (bgBack ? bgBack : bgFront);
+            const int canvasW = canvas ? (canvas->rotated ? canvas->rect.h : canvas->rect.w) : 1;
+            const int canvasH = canvas ? (canvas->rotated ? canvas->rect.w : canvas->rect.h) : 1;
+            const float bgScale = 0.80f * std::min(ctx.baseScreenW * 0.75f / std::max(1, canvasW),
+                                                 ctx.baseScreenH * 0.75f / std::max(1, canvasH));
+            const float canvasScale = menuCanvasScale();
+            const float canvasBottomY = ctx.baseScreenH - menuCanvasOriginY();
+            for (const auto& layer : layers) {
+                if (!layer.frame) continue;
+                const float layerScale = std::max(0.01f, bgScale * layer.scaleMul);
+                int fw = std::max(1, (int)std::lround((float)canvasW * layerScale));
+                int fh = std::max(1, (int)std::lround((float)canvasH * layerScale));
+                float ox = std::fmod((float)ticks * layer.speed * layerScale, (float)fw);
+                if (ox < 0.0f) ox += (float)fw;
+                int y = (int)std::lround(canvasBottomY - (float)fh + layer.yBias * canvasScale);
+                SDL_SetTextureAlphaMod(menuBgTex, (Uint8)std::clamp((int)std::lround(layer.alpha), 0, 255));
+                for (int x = -1; x <= ctx.baseScreenW / fw + 1; ++x) {
+                    SDL_Rect dst{(int)std::lround((float)(x * fw) - ox), y, fw, fh};
+                    renderFrame(ctx.ren, menuBgTex, *layer.frame, dst);
+                }
+            }
+            SDL_SetTextureAlphaMod(menuBgTex, 255);
+        }
+    };
     auto runScriptMenu = [&](const std::string& menuName) -> bool {
         if(!AndroidRetirement::menuAllowed(menuName))return false;
         if (!ctx.menuSession) ctx.menuSession = CreateSlimMenuSession();
@@ -479,6 +535,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.menuTexture = menuFallbackTex;
         slim.menuFrames = &menuFallbackFrames;
         slim.gameTarget = (ctx.gameTargetRef && *ctx.gameTargetRef) ? *ctx.gameTargetRef : ctx.gameTarget;
+        if (settingsOnly) slim.pausedGameplayBackdrop = ctx.pausedGameplayBackdrop;
+        else slim.renderTitleBackground = renderTitleBackground;
         slim.baseScreenW = ctx.baseScreenW;
         slim.baseScreenH = ctx.baseScreenH;
         slim.buildUuid = ctx.buildUuid;
@@ -747,58 +805,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (closeMenuOpen) CancelNativeTextOverlay(ctx.ren);
         else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, presentDst);
         SDL_SetRenderTarget(ctx.ren, gameTarget);
-        SDL_SetRenderDrawColor(ctx.ren, 118, 225, 255, 255); // #76e1ff
-        SDL_RenderClear(ctx.ren);
-        if (menuBgTex && !menuBgFrames.empty()) {
-            auto getBgFrame = [&](const char* name) -> const Frame* {
-                auto it = menuBgFrames.find(name);
-                if (it != menuBgFrames.end()) return &it->second;
-                std::string withPng = std::string(name) + ".png";
-                auto itPng = menuBgFrames.find(withPng);
-                if (itPng != menuBgFrames.end()) return &itPng->second;
-                return nullptr;
-            };
-            const Frame* bgBack = getBgFrame("far");
-            const Frame* bgMiddle = getBgFrame("middle");
-            if (!bgMiddle) bgMiddle = getBgFrame("mid");
-            const Frame* bgFront = getBgFrame("front");
-
-            struct MenuParallaxLayer {
-                const Frame* frame;
-                float speed;
-                float yBias;
-                float alpha;
-                float scaleMul;
-            };
-            MenuParallaxLayer layers[] = {
-                {bgBack, 0.015f, 0.0f, 255.0f, 1.0f},
-                {bgMiddle, 0.045f, 10.0f, 255.0f, 1.0f},
-                {bgFront ? bgFront : bgMiddle, 0.075f, 20.0f, 255.0f, 1.0f},
-            };
-            const Uint64 ticks = SDL_GetTicks();
-            const Frame* canvas = bgMiddle ? bgMiddle : (bgBack ? bgBack : bgFront);
-            const int canvasW = canvas ? (canvas->rotated ? canvas->rect.h : canvas->rect.w) : 1;
-            const int canvasH = canvas ? (canvas->rotated ? canvas->rect.w : canvas->rect.h) : 1;
-            const float bgScale = 0.80f * std::min(ctx.baseScreenW * 0.75f / std::max(1, canvasW),
-                                                 ctx.baseScreenH * 0.75f / std::max(1, canvasH));
-            const float canvasScale = menuCanvasScale();
-            const float canvasBottomY = ctx.baseScreenH - menuCanvasOriginY();
-            for (const auto& layer : layers) {
-                if (!layer.frame) continue;
-                const float layerScale = std::max(0.01f, bgScale * layer.scaleMul);
-                int fw = std::max(1, (int)std::lround((float)canvasW * layerScale));
-                int fh = std::max(1, (int)std::lround((float)canvasH * layerScale));
-                float ox = std::fmod((float)ticks * layer.speed * layerScale, (float)fw);
-                if (ox < 0.0f) ox += (float)fw;
-                int y = (int)std::lround(canvasBottomY - (float)fh + layer.yBias * canvasScale);
-                SDL_SetTextureAlphaMod(menuBgTex, (Uint8)std::clamp((int)std::lround(layer.alpha), 0, 255));
-                for (int x = -1; x <= ctx.baseScreenW / fw + 1; ++x) {
-                    SDL_Rect dst{(int)std::lround((float)(x * fw) - ox), y, fw, fh};
-                    renderFrame(ctx.ren, menuBgTex, *layer.frame, dst);
-                }
-            }
-            SDL_SetTextureAlphaMod(menuBgTex, 255);
-        }
+        renderTitleBackground();
         {
             SDL_Texture* mainLogoTex = nullptr;
             SDL_Texture* btnSpriteTex = nullptr;

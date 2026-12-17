@@ -14,6 +14,7 @@ struct SlimMenuSession;
 namespace NativeMods { class Loader; }
 struct GameProgression;
 class Achievements;
+class ModalBackdrop;
 namespace CharacterCreator { struct Appearance; }
 
 std::shared_ptr<SlimMenuSession> CreateSlimMenuSession();
@@ -29,6 +30,9 @@ struct SlimMenuContext {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
     SDL_Texture* gameTarget = nullptr;
+    // Exactly one origin: the title's parallax scene, or the pre-pause gameplay blur.
+    std::function<void()> renderTitleBackground;
+    ModalBackdrop* pausedGameplayBackdrop = nullptr;
     // Optional assets borrowed from the frontend for this menu session.
     SDL_Texture* menuTexture = nullptr;
     const std::unordered_map<std::string, Frame>* menuFrames = nullptr;
