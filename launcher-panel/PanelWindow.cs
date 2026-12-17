@@ -17,6 +17,9 @@ public sealed class PanelWindow : Window
     private readonly ComboBox channelBox = new() { Header = "Update channel", MinWidth = 200 };
     private readonly Button saveChannel = new() { Content = "Validate and save channel" };
     private readonly TextBlock channelStatus = new() { TextWrapping = TextWrapping.Wrap, Text = "Channel not checked." };
+    private readonly TextBlock launcherUpdateStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button launcherUpdateButton = new() { Content = "Check launcher updates" };
+    private bool checkingLauncherUpdate;
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button setDefault = new() { Content = "Set launcher default" };
     private readonly Button launch = new() { Content = "Launch selected build" };
@@ -41,6 +44,9 @@ public sealed class PanelWindow : Window
         page.Children.Add(new TextBlock { Text = "Dorfplatformer Timetravel Launcher", FontSize = 30 });
         var launcherBuild = typeof(PanelWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "Unknown";
         page.Children.Add(new TextBlock { Text = $"Launcher build {launcherBuild} (UTC)", TextWrapping = TextWrapping.Wrap });
+        launcherUpdateButton.Click += async (_, _) => await CheckLauncherUpdate(true);
+        page.Children.Add(launcherUpdateButton);
+        page.Children.Add(launcherUpdateStatus);
         page.Children.Add(new TextBlock { Text = "Manage Full and Lite independently. The original game launcher remains installed.", TextWrapping = TextWrapping.Wrap });
         editionBox.Items.Add("Full game");
         editionBox.Items.Add("Lite edition");
@@ -160,6 +166,53 @@ public sealed class PanelWindow : Window
         archBox.SelectionChanged += (_, _) => { if (ready && !busy) channelStatus.Text = "Channel not checked."; };
         ready = true;
         Refresh();
+        _ = CheckLauncherUpdate(false);
+    }
+
+    private async Task CheckLauncherUpdate(bool installRequested)
+    {
+        if (checkingLauncherUpdate || busy) return;
+        checkingLauncherUpdate = true;
+        bool ownsBusy = false, handedOff = false;
+        launcherUpdateButton.IsEnabled = false;
+        launcherUpdateStatus.Text = "Checking launcher…";
+        try
+        {
+            var update = await LauncherUpdates.CheckAsync(LauncherUpdates.CurrentBuild, LauncherUpdates.ProcessArch);
+            if (update is null)
+            {
+                launcherUpdateStatus.Text = "Launcher is up to date.";
+                launcherUpdateButton.Content = "Check launcher updates";
+                return;
+            }
+            launcherUpdateButton.Content = "Update launcher";
+            launcherUpdateStatus.Text = $"Build {update.BuildId} available";
+            if (!installRequested || busy) return;
+            // Do not install while the game installation manager is doing work.
+            busy = ownsBusy = true;
+            check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = false;
+            setDefault.IsEnabled = launch.IsEnabled = removeBuild.IsEnabled = uninstallEdition.IsEnabled = false;
+            if (!await Confirm("Update the launcher?", $"Install launcher build {update.BuildId} and reopen it? Game builds and save files remain unchanged.")) return;
+            launcherUpdateStatus.Text = "Downloading launcher…";
+            await LauncherUpdates.StartInstallerAsync(update, new Progress<int>(p => launcherUpdateStatus.Text = $"Downloading launcher: {p}%"));
+            launcherUpdateStatus.Text = "Installing launcher update…";
+            handedOff = true;
+            Close();
+        }
+        catch (Exception ex) { handedOff = false; launcherUpdateStatus.Text = "Launcher update: " + ex.Message; }
+        finally
+        {
+            checkingLauncherUpdate = false;
+            if (!handedOff) launcherUpdateButton.IsEnabled = true;
+            if (ownsBusy && !handedOff)
+            {
+                busy = false;
+                check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = true;
+                var present = buildBox.ItemsSource is IReadOnlyList<InstalledBuild> list && list.Count > 0;
+                setDefault.IsEnabled = launch.IsEnabled = uninstallEdition.IsEnabled = present;
+                removeBuild.IsEnabled = present && ((IReadOnlyList<InstalledBuild>)buildBox.ItemsSource).Count > 1;
+            }
+        }
     }
 
     private async Task<bool> Confirm(string title, string message)

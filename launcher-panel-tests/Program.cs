@@ -83,7 +83,40 @@ try
     using var wrongTarget = System.Text.Json.JsonDocument.Parse(json.Replace("\"edition\":\"lite\"","\"edition\":\"lite\",\"target\":\"windows-x86\""));
     try { GamePackages.ParseManifest(wrongTarget.RootElement, Edition.Lite, "x64"); throw new Exception("Wrong target accepted"); }
     catch (InvalidDataException) { }
-    Console.WriteLine("Launcher panel storage and channel validation checks passed.");
+    // Independent launcher feed: timestamps, same-architecture packages,
+    // monotonic comparisons, GitHub metadata and byte verification.
+    var payload = System.Text.Encoding.UTF8.GetBytes("test installer bytes");
+    var launcherDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+    const string newer = "202612170905", older = "202612170904";
+    var asset = $"df-launcher-panel-x86-{newer}-setup.exe";
+    var launcherJson = System.Text.Json.JsonSerializer.Serialize(new { schema_version = 1, build_id = newer,
+        packages = new { x86 = new { asset, size = payload.LongLength, sha256 = launcherDigest } } });
+    using var launcherManifest = System.Text.Json.JsonDocument.Parse(launcherJson);
+    var launcherUpdate = LauncherUpdates.ParseManifest(launcherManifest.RootElement, older, "x86");
+    Check(launcherUpdate is not null && launcherUpdate.BuildId == newer, "Newer launcher update");
+    Check(LauncherUpdates.ParseManifest(launcherManifest.RootElement, newer, "x86") is null, "No same-build reinstall");
+    Check(LauncherUpdates.ParseManifest(launcherManifest.RootElement, "202612170906", "x86") is null, "No downgrade");
+    Check(!LauncherUpdates.ValidBuildId("202612322359") && !LauncherUpdates.ValidBuildId("499") &&
+          LauncherUpdates.ValidBuildId("202802290905"), "Calendar build ID validation");
+    using var wrongAsset = System.Text.Json.JsonDocument.Parse(launcherJson.Replace("panel-x86-", "panel-x64-"));
+    try { LauncherUpdates.ParseManifest(wrongAsset.RootElement, older, "x86"); throw new Exception("Wrong architecture accepted"); }
+    catch (InvalidDataException) { }
+    var releaseJson = System.Text.Json.JsonSerializer.Serialize(new { draft = false, tag_name = "launcher-updates", assets = new[] {
+        new { name = asset, size = payload.LongLength, digest = "sha256:" + launcherDigest,
+              browser_download_url = launcherUpdate!.Installer.AbsoluteUri } } });
+    using var launcherRelease = System.Text.Json.JsonDocument.Parse(releaseJson);
+    LauncherUpdates.ValidateRelease(launcherRelease.RootElement, launcherUpdate!);
+    using var badRelease = System.Text.Json.JsonDocument.Parse(releaseJson.Replace(launcherDigest, new string('a',64)));
+    try { LauncherUpdates.ValidateRelease(badRelease.RootElement, launcherUpdate!); throw new Exception("Bad launcher checksum metadata accepted"); }
+    catch (InvalidDataException) { }
+    using var installerClient = new HttpClient(new InstallerFixture(payload));
+    var stagedInstaller = Path.Combine(temp, "verified-setup.exe");
+    await LauncherUpdates.DownloadVerifiedAsync(launcherUpdate!, stagedInstaller, client: installerClient);
+    Check(File.ReadAllBytes(stagedInstaller).SequenceEqual(payload), "Correct launcher installer verified");
+    using var corruptClient = new HttpClient(new InstallerFixture(new byte[payload.Length]));
+    try { await LauncherUpdates.DownloadVerifiedAsync(launcherUpdate!, Path.Combine(temp, "corrupt.exe"), client: corruptClient); throw new Exception("Corrupt launcher installer accepted"); }
+    catch (InvalidDataException) { }
+    Console.WriteLine("Launcher panel storage, channel validation and self-update checks passed.");
 }
 finally { Directory.Delete(temp, true); }
 
@@ -97,4 +130,10 @@ sealed class ChannelFixture(string manifest, string release, System.Net.HttpStat
             Content = new StringContent(isRelease ? release : manifest)
         });
     }
+}
+
+sealed class InstallerFixture(byte[] payload) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(payload) });
 }

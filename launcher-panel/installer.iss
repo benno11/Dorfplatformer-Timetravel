@@ -19,6 +19,8 @@ DefaultGroupName=Dorfplatformer Timetravel Launcher
 UsePreviousGroup=no
 SetupIconFile=..\icon.ico
 PrivilegesRequired=lowest
+CloseApplications=yes
+RestartApplications=no
 MinVersion=10.0.17763
 #if PanelArch == "x64"
 ArchitecturesAllowed=x64compatible
@@ -39,4 +41,31 @@ Type: dirifempty; Name: "{userprograms}\Dorfplatformer Launcher Configuration"
 [Icons]
 Name: "{group}\Dorfplatformer Timetravel Launcher"; Filename: "{app}\DFLauncherPanel.exe"; WorkingDir: "{app}"; IconFilename: "{app}\launcher.ico"
 [Run]
-Filename: "{app}\DFLauncherPanel.exe"; Description: "Open Dorfplatformer Timetravel Launcher"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\DFLauncherPanel.exe"; Description: "Open Dorfplatformer Timetravel Launcher"; Flags: nowait postinstall skipifsilent; Check: not IsLauncherSelfUpdate
+Filename: "{app}\DFLauncherPanel.exe"; WorkingDir: "{app}"; Flags: nowait skipifdoesntexist runasoriginaluser; Check: IsLauncherSelfUpdate
+
+[Code]
+function IsLauncherSelfUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:LAUNCHERSELFUPDATE|0}') = '1';
+end;
+
+function InitializeSetup: Boolean;
+var
+  Attempts: Integer;
+begin
+  Result := True;
+  if not IsLauncherSelfUpdate then Exit;
+  { The panel starts Setup then closes. Never replace files until it exits. }
+  Attempts := 0;
+  while CheckForMutexes('Local\DFLauncherPanelRunning') and (Attempts < 300) do
+  begin
+    Sleep(100);
+    Attempts := Attempts + 1;
+  end;
+  if CheckForMutexes('Local\DFLauncherPanelRunning') then
+  begin
+    MsgBox('Close all launcher windows, then try the launcher update again.', mbError, MB_OK);
+    Result := False;
+  end;
+end;

@@ -72,7 +72,7 @@ jobs:
           $installer = Join-Path $env:GITHUB_WORKSPACE 'dist/launcher-panel/installer/df-launcher-panel-${{ matrix.arch }}-setup.exe'
           $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($installer)
           $expected = [version]$env:PANEL_FILE_VERSION
-          if ($info.ProductVersion -ne $env:PANEL_BUILD_ID -or
+          if (($info.ProductVersion ?? '').Trim() -ne $env:PANEL_BUILD_ID -or
               $info.FileMajorPart -ne $expected.Major -or $info.FileMinorPart -ne $expected.Minor -or
               $info.FileBuildPart -ne $expected.Build -or $info.FilePrivatePart -ne $expected.Revision) {
             throw "Unexpected installer version: $($info.ProductVersion) / $($info.FileVersion)"
@@ -93,3 +93,25 @@ jobs:
           overwrite_files: true
           fail_on_unmatched_files: true
           files: dist/launcher-panel/installer/*.exe
+  publish_launcher_updates:
+    # Only complete main builds advance the independent launcher feed.
+    if: github.ref == 'refs/heads/main'
+    needs: [stamp, panel]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: launcher-update-feed
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: launcher-panel-*
+          merge-multiple: true
+          path: dist/launcher-feed
+      - name: Test release feed generation
+        run: python3 comp/test_launcher_updates.py
+      - name: Publish launcher update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAUNCHER_BUILD_ID: ${{ needs.stamp.outputs.build_id }}
+        run: python3 comp/publish-launcher-updates.py "$LAUNCHER_BUILD_ID" dist/launcher-feed

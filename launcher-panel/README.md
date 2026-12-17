@@ -78,3 +78,25 @@ RC2 will not honor this override.
 ## Channel availability validation
 
 Select the edition, channel and architecture, then use **Validate and save channel**. The launcher checks the official manifest, matching platform and edition, published release, installer identity, size and SHA-256 metadata before saving the setting. Check for updates and Install / update use the same validation. Missing channels are reported separately from invalid metadata and temporary connectivity problems; failed validation never overwrites the previously saved channel. The check is bounded to 25 seconds and does not download the installer. Actual downloads still verify their size and SHA-256.
+
+## Updating the launcher itself
+
+The header checks the separate launcher update feed at startup. Click
+**Update launcher** to check again and confirm downloading a newer timestamped
+build. The updater chooses the current launcher's process architecture (not
+the selected game architecture), checks the official GitHub release metadata,
+verifies the installer's byte size, SHA-256 and embedded build number, then
+starts the standalone launcher installer. The launcher closes, Setup waits for
+its running-process mutex, replaces only the launcher installation and opens
+the updated launcher. It does not update, launch, or close either game edition.
+
+Only the official installed launcher supports this operation. Development and
+portable copies can still be updated by installing manually. Old versions
+without this updater need one manual upgrade to a self-updater-enabled build.
+
+The main-branch CI publishes the independent `launcher-updates` GitHub release
+only when both x86 and x64 installers pass their build checks. The manifest is
+uploaded after the build-qualified installer assets. A slower, older run
+cannot move the feed backwards, and the previous build is retained for
+downloads already in progress. This feed is independent of the game's Stable,
+Prerelease and Nightly channels and never becomes the game's latest release.
