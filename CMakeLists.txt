@@ -1286,6 +1286,7 @@ if(WIN32)
       -DLAUNCHER_EXE=$<TARGET_FILE:df-launcher>
       -DTRAY_EXE=$<TARGET_FILE:df-tray>
       -DUPDATER_EXE=${_platformer_windows_updater_path}
+      -DPACKAGE_UPDATER_EXE=${CMAKE_SOURCE_DIR}/dist/package-helper/df-package-updater.exe
       -DREADME_FILE=${CMAKE_SOURCE_DIR}/README.md
       -DLICENSE_FILE=${CMAKE_SOURCE_DIR}/LICENSE
       -DOBJECT_TYPE_MAP_FILE=${CMAKE_SOURCE_DIR}/object_type_map.json

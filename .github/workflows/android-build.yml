@@ -189,6 +189,21 @@ jobs:
           done
           chmod +x build/*.sh 2>/dev/null || true
 
+      - name: Set up package updater Python
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: ${{ matrix.windows_arch }}
+      - name: Build standalone package updater
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install pyinstaller==6.11.1
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller installation failed' }
+          python -m PyInstaller --clean --noconfirm --onefile --name df-package-updater --distpath dist/package-helper --workpath dist/package-helper-work --specpath dist comp/df_packages.py
+          if ($LASTEXITCODE -ne 0) { throw 'Package updater build failed' }
+
       - name: Install Windows build tools
         if: runner.os == 'Windows'
         shell: pwsh
@@ -398,6 +413,17 @@ jobs:
             Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $assetPath -Force
           }
 
+          $incrementalSource = if ($env:RUNNER_OS -eq "Windows") { "dist/windows-installer/app" } else { $packageRoot }
+          python3 comp/df_packages.py create --source $incrementalSource --out release-packages --target "${{ matrix.platform }}" --edition "${{ matrix.edition }}"
+          if ($LASTEXITCODE -ne 0) { throw 'Content-addressed package creation failed' }
+
+      - name: Upload incremental package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: platformer-packages-${{ matrix.triplet }}-${{ matrix.edition }}
+          path: release-packages/*
+          if-no-files-found: ignore
+
       - name: Upload desktop workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -417,13 +443,22 @@ jobs:
           fail_on_unmatched_files: true
           files: release/*
 
+      - name: Upload incremental packages to game draft
+        if: needs.prepare_release.outputs.release_enabled == 'true' && hashFiles('release-packages/df-package-index.json') != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp release-packages/df-package-index.json "release-packages/df-package-index-${{ matrix.platform }}-${{ matrix.edition }}.json"
+          gh release upload "${{ needs.prepare_release.outputs.release_tag }}" release-packages/*.dfpkg "release-packages/df-package-index-${{ matrix.platform }}-${{ matrix.edition }}.json" --clobber
+
       - name: Publish successful platform update
         if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'nightly')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          python3 comp/update-channels.py publish --target "${{ matrix.platform }}" --edition "${{ matrix.edition }}" --package release/*
+          python3 comp/update-channels.py publish --target "${{ matrix.platform }}" --edition "${{ matrix.edition }}" --package release/* --package-dir release-packages
 
   android:
     name: Android APK (${{ matrix.edition }})

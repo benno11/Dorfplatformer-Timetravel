@@ -615,6 +615,57 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         -1,
         &progressWindow
     };
+    bool packageInstalled = false;
+    // 3.0.0+ package updates reconstruct a separate version directory. The old
+    // complete installer remains the fallback only when no index is available.
+    std::filesystem::path installRoot;
+    for (const auto& candidate : {options.appDir, options.appDir.parent_path(),
+            options.appDir.parent_path().parent_path()}) {
+        if (!candidate.empty() && std::filesystem::is_regular_file(candidate / "current_version.txt") &&
+            std::filesystem::is_regular_file(candidate / "df-launcher.exe")) {
+            installRoot = candidate;
+            break;
+        }
+    }
+    if (!installRoot.empty()) {
+        auto helper = options.appDir / "df-package-updater.exe";
+        if (!std::filesystem::is_regular_file(helper)) helper = installRoot / "df-package-updater.exe";
+        if (std::filesystem::is_regular_file(helper)) {
+            writeStatus(options.statusFile, "downloading", "Checking and downloading changed packages...",
+                        options.currentVersion, options.currentVersionId, manifest, 0.0);
+            std::wstring command = quoteWindowsArg(helper.wstring()) + L" install --installer-url " +
+                quoteWindowsArg(utf8ToWide(manifest.installerUrl)) + L" --root " + quoteWindowsArg(installRoot.wstring());
+            if (!options.latestVersionId.empty() &&
+                options.latestVersionId.find_first_not_of("0123456789") == std::string::npos)
+                command += L" --expected-id " + quoteWindowsArg(utf8ToWide(options.latestVersionId));
+            STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+            PROCESS_INFORMATION process{};
+            if (!CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                                nullptr, installRoot.c_str(), &startup, &process)) {
+                writeStatus(options.statusFile, "error", "Could not start the package updater.",
+                            options.currentVersion, options.currentVersionId, manifest);
+                curl_global_cleanup();
+                return 1;
+            }
+            CloseHandle(process.hThread);
+            WaitForSingleObject(process.hProcess, INFINITE);
+            DWORD code = 1;
+            GetExitCodeProcess(process.hProcess, &code);
+            CloseHandle(process.hProcess);
+            if (code != 0 && code != 3) {
+                writeStatus(options.statusFile, "error", "Package update failed; the installed version was preserved.",
+                            options.currentVersion, options.currentVersionId, manifest);
+                curl_global_cleanup();
+                return 1;
+            }
+            packageInstalled = code == 0;
+            if (packageInstalled) {
+                progressWindow.close();
+                curl_global_cleanup();
+            }
+        }
+    }
+    if (!packageInstalled) {
     if (!httpDownloadFile(manifest.installerUrl, installerPath, err, &progressCtx, options.relaunch)) {
         writeStatus(options.statusFile, "error", "Could not download the new installer.",
                     options.currentVersion, options.currentVersionId, manifest);
@@ -663,6 +714,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     options.currentVersion, options.currentVersionId, manifest, 1.0);
         return 1;
     }
+    } // Complete-installer fallback
     if (options.relaunch) {
         std::filesystem::path launcher;
         for (const auto& candidate : {options.appDir / "df-launcher.exe",

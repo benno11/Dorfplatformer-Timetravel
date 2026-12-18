@@ -81,7 +81,7 @@ def read_build_config():
     return json.loads(Path('assets/config.json').read_text())
 
 
-def publish(target, edition, packages):
+def publish(target, edition, packages, package_dir=None):
     downloads = package_map(target, edition, packages)
     run = os.environ['GITHUB_RUN_NUMBER']
     commit = os.environ['GITHUB_SHA']
@@ -99,6 +99,18 @@ def publish(target, edition, packages):
                 'installer_urls': {os_name: {architecture: f'https://github.com/{REPO}/releases/download/{tag}/{package.name}'
                                            for architecture, package in downloads.items()}},
                 'notes': f'{key}, build {build_id}'}
+    if package_dir and (package_dir / 'df-package-index.json').is_file():
+        from df_packages import validate
+        index_path = package_dir / 'df-package-index.json'
+        index = json.loads(index_path.read_text())
+        validate(index, target, edition, build_id)
+        assets = [package_dir / package['name'] for package in index['packages']]
+        if any(not p.is_file() for p in assets):
+            raise ValueError('Missing content-addressed package.')
+        gh('release', 'upload', tag, *(str(p) for p in assets), str(index_path),
+           '--repo', REPO, '--clobber')
+        manifest['package_index'] = f'https://github.com/{REPO}/releases/download/{tag}/df-package-index.json'
+        manifest['package_format'] = 1
     upload_manifest(tag, manifest)
     channel = f'nightly-{key}'
     release(channel, commit)
@@ -157,12 +169,13 @@ if __name__ == '__main__':
     parser.add_argument('--target', choices=TARGETS)
     parser.add_argument('--edition', choices=['full', 'lite'], default='full')
     parser.add_argument('--package', type=Path, nargs='+')
+    parser.add_argument('--package-dir', type=Path)
     args = parser.parse_args()
     if args.mode == 'publish':
         if not args.target or not args.package:
             parser.error('publish needs --target and existing --package files')
         try:
-            publish(args.target, args.edition, args.package)
+            publish(args.target, args.edition, args.package, args.package_dir)
         except ValueError as error:
             parser.error(str(error))
     else:

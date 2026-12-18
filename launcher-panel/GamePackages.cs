@@ -142,6 +142,34 @@ public sealed class GamePackages
         LauncherStore.EnsureGamesClosed();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var (expectedSize, digest) = await VerifyAssetAsync(Http, build, timeout.Token);
+        if (updating)
+        {
+            var current = LauncherStore.DefaultBuild(root);
+            var installedHelper = Path.Combine(root, "versions", current, "df-package-updater.exe");
+            var bundledHelper = Path.Combine(AppContext.BaseDirectory, "df-package-updater.exe");
+            var helper = File.Exists(bundledHelper) ? bundledHelper : installedHelper;
+            if (File.Exists(helper))
+            {
+                progress.Report("Checking content-addressed game packages…");
+                var packageStart = new ProcessStartInfo(helper)
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                foreach (var arg in new[] { "install", "--installer-url", build.Installer.AbsoluteUri, "--root", root, "--expected-id", build.Id })
+                    packageStart.ArgumentList.Add(arg);
+                using var packageProcess = Process.Start(packageStart) ?? throw new InvalidOperationException("Unable to start package updater.");
+                packageProcess.OutputDataReceived += (_, e) => { if (e.Data is not null) progress.Report(e.Data); };
+                packageProcess.BeginOutputReadLine();
+                var error = packageProcess.StandardError.ReadToEndAsync();
+                await packageProcess.WaitForExitAsync();
+                var details = await error;
+                if (packageProcess.ExitCode == 0) return;
+                if (packageProcess.ExitCode != 3)
+                    throw new InvalidOperationException("Incremental update failed: " + details);
+                progress.Report("No compatible package index. Using complete installer…");
+            }
+        }
         var relative = build.Installer.AbsoluteUri[Prefix.Length..].Split('/');
         var directory = Path.Combine(Path.GetTempPath(), "df-install-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);

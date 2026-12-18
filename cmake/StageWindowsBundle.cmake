@@ -50,3 +50,9 @@ if(DEFINED RUNTIME_DLL_DIR AND RUNTIME_DLL_DIR AND EXISTS "${RUNTIME_DLL_DIR}")
     file(COPY "${_dll}" DESTINATION "${ROOT_DIR}")
   endforeach()
 endif()
+
+# Optional content-addressed updater, produced by the desktop CI job.
+if(DEFINED PACKAGE_UPDATER_EXE AND EXISTS "${PACKAGE_UPDATER_EXE}")
+  file(COPY "${PACKAGE_UPDATER_EXE}" DESTINATION "${APP_DIR}")
+  file(COPY "${PACKAGE_UPDATER_EXE}" DESTINATION "${ROOT_DIR}")
+endif()
