@@ -55,7 +55,7 @@ class ModalBackdrop {
         return ok;
     }
 public:
-    enum class Profile { Modal, TouchControls };
+    enum class Profile { Modal, TouchControls, SlimButtons };
     ModalBackdrop() = default;
     ModalBackdrop(const ModalBackdrop&) = delete;
     ModalBackdrop& operator=(const ModalBackdrop&) = delete;
@@ -100,7 +100,7 @@ public:
         // Never widen the tap spacing: skipping texels makes high-contrast
         // text and borders appear as detached ghost copies. Repeated contiguous
         // passes grow a dense Gaussian-like kernel instead.
-        const int passes=profile==Profile::TouchControls?1:std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
+        const int passes=profile!=Profile::Modal?1:std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
         bool success=target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         for(int pass=0;pass<passes && success;++pass) {
@@ -123,6 +123,32 @@ public:
     SDL_Texture* texture() const { return valid_ ? blurred_ : nullptr; }
     int sourceWidth() const { return w_; }
     int sourceHeight() const { return h_; }
+    // Sample a rectangular area of the captured scene in menu layout coordinates.
+    // The target has a full viewport, and its layout scale can differ from the
+    // scene's physical pixel dimensions.
+    bool drawRegion(SDL_Renderer* renderer, const SDL_FRect& bounds, Uint8 opacity=255) {
+        if (!valid_ || !blurred_ || !renderer || !opacity || bounds.w<=0 || bounds.h<=0) return false;
+        float sx=1, sy=1, bw=0, bh=0;
+        if (!SDL_GetRenderScale(renderer,&sx,&sy) || sx<=0 || sy<=0 ||
+            !SDL_GetTextureSize(blurred_,&bw,&bh)) return false;
+        const float canvasW=w_/sx, canvasH=h_/sy;
+        const float x=std::clamp(bounds.x,0.f,canvasW), y=std::clamp(bounds.y,0.f,canvasH);
+        const float right=std::clamp(bounds.x+bounds.w,0.f,canvasW);
+        const float bottom=std::clamp(bounds.y+bounds.h,0.f,canvasH);
+        if (right<=x || bottom<=y) return false;
+        const SDL_FRect dst{x,y,right-x,bottom-y};
+        const SDL_FRect src{x*bw/canvasW,y*bh/canvasH,dst.w*bw/canvasW,dst.h*bh/canvasH};
+        SDL_BlendMode previousBlend=SDL_BLENDMODE_NONE;
+        Uint8 previousAlpha=255;
+        SDL_GetTextureBlendMode(blurred_,&previousBlend);
+        SDL_GetTextureAlphaMod(blurred_,&previousAlpha);
+        const bool ok=SDL_SetTextureBlendMode(blurred_,SDL_BLENDMODE_BLEND) &&
+            SDL_SetTextureAlphaMod(blurred_,opacity) && SDL_RenderTexture(renderer,blurred_,&src,&dst);
+        SDL_SetTextureAlphaMod(blurred_,previousAlpha);
+        SDL_SetTextureBlendMode(blurred_,previousBlend);
+        return ok;
+    }
+
     // Composite the captured background through a feathered ellipse behind a
     // translucent sprite. Bounds and geometry use the current render scale;
     // UVs sample the same physical scene pixels, not a stretched blur patch.
