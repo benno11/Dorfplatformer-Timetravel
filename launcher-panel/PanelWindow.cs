@@ -28,6 +28,7 @@ public sealed class PanelWindow : Window
     private readonly Button uninstallEdition = new() { Content = "Uninstall edition" };
     private readonly Button check = new() { Content = "Check for updates" };
     private readonly Button install = new() { Content = "Install / update" };
+    private readonly Button cleanPackages = new() { Content = "Clean package cache" };
     private readonly ComboBox archBox = new() { Header = "Package architecture", MinWidth = 180 };
     private bool ready;
     private bool busy;
@@ -132,6 +133,8 @@ public sealed class PanelWindow : Window
         install.Click += async (_, _) => await RunPackageAction(true);
         updates.Children.Add(check); updates.Children.Add(install);
         page.Children.Add(updates);
+        cleanPackages.Click += async (_, _) => await CleanPackagesAsync();
+        page.Children.Add(cleanPackages);
         page.Children.Add(new TextBlock { Text = "Save directory", FontSize = 20 });
         page.Children.Add(savePath);
         var saveActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -207,7 +210,7 @@ public sealed class PanelWindow : Window
             if (ownsBusy && !handedOff)
             {
                 busy = false;
-                check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = true;
+                check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = cleanPackages.IsEnabled = editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = true;
                 var present = buildBox.ItemsSource is IReadOnlyList<InstalledBuild> list && list.Count > 0;
                 setDefault.IsEnabled = launch.IsEnabled = uninstallEdition.IsEnabled = present;
                 removeBuild.IsEnabled = present && ((IReadOnlyList<InstalledBuild>)buildBox.ItemsSource).Count > 1;
@@ -223,6 +226,29 @@ public sealed class PanelWindow : Window
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    private async Task CleanPackagesAsync()
+    {
+        if (busy) return;
+        busy = true;
+        cleanPackages.IsEnabled = editionBox.IsEnabled = false;
+        try
+        {
+            var root = store.Discover(CurrentEdition);
+            if (string.IsNullOrWhiteSpace(root))
+                throw new InvalidOperationException("Select an installed game edition.");
+            if (!await Confirm("Clean package cache?",
+                $"Delete cached packages from {Path.Combine(root, "packages")}?\nInstalled games and saves are kept. The next update will download all packages again.")) return;
+            status.Text = "Cleaning cached packages…";
+            status.Text = await GamePackages.ClearPackageCacheAsync(root);
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally
+        {
+            busy = false;
+            cleanPackages.IsEnabled = editionBox.IsEnabled = true;
+        }
+    }
+
     private async Task RunPackageAction(bool apply, bool saveOnly = false)
     {
         if (busy) return;
@@ -232,7 +258,7 @@ public sealed class PanelWindow : Window
             var edition = CurrentEdition;
             var channel = channelBox.SelectedItem as string ?? "stable";
             var arch = archBox.SelectedItem as string ?? GamePackages.Architecture;
-            check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = false;
+            check.IsEnabled = install.IsEnabled = saveChannel.IsEnabled = cleanPackages.IsEnabled = false;
             editionBox.IsEnabled = channelBox.IsEnabled = archBox.IsEnabled = false;
             setDefault.IsEnabled = launch.IsEnabled = removeBuild.IsEnabled = uninstallEdition.IsEnabled = false;
             channelStatus.Text = $"Checking {channel} for {edition.Name} ({arch})…";

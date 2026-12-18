@@ -21,6 +21,7 @@ INDEX = "df-package-index.json"
 CATEGORIES = ("sfx", "music", "images", "code", "menus", "data")
 HASH = re.compile(r"[0-9a-f]{64}")
 BUILD = re.compile(r"[0-9]+")
+CACHE_NAME = re.compile(r"(?:windows-x64|windows-x86|linux-x64)-(?:full|lite)-(?:sfx|music|images|code|menus|data)-[0-9a-f]{64}\.dfpkg")
 LIMIT = 512 * 1024 * 1024
 
 
@@ -127,7 +128,7 @@ def create(source, output, target, edition):
                 if target.startswith("windows"):
                     mode = 0o644
                 entries.append(dict(path=name, sha256=digest(data), size=len(data),
-                                    offset=stream.tell(), length=len(frame), mode=mode))
+                                    offset=stream.tell(), length=len(frame), mode=mode, frame_sha256=digest(frame)))
                 stream.write(frame)
             finish()
         finally:
@@ -163,6 +164,8 @@ def validate(index, target, edition, expected_id):
             if path in seen or not HASH.fullmatch(entry["sha256"]):
                 raise ValueError("Duplicate file or invalid hash")
             seen.add(path)
+            if "frame_sha256" in entry and not HASH.fullmatch(entry["frame_sha256"]):
+                raise ValueError("Invalid compressed frame hash")
             if (entry["offset"] != offset or type(entry["length"]) is not int or
                 not 0 < entry["length"] <= LIMIT + 1024 * 1024 or
                 type(entry["size"]) is not int or not 0 <= entry["size"] <= LIMIT or entry["mode"] not in (0o644, 0o755)):
@@ -259,9 +262,105 @@ def write_frame(stage, entry, frame):
     dest.chmod(entry["mode"])
 
 
-def download_changed(package, missing, stage, base, open_request=request):
-    """Fetch contiguous changed frames using HTTP Range; a server without ranges
-    may deliver a complete changed archive once, checked against its identity."""
+def is_link(path):
+    """Reject directory symlinks and Windows junction/reparse points."""
+    try:
+        info = path.lstat()
+        return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+    except FileNotFoundError:
+        return False
+
+
+def cache_directory(root, create=False):
+    cache = root / "packages"
+    if is_link(cache) or (cache.exists() and not cache.is_dir()):
+        raise ValueError("Package cache must be a regular directory")
+    if create:
+        cache.mkdir(exist_ok=True)
+    return cache
+
+
+def acquire_lock(root):
+    lock = root / ".df-package-update.lock"
+    try:
+        lock.mkdir()
+    except FileExistsError as error:
+        raise ValueError("Another package operation is running (or left a stale lock).") from error
+    return lock
+
+
+def clear_cache(root):
+    """Remove only managed archives and their metadata, never game files or saves."""
+    root = root.resolve()
+    if not root.is_dir():
+        return 0
+    lock = acquire_lock(root)
+    removed = 0
+    try:
+        cache = cache_directory(root)
+        if not cache.is_dir():
+            return 0
+        for path in cache.iterdir():
+            if (CACHE_NAME.fullmatch(path.name.removesuffix(".json")) or
+                    re.fullmatch(r"\.incoming-package-[A-Za-z0-9_]+", path.name)):
+                if path.is_file() or path.is_symlink():
+                    if not is_link(path) and path.is_file():
+                        removed += path.stat().st_size
+                    path.unlink()
+        return removed
+    finally:
+        lock.rmdir()
+
+
+def cached_frames(cache):
+    """Map compressed frame identities to locations in retained packages.
+
+    Metadata is only an optimization: never trust it without hashing the
+    retrieved frame against the server's target frame identity.
+    """
+    lookup = {}
+    for metadata in sorted(cache.glob("*.dfpkg.json")):
+        archive = metadata.with_suffix("")
+        if (not CACHE_NAME.fullmatch(archive.name) or is_link(metadata) or
+                is_link(archive) or not archive.is_file()):
+            continue
+        try:
+            package = json.loads(metadata.read_text(encoding="utf-8"))
+            size = archive.stat().st_size
+            if package["name"] != archive.name or package["size"] != size:
+                continue
+            for entry in package["files"]:
+                offset, length = entry["offset"], entry["length"]
+                sha = entry.get("frame_sha256", "")
+                if (isinstance(sha, str) and HASH.fullmatch(sha) and
+                        type(offset) is int and type(length) is int and
+                        0 <= offset < size and 0 < length <= LIMIT + 1024 * 1024 and offset + length <= size):
+                    lookup.setdefault((sha, length), []).append((archive, offset))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            # Missing/corrupt cache metadata must not prevent a remote download.
+            continue
+    return lookup
+
+
+def cached_frame(lookup, entry):
+    for archive, offset in lookup.get((entry.get("frame_sha256"), entry["length"]), ()):
+        try:
+            with archive.open("rb") as stream:
+                stream.seek(offset)
+                data = read_exact(stream, entry["length"])
+            if digest(data) == entry["frame_sha256"]:
+                return data
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def download_changed(package, missing, stream, base, open_request=request):
+    """Fill missing compressed ranges in a staged package archive.
+
+    A CDN ignoring Range may deliver the complete archive; replace the staged
+    content with it and validate the full hash before publishing it locally.
+    """
     url = base + package["name"]
     runs = []
     for entry in missing:
@@ -277,29 +376,82 @@ def download_changed(package, missing, stage, base, open_request=request):
             if response.status == 206:
                 if response.headers.get("Content-Range") != f"bytes {first}-{last}/{package['size']}":
                     raise ValueError("Invalid package range")
+                stream.seek(first)
                 for entry in run:
-                    write_frame(stage, entry, read_exact(response, entry["length"]))
+                    frame = read_exact(response, entry["length"])
+                    if entry.get("frame_sha256") and digest(frame) != entry["frame_sha256"]:
+                        raise ValueError("Compressed frame hash mismatch")
+                    stream.write(frame)
                 if response.read(1):
                     raise ValueError("Oversized package range")
                 transferred += last - first + 1
             elif response.status == 200:
-                with tempfile.TemporaryFile() as whole:
-                    sha = hashlib.sha256()
-                    left = package["size"]
-                    while left:
-                        chunk = read_exact(response, min(left, 1024 * 1024))
-                        whole.write(chunk)
-                        sha.update(chunk)
-                        left -= len(chunk)
-                    if response.read(1) or sha.hexdigest() != package["sha256"]:
-                        raise ValueError("Package hash mismatch")
-                    for entry in missing:
-                        whole.seek(entry["offset"])
-                        write_frame(stage, entry, read_exact(whole, entry["length"]))
+                stream.seek(0)
+                stream.truncate()
+                sha = hashlib.sha256()
+                left = package["size"]
+                while left:
+                    chunk = read_exact(response, min(left, 1024 * 1024))
+                    stream.write(chunk)
+                    sha.update(chunk)
+                    left -= len(chunk)
+                if response.read(1) or sha.hexdigest() != package["sha256"]:
+                    raise ValueError("Package hash mismatch")
                 return transferred + package["size"]
             else:
                 raise ValueError("Unexpected package response")
     return transferred
+
+
+def ensure_package(package, cache, lookup, base, progress, open_request):
+    """Return a verified complete archive, reconstructing it with cached frames."""
+    archive = cache / package["name"]
+    if is_link(archive):
+        raise ValueError("Linked package cache files are not supported")
+    if archive.is_file() and archive.stat().st_size == package["size"] and file_hash(archive) == package["sha256"]:
+        progress(f"{package['category']}: retained package is up to date")
+        return archive, 0
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=cache, prefix=".incoming-package-", delete=False) as stream:
+            temporary = Path(stream.name)
+            missing = []
+            for entry in package["files"]:
+                frame = cached_frame(lookup, entry)
+                if frame is None:
+                    missing.append(entry)
+                else:
+                    stream.seek(entry["offset"])
+                    stream.write(frame)
+            progress(f"{package['category']}: {len(missing)} of {len(package['files'])} file frames need downloading")
+            transferred = download_changed(package, missing, stream, base, open_request) if missing else 0
+            stream.flush()
+            os.fsync(stream.fileno())
+        if temporary.stat().st_size != package["size"] or file_hash(temporary) != package["sha256"]:
+            raise ValueError("Complete package hash mismatch")
+        os.replace(temporary, archive)
+        return archive, transferred
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def unpack_package(package, archive, stage):
+    """Verify every file and retain its exact compressed-frame identity."""
+    entries = []
+    with archive.open("rb") as stream:
+        for entry in package["files"]:
+            stream.seek(entry["offset"])
+            frame = read_exact(stream, entry["length"])
+            frame_hash = digest(frame)
+            if entry.get("frame_sha256", frame_hash) != frame_hash:
+                raise ValueError("Compressed frame hash mismatch")
+            write_frame(stage, entry, frame)
+            entries.append(dict(entry, frame_sha256=frame_hash))
+    # Older indexes lack compressed hashes; deriving them here also makes
+    # their retained packages useful for future indexed updates.
+    metadata = archive.with_suffix(".dfpkg.json")
+    atomic_text(metadata, json_bytes(dict(package, files=entries)).decode("utf-8"))
 
 
 def atomic_text(path, value):
@@ -327,6 +479,8 @@ def current_build(root):
 def install(index, base, root, source=None, progress=print, open_request=request):
     root = root.resolve()
     versions = root / "versions"
+    if is_link(versions):
+        raise ValueError("Installed versions must not be a linked directory")
     versions.mkdir(parents=True, exist_ok=True)
     source = source or current_build(root)
     new_id = str(index["version_id"])
@@ -339,11 +493,7 @@ def install(index, base, root, source=None, progress=print, open_request=request
             raise ValueError("Cannot update a different edition")
         if int(config["version_id"]) > int(new_id):
             raise ValueError("Refusing to downgrade the installed build")
-    lock = root / ".df-package-update.lock"
-    try:
-        lock.mkdir()
-    except FileExistsError as error:
-        raise ValueError("Another package update is running (or left a stale lock).") from error
+    lock = acquire_lock(root)
     stage = None
     try:
         if final.exists():
@@ -351,31 +501,20 @@ def install(index, base, root, source=None, progress=print, open_request=request
                 raise ValueError("Destination build already exists but differs; uninstall that build first")
         else:
             stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=versions))
-            reused = transferred = 0
+            cache = cache_directory(root, create=True)
+            lookup = cached_frames(cache)
+            transferred = 0
+            total = sum(package["size"] for package in index["packages"])
             for package in index["packages"]:
-                missing = []
-                for entry in package["files"]:
-                    name = safe_path(entry["path"])
-                    existing = source / name if source else None
-                    if existing and matches(existing, entry):
-                        dest = stage / name
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(existing, dest)
-                        dest.chmod(entry["mode"])
-                        if not matches(dest, entry):
-                            raise ValueError(f"Source changed while copying: {entry['path']}")
-                        reused += entry["size"]
-                    else:
-                        missing.append(entry)
-                progress(f"{package['category']}: {len(missing)} of {len(package['files'])} files need downloading")
-                if missing:
-                    transferred += download_changed(package, missing, stage, base, open_request)
+                archive, downloaded = ensure_package(package, cache, lookup, base, progress, open_request)
+                transferred += downloaded
+                unpack_package(package, archive, stage)
             config = json.loads((stage / "assets/config.json").read_text(encoding="utf-8-sig"))
             if str(config["version_id"]) != new_id or str(config["version"]) != index["version"] or config.get("update_edition", index["edition"]) != index["edition"]:
                 raise ValueError("Reconstructed game identity mismatch")
             stage.rename(final)
             stage = None
-            progress(f"Reused {reused:,} bytes; downloaded {transferred:,} package bytes.")
+            progress(f"Package cache: {total:,} bytes for this build; downloaded {transferred:,} bytes. Packages retained in {cache}.")
         atomic_text(root / "current_version.txt", new_id + "\n")
         return final
     finally:
@@ -468,10 +607,15 @@ def cli():
     update.add_argument("--installer-url", required=True)
     update.add_argument("--root", type=Path, required=True)
     update.add_argument("--expected-id", default="")
+    clean = sub.add_parser("clear-cache", help="Remove retained packages; the next update downloads the full payload.")
+    clean.add_argument("--root", type=Path, required=True)
     try:
         args = parser.parse_args()
         if args.action == "create":
             create(args.source, args.out, args.target, args.edition)
+        elif args.action == "clear-cache":
+            removed = clear_cache(args.root)
+            print(f"Freed {removed:,} bytes. The next update will download all packages.", flush=True)
         else:
             install_url(args.installer_url, args.root, args.expected_id,
                         progress=lambda message: print(message, flush=True))

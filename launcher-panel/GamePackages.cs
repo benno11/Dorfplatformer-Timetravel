@@ -137,6 +137,36 @@ public sealed class GamePackages
         return build;
     }
 
+    private static string PackageHelper(string root)
+    {
+        var bundled = Path.Combine(AppContext.BaseDirectory, "df-package-updater.exe");
+        var installed = Path.Combine(root, "versions", LauncherStore.DefaultBuild(root), "df-package-updater.exe");
+        return File.Exists(bundled) ? bundled : installed;
+    }
+
+    public static async Task<string> ClearPackageCacheAsync(string root)
+    {
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            throw new InvalidOperationException("Select an installed game edition.");
+        var helper = PackageHelper(root);
+        if (!File.Exists(helper))
+            throw new InvalidOperationException("Package updater missing. Update the launcher first.");
+        var start = new ProcessStartInfo(helper)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "clear-cache", "--root", root })
+            start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start package cleanup.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException("Package cleanup failed: " + await error);
+        return (await output).Trim();
+    }
+
     public static async Task InstallAsync(AvailableBuild build, string root, bool updating, IProgress<string> progress)
     {
         LauncherStore.EnsureGamesClosed();
@@ -144,10 +174,7 @@ public sealed class GamePackages
         var (expectedSize, digest) = await VerifyAssetAsync(Http, build, timeout.Token);
         if (updating)
         {
-            var current = LauncherStore.DefaultBuild(root);
-            var installedHelper = Path.Combine(root, "versions", current, "df-package-updater.exe");
-            var bundledHelper = Path.Combine(AppContext.BaseDirectory, "df-package-updater.exe");
-            var helper = File.Exists(bundledHelper) ? bundledHelper : installedHelper;
+            var helper = PackageHelper(root);
             if (File.Exists(helper))
             {
                 progress.Report("Checking content-addressed game packages…");

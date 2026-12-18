@@ -628,7 +628,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
     }
     if (!installRoot.empty()) {
+        // Prefer the active version's updater; a previously installed root
+        // bootstrapper may still contain an older package helper.
         auto helper = options.appDir / "df-package-updater.exe";
+        std::ifstream pointer(installRoot / "current_version.txt");
+        std::string activeBuild;
+        if (pointer >> activeBuild && !activeBuild.empty() &&
+            activeBuild.find_first_not_of("0123456789") == std::string::npos) {
+            const auto activeHelper = installRoot / "versions" / activeBuild / "df-package-updater.exe";
+            if (std::filesystem::is_regular_file(activeHelper)) helper = activeHelper;
+        }
         if (!std::filesystem::is_regular_file(helper)) helper = installRoot / "df-package-updater.exe";
         if (std::filesystem::is_regular_file(helper)) {
             writeStatus(options.statusFile, "downloading", "Checking and downloading changed packages...",

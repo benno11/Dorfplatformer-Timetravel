@@ -21,9 +21,11 @@ class PackagesTest(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.root = self.base / "installed"
         self.old = self.root / "versions/499"
+        old_source = self.base / "old-source"
         self.new = self.base / "new"
-        self.out = self.base / "packages"
-        for folder, version in ((self.old, 499), (self.new, 567)):
+        self.out = self.base / "old-packages"
+        self.calls = []
+        for folder, version in ((old_source, 499), (self.new, 567)):
             for name, value in {
                 "assets/config.json": json.dumps({"version": "3.0.0", "version_id": version, "update_edition": "full"}).encode(),
                 "platformer": b"executable",
@@ -36,8 +38,16 @@ class PackagesTest(unittest.TestCase):
                 path = folder / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(value)
-        (self.old / "assets/obsolete.txt").write_text("obsolete")
-        (self.root / "current_version.txt").write_text("499\n")
+        (old_source / "assets/obsolete.txt").write_text("obsolete")
+        p.create(old_source, self.out, "linux-x64", "full")
+        old_index = json.loads((self.out / p.INDEX).read_bytes())
+        # The first published DFPKG indexes did not include compressed hashes.
+        for package in old_index["packages"]:
+            for entry in package["files"]:
+                entry.pop("frame_sha256", None)
+        p.install(old_index, "https://example.test/", self.root, open_request=self.transport)
+        self.old_index = old_index
+        self.out = self.base / "packages"
         p.create(self.new, self.out, "linux-x64", "full")
         self.index = json.loads((self.out / p.INDEX).read_bytes())
         self.calls = []
@@ -65,6 +75,10 @@ class PackagesTest(unittest.TestCase):
         jump = next(x for x in sfx["files"] if x["path"].endswith("jump.wav"))
         self.assertIn((sfx["name"], jump["offset"], jump["offset"] + jump["length"] - 1), self.calls)
         self.assertFalse(any("music-" in name or "images-" in name or "menus-" in name for name, *_ in self.calls))
+        for package in self.index["packages"]:
+            archive = self.root / "packages" / package["name"]
+            self.assertEqual(p.file_hash(archive), package["sha256"])
+            self.assertTrue(archive.with_suffix(".dfpkg.json").is_file())
 
     def test_range_unsupported(self):
         result = p.install(self.index, "https://example.test/", self.root,
@@ -101,6 +115,48 @@ class PackagesTest(unittest.TestCase):
         final = p.install(self.index, "https://example.test/", root, open_request=self.transport)
         self.assertTrue((final / "platformer").is_file())
         self.assertEqual((root / "current_version.txt").read_text().strip(), "567")
+
+    def test_cleanup_forces_complete_payload(self):
+        cache = self.root / "packages"
+        marker = self.root / "save.dat"
+        marker.write_bytes(b"save")
+        unrelated = cache / "keep.txt"
+        unrelated.write_text("not a package")
+        expected = sum(f.stat().st_size for f in cache.iterdir() if f.name != "keep.txt")
+        self.assertEqual(p.clear_cache(self.root), expected)
+        self.assertEqual(list(cache.iterdir()), [unrelated])
+        self.assertTrue(self.old.is_dir())
+        self.assertEqual(marker.read_bytes(), b"save")
+        self.assertEqual((self.root / "current_version.txt").read_text().strip(), "499")
+        p.install(self.index, "https://example.test/", self.root, open_request=self.transport)
+        self.assertEqual(sum(last-first+1 for _, first, last in self.calls),
+                         sum(package["size"] for package in self.index["packages"]))
+        self.assertEqual(len(self.calls), len(self.index["packages"]))
+        self.assertEqual(marker.read_bytes(), b"save")
+
+    def test_cleanup_obeys_update_lock(self):
+        lock = self.root / ".df-package-update.lock"
+        lock.mkdir()
+        with self.assertRaises(ValueError):
+            p.clear_cache(self.root)
+        self.assertTrue(any((self.root / "packages").glob("*.dfpkg")))
+        lock.rmdir()
+
+    def test_corrupt_cached_archive_is_repaired(self):
+        music = next(p for p in self.index["packages"] if p["category"] == "music")
+        archive = self.root / "packages" / music["name"]
+        data = archive.read_bytes()
+        archive.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        final = p.install(self.index, "https://example.test/", self.root, open_request=self.transport)
+        self.assertEqual((final / "assets/music/theme.ogg").read_bytes(), b"same music")
+        self.assertTrue(any(name == music["name"] for name, *_ in self.calls))
+        self.assertEqual(p.file_hash(archive), music["sha256"])
+
+    def test_cache_survives_installed_file_change(self):
+        (self.old / "assets/music/theme.ogg").write_bytes(b"modified installed file")
+        final = p.install(self.index, "https://example.test/", self.root, open_request=self.transport)
+        self.assertEqual((final / "assets/music/theme.ogg").read_bytes(), b"same music")
+        self.assertFalse(any("music-" in name for name, *_ in self.calls))
 
     def test_pre_30_no_index(self):
         config = self.new / "assets/config.json"

@@ -151,6 +151,7 @@ class Launcher(tk.Tk):
         ttk.Label(page, text="Package architecture").pack(anchor="w")
         ttk.Label(page, text="x64 (Linux)").pack(anchor="w", pady=(4, 8))
         self.buttons(("Check for updates", lambda: self.update("check")), ("Install / update", lambda: self.update("install")))
+        self.buttons(("Clean package cache", self.clean_packages),)
         ttk.Separator(page).pack(fill="x", pady=12)
         ttk.Label(page, text="Save directory", font=("TkDefaultFont", 15)).pack(anchor="w")
         ttk.Label(page, textvariable=self.save_path, wraplength=650).pack(anchor="w", pady=6)
@@ -255,6 +256,15 @@ class Launcher(tk.Tk):
             else:
                 (root / "current_version.txt").unlink(missing_ok=True)
         self.refresh()
+
+    def clean_packages(self):
+        _, root = self.selection()
+        cache = root / "packages"
+        if not messagebox.askyesno("Clean package cache",
+                f"Delete cached packages from {cache}?\n\nInstalled games and saves are kept. The next update will download all packages again."):
+            return
+        removed = packages.clear_cache(root)
+        self.status.set(f"Freed {removed:,} bytes. The next update will download all packages.")
 
     def choose_save(self):
         edition, root = self.selection()
