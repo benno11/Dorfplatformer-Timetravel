@@ -5,6 +5,7 @@ Menus are `.menu` text files in `assets/menus`. The title screen loads:
 - `mainplay.menu` from the Play button.
 - `mainedit.menu` from the Editor button.
 - `mainsetting.menu` from the Settings button.
+- `quicklaunch.menu` from the Quick Launch handle (animated bottom sheet with save and recommendation tables).
 
 The Play menu selects a save slot. Slots with ending unlocks open the generated
 `saveplay` menu, offering Continue Adventure, World Select, and Hardmode according

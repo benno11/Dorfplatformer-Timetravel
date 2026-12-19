@@ -35,6 +35,7 @@
 #include "UiScale.h"
 #include "TitleMenuLayout.h"
 #include "ButtonAnimation.h"
+#include "QuickLaunch.h"
 
 FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool welcomeOnly) {
     bool& running = *ctx.running;
@@ -103,6 +104,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 
     bool closeMenuOpen = false;
     ModalBackdrop quitBackdrop;
+    bool titleFrameReady=false;
     int closeMenuSel = 0;
     int menuSel = 1;
     ButtonAnimations buttonAnimations;
@@ -292,14 +294,16 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         return TitleMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
             levelSelectEnabled && !AndroidRetirement::active(),titleMenu.number("button_size"),
             titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"),
-            titleMenu.number("settings_size"),titleMenu.number("settings_margin"),titleMenu.number("footer_y"));
+            titleMenu.number("settings_size"),titleMenu.number("settings_margin"),titleMenu.number("footer_y"),
+            titleMenu.number("quick_width"),titleMenu.number("quick_height"),titleMenu.number("quick_y"));
     };
     auto mainMenuBtnRect = [&](int idx) -> SDL_Rect {
-        const auto rect=titleLayout().buttons[idx];
+        const auto layout=titleLayout();
+        const auto rect=idx==layout.count?layout.quickLaunch:layout.buttons[idx];
         return SDL_Rect{rect.x,rect.y,rect.w,rect.h};
     };
     auto mainMenuButtonCount = [&]() -> int {
-        return titleLayout().count;
+        return titleLayout().count+1;
     };
 #if defined(__ANDROID__)
     auto androidInfoRect = [&]() {
@@ -536,7 +540,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.menuTexture = menuFallbackTex;
         slim.menuFrames = &menuFallbackFrames;
         slim.gameTarget = (ctx.gameTargetRef && *ctx.gameTargetRef) ? *ctx.gameTargetRef : ctx.gameTarget;
+        ModalBackdrop quickBackdrop;
         if (settingsOnly) slim.pausedGameplayBackdrop = ctx.pausedGameplayBackdrop;
+        else if(menuName=="quicklaunch" && titleFrameReady && quickBackdrop.capture(ctx.ren,slim.gameTarget))
+            slim.pausedGameplayBackdrop=&quickBackdrop;
         else slim.renderTitleBackground = renderTitleBackground;
         slim.baseScreenW = ctx.baseScreenW;
         slim.baseScreenH = ctx.baseScreenH;
@@ -636,6 +643,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.getUpdaterProgress01 = ctx.getUpdaterProgress01;
         slim.pollUpdaterAutoRelaunch = ctx.pollUpdaterAutoRelaunch;
         const SlimMenuExit result = RunSlimMenu(slim, menuName);
+        titleFrameReady=false;
         if (result == SlimMenuExit::Quit) {
             cleanupMenuAssets();
             return false;
@@ -648,8 +656,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         return false;
     };
     auto mainMenuSelectionAction = [&](int selection) {
-        if (selection < 0 || selection >= 3) return false;
-        const auto& control = titleMenu.control(titleControls[selection]);
+        const auto primaryCount=titleLayout().count;
+        if (selection < 0 || selection > primaryCount) return false;
+        const auto& control = titleMenu.control(selection==primaryCount?"quicklaunch":titleControls[selection]);
         if (control.action == "quit") { running = false; return false; }
         return control.action == "menu" && runScriptMenu(control.target);
     };
@@ -693,6 +702,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     Uint64 fpsLastSampleTicks = SDL_GetTicks();
     int fpsFramesSinceSample = 0;
     int menuFps = 0;
+    bool quickGesture=false;
+    SDL_FingerID quickFinger=0;
+    SDL_Point quickStart{};
     while (running) {
         if(AndroidRetirement::active())levelSelectEnabled=false;
         const Uint64 frameStartNs=SDL_GetTicksNS();
@@ -720,6 +732,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 e.window.windowID == SDL_GetWindowID(ctx.win)) {
                 if (ctx.updateDynamicResolution) ctx.updateDynamicResolution();
             }
+            if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_FINGER_CANCELED)quickGesture=false;
             if (SDL_GetTicks() < inputBlockUntilTicks) continue;
             int direction = 0;
             bool accept = false, back = false;
@@ -753,6 +766,27 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 const int x = touch ? (int)(e.tfinger.x * width) : e.button.x;
                 const int y = touch ? (int)(e.tfinger.y * height) : e.button.y;
                 clicked = windowToGamePoint(x, y, width, height, ctx.baseScreenW, ctx.baseScreenH, point.x, point.y, 1.0f);
+            }
+            // A swipe starting on the handle opens the same sheet as a tap.
+            // Track the originating finger so a release over Play cannot trigger it.
+            if(!closeMenuOpen && e.type==SDL_EVENT_FINGER_DOWN && !quickGesture) {
+                int w=0,h=0;SDL_GetWindowSize(ctx.win,&w,&h);
+                const auto handle=mainMenuBtnRect(mainMenuButtonCount()-1);
+                if(windowToGamePoint(int(e.tfinger.x*w),int(e.tfinger.y*h),w,h,ctx.baseScreenW,ctx.baseScreenH,quickStart.x,quickStart.y,1.0f)
+                    && (SDL_PointInRect(&quickStart,&handle) ||
+                        (quickStart.y>=ctx.baseScreenH-std::max(28,int(60*titleLayout().canvas)) &&
+                         std::abs(quickStart.x-ctx.baseScreenW/2)<=handle.w/2))){
+                    quickGesture=true;quickFinger=e.tfinger.fingerID;
+                }
+            }
+            if(quickGesture && e.type==SDL_EVENT_FINGER_UP && e.tfinger.fingerID!=quickFinger)continue;
+            if(quickGesture && e.type==SDL_EVENT_FINGER_UP && e.tfinger.fingerID==quickFinger) {
+                quickGesture=false;
+                const auto handle=mainMenuBtnRect(mainMenuButtonCount()-1);
+                if(clicked && (SDL_PointInRect(&point,&handle) ||
+                    QuickLaunch::swipeUp(float(point.x-quickStart.x),float(point.y-quickStart.y),std::max(12.f,28.f*titleLayout().canvas)))) {
+                    menuSel=mainMenuButtonCount()-1;accept=true;clicked=false;
+                } else continue;
             }
             if (closeMenuOpen) {
                 if (direction) closeMenuSel = 1 - closeMenuSel;
@@ -898,6 +932,25 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             };
             const std::string versionText=MenuScript::substitute(titleMenu.text("version_label"),versionFields);
             const std::string copyrightText=titleMenu.text("copyright_label");
+            // The handle remains above the version footer at every aspect ratio.
+            const auto handle=titleLayoutNow.quickLaunch;
+            SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
+                menuSel==titleLayoutNow.count,ctx.win,ctx.baseScreenW,ctx.baseScreenH);
+            SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(ctx.ren,26,38,50,menuSel==titleLayoutNow.count?242:213);
+            SDL_RenderFillRect(ctx.ren,&quickRect);
+            SDL_SetRenderDrawColor(ctx.ren,220,232,245,240);
+            SDL_RenderRect(ctx.ren,&quickRect);
+            const auto quickLabel=titleMenu.control("quicklaunch").label;
+            int quickScale=2;
+            if(MeasureTextWidth(quickScale,quickLabel)>quickRect.w-12 || quickRect.h<35)quickScale=1;
+            const float qcx=quickRect.x+quickRect.w*.5f,qcy=quickRect.y+quickRect.h*.23f;
+            const float qsize=std::max(3.f,quickRect.h*.11f);
+            SDL_RenderLine(ctx.ren,qcx-qsize,qcy+qsize*.4f,qcx,qcy-qsize*.5f);
+            SDL_RenderLine(ctx.ren,qcx,qcy-qsize*.5f,qcx+qsize,qcy+qsize*.4f);
+            DrawGameText(ctx.ren,quickRect.x+(quickRect.w-MeasureTextWidth(quickScale,quickLabel))/2,
+                quickRect.y+std::max(1,int(quickRect.h*.52f))-quickScale*3,quickScale,quickLabel);
+            SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
             const int edgePad = std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
             int footerScale = std::max(1, (int)std::lround(1.25f * titleLayoutNow.canvas));
             const int footerY=titleLayoutNow.footerY;
@@ -1029,6 +1082,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         FlushNativeTextOverlay(ctx.ren);
         AudioSystem::pumpEventSfx();
         SDL_RenderPresent(ctx.ren); IosAppSleep::framePresented();
+        titleFrameReady=true;
         FrameRateCaps::wait(frameStartNs,ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
     }
     cleanupMenuAssets();

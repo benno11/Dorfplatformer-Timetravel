@@ -1,6 +1,7 @@
 #include "FrameRateCaps.h"
 #include "LevelListPagination.h"
 #include "LevelCatalogIndex.h"
+#include "QuickLaunch.h"
 #include "SliderTexture.h"
 #include "Platform.h"
 #include "AndroidRetirement.h"
@@ -102,6 +103,8 @@ struct SlimMenu {
     std::vector<MenuItem> items;
     int cutTop = 0, cutBottom = 0;
     int dialogWidth = 0, dialogHeight = 0;
+    int sheetPercent = 0;
+    bool sheetTwoColumns = false;
     float scale = 1.0f;
     SlimMenuLayout::Align horizontal = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align vertical = SlimMenuLayout::Align::Center;
@@ -197,7 +200,9 @@ struct SlimRuntime {
     Frame difficultyFrame{};
     bool difficultyAssetLoaded = false;
     std::unordered_map<std::string, std::string> scriptSources;
-    std::vector<SlimLevelEntry> localLevels, onlineLevels;
+    std::vector<SlimLevelEntry> localLevels, onlineLevels, quickHighlights;
+    std::string sheetOwner;
+    Uint64 sheetOpenedAt=0,sheetClosingAt=0;
     bool localLevelsLoaded = false, onlineLevelsLoaded = false;
     std::shared_future<std::shared_ptr<const OnlineLevelCatalog>> onlineLevelsRequest;
     std::uint64_t pendingCatalogRevision = 0, pendingCatalogSerial = 0;
@@ -537,6 +542,10 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
         const std::string& op = parts[0];
         if (op == "title" && parts.size() >= 2) {
             menu.title = expandVars(parts[1], runtime, ctx);
+            ++i;
+        } else if(op=="sheet" && parts.size()>=2) {
+            menu.sheetPercent=std::clamp(std::atoi(parts[1].c_str()),50,95);
+            menu.sheetTwoColumns=varIsTruthy("quick_two_columns",runtime,ctx);
             ++i;
         } else if (op == "dialog" && parts.size() >= 3) {
             menu.dialogWidth=std::max(1,std::atoi(parts[1].c_str()));
@@ -1098,6 +1107,29 @@ const std::vector<SlimLevelEntry>& cachedSlimLevels(bool online, SlimRuntime& ru
     return runtime.localLevels;
 }
 
+bool quickOnlineEnabled(const SlimMenuContext& ctx) {
+    return !Edition::lite && !AndroidRetirement::active() && (!ctx.levelSelectEnabled || *ctx.levelSelectEnabled);
+}
+
+// Recommendations originate from the entire catalog, while the normal
+// detail/vote/download actions resolve entries on a paginated online list.
+// Locate the exact stable path and align the normal page before opening it.
+bool alignQuickLevelPage(SlimRuntime& runtime,const SlimMenuContext& ctx,const std::string& path) {
+    if(!quickOnlineEnabled(ctx))return false;
+    (void)cachedSlimLevels(true,runtime,ctx);
+    if(!runtime.onlineCatalog)return false;
+    const auto& levels=runtime.onlineCatalog->levels;
+    const auto found=std::find_if(levels.begin(),levels.end(),[&](const SlimLevelEntry& level){return level.path==path;});
+    if(found==levels.end())return false;
+    runtime.vars["online_level_query"].clear();
+    runtime.vars["online_level_author"].clear();
+    runtime.vars["online_level_filter"]="all";
+    const auto index=static_cast<int>(found-levels.begin());
+    runtime.vars["online_level_page"]=std::to_string(index/configuredLevelPageSize(ctx));
+    updateOnlineCatalogPage(runtime,ctx);
+    return true;
+}
+
 std::string levelFilterLabel(const std::string& filter) {
     if (filter == "easy") return "EASY 1-3";
     if (filter == "medium") return "MEDIUM 4-6";
@@ -1593,9 +1625,51 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         for(int i=0;i<6;++i) row("character_parts",{{"id",CharacterCreator::partIds[i]},
             {"name",CharacterCreator::partNames[i]},{"texture",CharacterCreator::textureNames[a.textures[i]]}});
     }
+    if(name=="quicklaunch") {
+        const int active=std::clamp(slot,0,kSaveSlotCount-1);
+        bool hasSaves=false;
+        for(int offset=0;offset<kSaveSlotCount;++offset) {
+            const int saveSlot=(active+offset)%kSaveSlotCount;
+            const auto number=std::to_string(saveSlot+1);
+            const auto prefix="Slot "+number+(saveSlot==active?" (Active)":"");
+            if(HasGameSnapshot(saveSlot)) {
+                row("quick_saves",{{"label",prefix+" - Adventure"},{"choice",number+":adventure"}});
+                hasSaves=true;
+            }
+            if(!Edition::lite && HasGameSnapshot(saveSlot,true) && LoadGameProgression(saveSlot).hardmodeUnlocked) {
+                row("quick_saves",{{"label",prefix+" - Hardmode"},{"choice",number+":hardmode"}});
+                hasSaves=true;
+            }
+        }
+        flag("quick_has_saves",hasSaves);
+        const bool online=quickOnlineEnabled(ctx);
+        flag("quick_online_enabled",online);
+        flag("quick_two_columns",online&&QuickLaunch::wideSheet(ctx.baseScreenW,ctx.baseScreenH));
+        runtime.quickHighlights.clear();
+        if(online) {
+            (void)cachedSlimLevels(true,runtime,ctx);
+            if(runtime.onlineCatalog) {
+                const auto days=std::chrono::duration_cast<std::chrono::hours>(
+                    std::chrono::system_clock::now().time_since_epoch()).count()/24;
+                const auto& catalog=runtime.onlineCatalog->levels;
+                for(const auto index:QuickLaunch::dailyPicks(catalog.size(),static_cast<std::uint64_t>(std::max<std::int64_t>(0,days)))) {
+                    const auto& level=catalog[index];
+                    const auto label=QuickLaunch::label(level.displayName.empty()?level.label:level.displayName,48)+
+                        difficultySuffix(level.difficulty)+(level.owner.empty()?"":" by "+QuickLaunch::label(level.owner,24));
+                    row("quick_levels",{{"index",std::to_string(runtime.quickHighlights.size())},{"label",label}});
+                    runtime.quickHighlights.push_back(level);
+                }
+            }
+        }
+        flag("quick_levels_empty",runtime.quickHighlights.empty());
+        flag("quick_levels_loading",online&&runtime.onlineLevelsRequest.valid());
+        v["quick_level_status"]=v["online_level_status"].empty()?"No published levels yet.":v["online_level_status"];
+    }
     if (name=="leveldetail") {
         const auto source=v.count("detail_source")?v["detail_source"]:"local";
         int index=v.count("detail_index")?std::atoi(v["detail_index"].c_str()):-1;
+        if(source=="online" && v["detail_from_quick"]=="1" && !v["detail_path"].empty())
+            (void)alignQuickLevelPage(runtime,ctx,v["detail_path"]);
         const auto levels=filteredGeneratedLevels(source,runtime,ctx);
         if(source=="online" && !v["detail_path"].empty()) {
             const auto found=std::find_if(levels.begin(),levels.end(),[&](const SlimLevelEntry& level){return level.path==v["detail_path"];});
@@ -1611,7 +1685,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         flag("detail_online",source=="online"); flag("detail_available",index>=0&&index<(int)levels.size());
         flag("detail_has_owner",false);
         flag("detail_saved",source=="saved"); flag("detail_downloaded",false);
-        v["detail_back"]=levelBrowserMenu(source);
+        v["detail_back"]=source=="online"&&v["detail_from_quick"]=="1"?"quicklaunch":levelBrowserMenu(source);
         if(index>=0&&index<(int)levels.size()) {
             const auto& level=levels[index];
             v["detail_label"]=level.displayName.empty()?level.label:level.displayName; v["detail_path"]=level.path;
@@ -1671,9 +1745,21 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
             continue;
         }
         items.push_back({button ? buttonWidth : MeasureTextWidth(2, item.command == "literal_log" ? item.label : expandVars(item.label, runtime, ctx)),
-                         item.type == MenuItem::Type::Slider ? 80 : (button ? 54 : 24), item.horizontal, item.vertical, item.docked, item.footerRow});
+                         item.type == MenuItem::Type::Slider ? 80 : (button ? (menu.sheetPercent?46:54) : 24), item.horizontal, item.vertical, item.docked, item.footerRow});
     }
-    return SlimMenuLayout::build(ctx.baseScreenW, ctx.baseScreenH, menu.scale, menu.horizontal, menu.vertical, items, menu.cutTop, menu.cutBottom,menu.dialogWidth,menu.dialogHeight);
+    const auto panelHeight=menu.sheetPercent?ctx.baseScreenH*menu.sheetPercent/100:menu.dialogHeight;
+    auto layout=SlimMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,menu.scale,menu.horizontal,
+        menu.sheetPercent?SlimMenuLayout::Align::End:menu.vertical,items,menu.cutTop,menu.cutBottom,
+        menu.dialogWidth,panelHeight,menu.sheetTwoColumns);
+    if(menu.sheetPercent) {
+        const auto now=SDL_GetTicks();
+        const auto started=runtime.sheetClosingAt?runtime.sheetClosingAt:runtime.sheetOpenedAt;
+        const auto elapsed=started&&now>=started?now-started:QuickLaunch::slideMilliseconds;
+        const auto hiddenY=static_cast<int>(std::ceil(ctx.baseScreenH/layout.scale))+1;
+        const auto displacement=QuickLaunch::slideOffset(layout.panel.y,hiddenY,elapsed,runtime.sheetClosingAt!=0);
+        layout=SlimMenuLayout::translated(std::move(layout),displacement);
+    }
+    return layout;
 }
 
 size_t buttonItemIndex(const SlimMenu& menu, int button) {
@@ -1779,9 +1865,14 @@ SDL_Rect audioSliderTrack(const SDL_Rect& row) {
     return {row.x + inset, row.y + row.h - 24, std::max(1, row.w - 2 * inset), 12};
 }
 
-void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focused) {
+SDL_Rect sheetExitRect(const SlimMenuLayout::Layout& layout) {
+    const int size=std::clamp(int(44*layout.scale),28,44);
+    return {int((layout.panel.x+layout.panel.w)*layout.scale)-size-12,int(layout.panel.y*layout.scale)+12,size,size};
+}
+
+void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focused,const SDL_Rect& exitRect=kMenuExitRect) {
     const bool enabled = !menuNetworkBusy(runtime);
-    const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, kMenuExitRect, focused,
+    const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, exitRect, focused,
         ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, enabled);
     if (runtime.menuTexture) {
         Uint8 red = 255, green = 255, blue = 255;
@@ -1878,6 +1969,17 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
     SDL_SetRenderLogicalPresentation(ctx.ren, savedW, savedH, savedPresentation);
 }
 
+std::string fitSheetLabel(std::string text,int width) {
+    if(MeasureTextWidth(1,text)<=width)return text;
+    const std::string ellipsis="...";
+    while(!text.empty() && MeasureTextWidth(1,text+ellipsis)>width) {
+        auto end=text.size()-1;
+        while(end>0 && (static_cast<unsigned char>(text[end])&0xc0)==0x80)--end;
+        text.resize(end);
+    }
+    return MeasureTextWidth(1,text+ellipsis)<=width?text+ellipsis:text;
+}
+
 void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContext& ctx, int selected,
                 const SlimMenuLayout::Layout& layout) {
     SDL_SetRenderTarget(ctx.ren, ctx.gameTarget);
@@ -1922,8 +2024,9 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     // Capture only the scene and panel, before any text or controls. One
     // lightweight cache serves every scrolling/animated button at 10 Hz.
     const Uint64 now = SDL_GetTicks();
-    if (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
-        !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale) {
+    const bool sheetMoving=menu.sheetPercent&&(runtime.sheetClosingAt || (runtime.sheetOpenedAt && now-runtime.sheetOpenedAt<QuickLaunch::slideMilliseconds));
+    if (!sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
+        !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale)) {
         runtime.buttonBackdropAttempted = true;
         runtime.lastButtonBackdropTicks = now;
         runtime.buttonBackdropPanel = panel;
@@ -1931,6 +2034,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         runtime.buttonBackdrop.capture(ctx.ren, ctx.gameTarget, ModalBackdrop::Profile::SlimButtons);
     }
 
+    if(menu.sheetPercent) {
+        const SDL_FRect grip{panel.x+panel.w*.5f-26.f,panel.y+8.f,52.f,4.f};
+        SDL_SetRenderDrawColor(ctx.ren,185,205,222,235);SDL_RenderFillRect(ctx.ren,&grip);
+    }
     const std::string title = expandVars(menu.title, runtime, ctx);
     const bool characterPreview = (menu.name == "charactercreator" || menu.name == "characterpresets" ||
         menu.name == "characterattributes" || menu.name == "charactertextures" || menu.name == "characterhair" || menu.name == "characterpack") && ctx.characterAppearance &&
@@ -2017,9 +2124,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
                 }
                 continue;
             }
-            const int textScale = MeasureTextWidth(2, label) <= r.w ? 2 : 1;
-            DrawGameText(ctx.ren, r.x + SlimMenuLayout::offset(r.w - MeasureTextWidth(textScale, label), item.labelHorizontal),
-                     r.y + SlimMenuLayout::offset(r.h - textScale * 10, item.labelVertical), textScale, label);
+            const auto visibleLabel=menu.sheetPercent?fitSheetLabel(label,r.w):label;
+            const int textScale = MeasureTextWidth(2, visibleLabel) <= r.w ? 2 : 1;
+            DrawGameText(ctx.ren, r.x + SlimMenuLayout::offset(r.w - MeasureTextWidth(textScale, visibleLabel), item.labelHorizontal),
+                     r.y + SlimMenuLayout::offset(r.h - textScale * 10, item.labelVertical), textScale, visibleLabel);
             continue;
         }
         if (item.type != MenuItem::Type::Slider) r = runtime.buttonAnimations.drawRect((int)index, r, isSelected, ctx.win,
@@ -2063,7 +2171,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             SDL_SetTextureColorMod(runtime.menuTexture, brightness, brightness, brightness);
         }
         drawFrostedMenuButton(runtime, ctx.ren, r,
-            isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, &runtime.buttonBackdrop);
+            isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, sheetMoving?nullptr:&runtime.buttonBackdrop);
         if (runtime.menuTexture) SDL_SetTextureColorMod(runtime.menuTexture, 255, 255, 255);
         SDL_SetRenderDrawColor(ctx.ren, isSelected ? 220 : 160, isSelected ? 232 : 184, isSelected ? 242 : 204, 255);
         SDL_RenderRect(ctx.ren, &r);
@@ -2103,10 +2211,11 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             hasIcon = drawMenuSprite(runtime, ctx.ren, "close-window", icon);
         }
         const int labelWidth = std::max(1, r.w - (hasIcon ? 2 * (iconSize + 16) : 16));
-        const int labelScale = MeasureTextWidth(2, label) <= labelWidth ? 2 : 1;
+        const auto visibleLabel=menu.sheetPercent?fitSheetLabel(label,labelWidth):label;
+        const int labelScale = MeasureTextWidth(2, visibleLabel) <= labelWidth ? 2 : 1;
         const int textInset = hasIcon ? iconSize + 16 : 8;
-        DrawGameText(ctx.ren, r.x + textInset + SlimMenuLayout::offset(labelWidth - MeasureTextWidth(labelScale, label), item.labelHorizontal),
-                 r.y + 4 + SlimMenuLayout::offset(r.h - 8 - labelScale * 10, item.labelVertical), labelScale, label);
+        DrawGameText(ctx.ren, r.x + textInset + SlimMenuLayout::offset(labelWidth - MeasureTextWidth(labelScale, visibleLabel), item.labelHorizontal),
+                 r.y + 4 + SlimMenuLayout::offset(r.h - 8 - labelScale * 10, item.labelVertical), labelScale, visibleLabel);
         if (item.command == "updater" && !runtime.updater.canAct()) {
             SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, 130);
@@ -2126,7 +2235,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderClipRect(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     // The exit control stays in the screen corner, outside scrolling content.
-    if(!(AndroidRetirement::gateLocked(menu.name)))renderMenuExit(runtime, ctx, selected == buttonIndex);
+    if(!(AndroidRetirement::gateLocked(menu.name)))renderMenuExit(runtime,ctx,selected==buttonIndex,menu.sheetPercent?sheetExitRect(layout):kMenuExitRect);
 }
 
 void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContext& ctx, int selected,
@@ -2487,6 +2596,22 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
+    if(command=="quick_level") {
+        if(currentMenu!="quicklaunch" || !quickOnlineEnabled(ctx) || arg.size()!=1 || arg[0]<'0' || arg[0]>'2')return SlimMenuExit::Continue;
+        const auto index=static_cast<std::size_t>(arg[0]-'0');
+        if(index>=runtime.quickHighlights.size())return SlimMenuExit::Continue;
+        const auto path=runtime.quickHighlights[index].path;
+        if(!alignQuickLevelPage(runtime,ctx,path)) {
+            runtime.vars["__reload_menu"]="1";return SlimMenuExit::Continue;
+        }
+        runtime.vars["detail_source"]="online";
+        runtime.vars["detail_path"]=path;
+        runtime.vars["detail_from_quick"]="1";
+        runtime.vars["level_detail_status"].clear();
+        currentMenu="leveldetail";
+        runtime.vars["__reload_menu"]="1";
+        return SlimMenuExit::Continue;
+    }
     if (command == "level_detail") {
         const std::string::size_type colon = arg.find(':');
         const std::string source = colon == std::string::npos ? "local" : arg.substr(0, colon);
@@ -2503,6 +2628,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
             runtime.vars["saved_detail_path"]=selected->path;
         }
         runtime.vars["detail_source"] = source;
+        runtime.vars["detail_from_quick"].clear();
         runtime.vars["detail_path"].clear();
         if (source == "online") {
             const auto levels = filteredGeneratedLevels(source, runtime, ctx);
@@ -2718,6 +2844,24 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["level_detail_status"] = status.empty() ? (ok ? "Vote saved." : "Vote failed.") : status;
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
+    }
+    if(command=="quick_resume") {
+        if(currentMenu!="quicklaunch" || !ctx.selectedLevelPath || !ctx.activeSaveSlotIndex)return SlimMenuExit::Continue;
+        const auto choice=QuickLaunch::parseSaveChoice(arg);
+        if(choice.slot<0 || (choice.hardmode && Edition::lite) || !HasGameSnapshot(choice.slot,choice.hardmode)) {
+            runtime.vars["quick_resume_error"]="true";runtime.vars["__reload_menu"]="1";return SlimMenuExit::Continue;
+        }
+        const auto progression=LoadGameProgression(choice.slot);
+        if(choice.hardmode && !progression.hardmodeUnlocked){
+            runtime.vars["quick_resume_error"]="true";runtime.vars["__reload_menu"]="1";return SlimMenuExit::Continue;
+        }
+        if(ctx.activeSaveSlotIndex)*ctx.activeSaveSlotIndex=choice.slot;
+        if(ctx.progression)*ctx.progression=progression;
+        if(ctx.saveClientSettings)ctx.saveClientSettings();
+        if(ctx.selectedLevelName)ctx.selectedLevelName->clear();
+        *ctx.selectedLevelPath=choice.hardmode?kContinueHardmodeToken:kSavedGameSelectionToken;
+        runtime.vars.erase("quick_resume_error");
+        return SlimMenuExit::StartGame;
     }
     if (command == "saved") {
         if (ctx.selectedLevelPath) *ctx.selectedLevelPath = kSavedGameSelectionToken;
@@ -2967,6 +3111,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         runtime.buttonBackdrop.reset();
         runtime.buttonBackdropAttempted = false;
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
+        if(menu.sheetPercent) {
+            if(runtime.sheetOwner!=currentMenu){
+                runtime.sheetOwner=currentMenu;runtime.sheetOpenedAt=SDL_GetTicks();runtime.sheetClosingAt=0;
+                inputBlockUntilTicks=std::max<Uint64>(inputBlockUntilTicks,runtime.sheetOpenedAt+QuickLaunch::slideMilliseconds);
+            }
+        }else{runtime.sheetOwner.clear();runtime.sheetOpenedAt=runtime.sheetClosingAt=0;}
         const bool enteringDialog = menu.dialogWidth > 0 && !runtime.dialogOpen;
         if (enteringDialog && runtime.hasRenderedMenu)
             runtime.dialogCaptured = runtime.dialogBackdrop.capture(ctx.ren, ctx.gameTarget);
@@ -3013,7 +3163,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             for (const auto& item : menu.items) {
                 if (item.type == MenuItem::Type::Text) continue;
                 if (item.command == restoreCommand && item.arg == restoreArgument &&
-                    (item.command != "level_detail" || item.label == restoreLabel)) {
+                    ((item.command != "level_detail" && item.command!="quick_level") || item.label == restoreLabel)) {
                     selected = index;
                     break;
                 }
@@ -3032,6 +3182,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         bool sliderUsesTouch = false;
         bool exitTouchActive = false;
         SDL_FingerID exitFinger = 0;
+        bool sheetDrag=false;SDL_FingerID sheetFinger=0;float sheetStartX=0,sheetStartY=0;
         bool popupTouchActive = false;
         SDL_FingerID popupFinger = 0;
         int popupTouchButton = -1;
@@ -3041,6 +3192,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         SDL_Event e;
         while (ctx.running && *ctx.running) {
             const Uint64 frameStartNs=SDL_GetTicksNS();
+            if(runtime.sheetClosingAt && SDL_GetTicks()-runtime.sheetClosingAt>=QuickLaunch::slideMilliseconds)return SlimMenuExit::Back;
             if (ctx.pollUpdaterAutoRelaunch) ctx.pollUpdaterAutoRelaunch();
             if (!*ctx.running) return SlimMenuExit::Quit;
             if (currentMenu == "settingsupdater" && readUpdaterState(ctx) != runtime.updater) goto next_menu;
@@ -3159,7 +3311,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 if (currentMenu == "leveldetail") reloadOnline = true;
             }
-            if (reloadOnline && (currentMenu == "onlinelevels" ||
+            if (reloadOnline && (currentMenu == "onlinelevels" || currentMenu=="quicklaunch" ||
                 (currentMenu == "leveldetail" && runtime.vars["detail_source"] == "online"))) {
                 if (const MenuItem* focused = buttonAt(menu, selected)) {
                     restoreCommand = focused->command;
@@ -3195,6 +3347,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 if (menuNetworkBusy(runtime) || AndroidRetirement::gateLocked(currentMenu))
                     return SlimMenuExit::Continue;
                 UiClickRelease::request();
+                if(menu.sheetPercent){if(!runtime.sheetClosingAt)runtime.sheetClosingAt=SDL_GetTicks();return SlimMenuExit::Continue;}
                 for (auto it = menu.items.rbegin(); it != menu.items.rend(); ++it) {
                     if (it->type != MenuItem::Type::Button || it->label != "Back") continue;
                     if (it->command == "menu" || it->command == "back" || it->command == "exit")
@@ -3218,7 +3371,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 return true;
             };
             auto overExit = [&](float x, float y) {
-                return SlimMenuLayout::contains(kMenuExitRect, x * layout.scale, y * layout.scale);
+                return SlimMenuLayout::contains(menu.sheetPercent?sheetExitRect(layout):kMenuExitRect, x * layout.scale, y * layout.scale);
             };
             auto hitButton = [&](float x, float y) {
                 int button = 0;
@@ -3288,6 +3441,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     continue;
                 }
 #endif
+                if(runtime.sheetClosingAt)continue;
                 if (SDL_GetTicks() < inputBlockUntilTicks &&
                     (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP ||
                      e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
@@ -3543,6 +3697,19 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     touchActive = false;
                     draggingSlider = -1;
                     exitTouchActive = false;
+                    sheetDrag=false;
+                }
+                // Drag the sheet header down to dismiss; scrolling content uses the normal touch handler.
+                if(menu.sheetPercent && e.type==SDL_EVENT_FINGER_DOWN && !sheetDrag && !touchActive && !exitTouchActive &&
+                    pointer(e.tfinger.x,e.tfinger.y,true,x,y) && !overExit(x,y) &&
+                    SlimMenuLayout::contains({layout.panel.x,layout.panel.y,layout.panel.w,std::min(80,layout.panel.h)},x,y)) {
+                    sheetDrag=true;sheetFinger=e.tfinger.fingerID;sheetStartX=x;sheetStartY=y;continue;
+                }
+                if(sheetDrag && (e.type==SDL_EVENT_FINGER_UP || e.type==SDL_EVENT_FINGER_CANCELED) && e.tfinger.fingerID==sheetFinger) {
+                    sheetDrag=false;
+                    if(e.type==SDL_EVENT_FINGER_UP && pointer(e.tfinger.x,e.tfinger.y,true,x,y) &&
+                       QuickLaunch::swipeDown(x-sheetStartX,y-sheetStartY,28.f/layout.scale)) (void)navigateBack();
+                    continue;
                 }
                 if (e.type == SDL_EVENT_FINGER_DOWN && !touchActive && !exitTouchActive &&
                     pointer(e.tfinger.x, e.tfinger.y, true, x, y) && overExit(x, y)) {

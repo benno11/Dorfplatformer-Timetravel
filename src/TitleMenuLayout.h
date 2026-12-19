@@ -9,6 +9,7 @@ struct Layout {
     float canvas=1, originX=0, originY=0, buttonScale=1;
     int count=2, footerY=0;
     std::array<Rect,3> buttons{};
+    Rect quickLaunch;
 };
 inline Rect centered(float x,float y,float w,float h) {
     const int iw=std::max(1,int(std::lround(w))), ih=std::max(1,int(std::lround(h)));
@@ -16,7 +17,8 @@ inline Rect centered(float x,float y,float w,float h) {
 }
 inline Layout build(int width,int height,float uiMultiplier,bool editor,
                     float buttonSize,float gap,float centerY,float centerX,
-                    float settingsSize=64,float settingsMargin=20,float footerY=496) {
+                    float settingsSize=64,float settingsMargin=20,float footerY=496,
+                    float quickWidth=260,float quickHeight=48,float quickY=430) {
     Layout out;
     width=std::max(1,width); height=std::max(1,height);
     out.canvas=std::min(width/960.0f,height/540.0f);
@@ -39,6 +41,12 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
     const float margin=std::clamp(settingsMargin,8.f,40.f)*out.canvas;
     out.buttons[0]=centered(margin+cornerSize*.5f,margin+cornerSize*.5f,cornerSize,cornerSize);
     out.footerY=int(std::lround(out.originY+std::clamp(footerY,460.f,516.f)*out.canvas));
+    const float quickH=std::clamp(quickHeight,40.f,52.f)*out.canvas;
+    const float quickW=std::clamp(quickWidth,180.f,360.f)*out.canvas;
+    const float quickMin=cy+size*.5f+quickH*.5f+8*out.canvas;
+    const float quickMax=std::max(quickMin,out.footerY-quickH*.5f-12*out.canvas);
+    out.quickLaunch=centered(out.originX+480*out.canvas,
+        std::clamp(out.originY+std::clamp(quickY,400.f,450.f)*out.canvas,quickMin,quickMax),quickW,quickH);
     return out;
 }
 }

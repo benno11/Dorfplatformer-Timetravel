@@ -243,6 +243,21 @@ int main() {
         const auto dialog=build(960,540,1,Align::Center,Align::Center,{{300,54}},8,8,640,360);
         require(dialog.panel.w==640 && dialog.panel.h==360 && dialog.panel.x==160 && dialog.panel.y==90,
             "Scripted dialogs must be centered at their requested size");
+        // Wide bottom sheets give both sections their own half and each
+        // uses the same translated geometry for drawing and hit testing.
+        const std::vector<Item> sheetItems{
+            {260,24,Align::Start,Align::Start,false},
+            {340,46,Align::Start,Align::Start,false},
+            {260,24,Align::End,Align::Start,false},
+            {340,46,Align::End,Align::Start,false}};
+        const auto sheet=build(960,540,1,Align::Center,Align::End,sheetItems,0,0,0,475,true);
+        require(sheet.panel.y+sheet.panel.h==528,"Sheet not bottom anchored");
+        require(sheet.items[1].x+sheet.items[1].w<sheet.items[3].x,"Sheet save and level columns overlap");
+        require(sheet.items[1].y==sheet.items[3].y,"Sheet section rows not aligned");
+        const auto shifted=translated(sheet,200);
+        require(shifted.panel.y==sheet.panel.y+200 && shifted.clips[3].y==sheet.clips[3].y+200,"Sheet clip translation");
+        const auto shiftedButton=shifted.items[3];
+        require(hit(shifted,3,shiftedButton.x+2,shiftedButton.y+2,0),"Sheet hit testing does not follow animation");
         std::cout << "Slim menu layout tests passed\n";
         return 0;
     } catch (const std::exception& error) {

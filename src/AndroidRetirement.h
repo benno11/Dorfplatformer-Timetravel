@@ -39,7 +39,7 @@ inline bool commandAllowedWhen(bool retired,const std::string& command,const std
     for(const char* blocked:{"get","updater","updater_progress","update_channel","server_update",
         "levels","custom","create_level","edit_level","delete_level","rename_level","resize_level",
         "upload_level","update_online_level","rate_online_level","vote_online_level","refresh_levels",
-        "level_page","level_filter","level_detail","remove_saved_level"})if(command==blocked)return false;
+        "level_page","level_filter","level_detail","quick_level","remove_saved_level"})if(command==blocked)return false;
     return command.rfind("account_",0)!=0 && command.rfind("mod_",0)!=0;
 }
 inline bool menuAllowed(const std::string& menu){return menuAllowedWhen(active(),menu);}

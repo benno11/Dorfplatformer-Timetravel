@@ -54,7 +54,7 @@ struct Layout {
 };
 
 inline Layout build(int screenW, int screenH, float scale, Align horizontal, Align vertical,
-                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0) {
+                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0, bool twoColumns = false) {
     Layout result;
     result.scale = std::isfinite(scale) ? std::clamp(scale, 0.25f, 4.0f) : 1.0f;
     const float s = result.scale;
@@ -102,7 +102,16 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     std::array<SDL_Rect, 3> zones;
     for (int column = 0; column < 3; ++column) {
         zones[column] = contentBody;
-        if (hasSideZones) {
+        if(twoColumns) {
+            // Quick-launch sheets split the body in two; the center zone remains
+            // full-width for generic scroll tracking and shared controls.
+            const int halfGap=std::min(6,std::max(0,(contentBody.w-2)/2));
+            if(column==0)zones[column].w=std::max(1,contentBody.w/2-halfGap);
+            else if(column==2){
+                zones[column].x+=contentBody.w/2+halfGap;
+                zones[column].w=std::max(1,contentBody.w-contentBody.w/2-halfGap);
+            }
+        } else if (hasSideZones) {
             const bool left=std::any_of(items.begin(),items.end(),[](const Item& item){return !item.footerRow && item.horizontal==Align::Start;});
             const bool right=std::any_of(items.begin(),items.end(),[](const Item& item){return !item.footerRow && item.horizontal==Align::End;});
             const int leftWidth=left?originalBody.w/3:0;
@@ -191,6 +200,14 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
         y[column][group] += height + gap;
     }
     return result;
+}
+
+inline Layout translated(Layout layout,int dy) {
+    layout.panel.y+=dy;layout.body.y+=dy;
+    for(auto& column:layout.columns)column.y+=dy;
+    for(auto& item:layout.items)item.y+=dy;
+    for(auto& clip:layout.clips)clip.y+=dy;
+    return layout;
 }
 
 inline SDL_Rect scrolled(const SDL_Rect& rect, float scroll) {

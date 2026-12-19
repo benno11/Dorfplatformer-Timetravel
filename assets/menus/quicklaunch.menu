@@ -1,0 +1,39 @@
+# Title-screen bottom sheet. All actions use established save and level detail paths.
+sheet 88
+title "Quick Launch"
+center
+when quick_two_columns
+align left top
+endwhen
+text "Jump back in"
+when quick_has_saves
+foreach quick_saves
+button "${row.label}" quick_resume "${row.choice}"
+endfor
+otherwise
+text "No adventures to resume yet."
+endwhen
+when quick_resume_error
+text "That save is no longer available."
+endwhen
+button "Choose save slot" menu mainplay
+when quick_online_enabled
+center
+when quick_two_columns
+align right top
+endwhen
+text "Discover levels"
+foreach quick_levels
+button "${row.label}" quick_level "${row.index}"
+endfor
+when quick_levels_empty
+when quick_levels_loading
+text "Loading recommendations..."
+otherwise
+text "${quick_level_status}"
+button "Retry recommendations" refresh_levels online
+endwhen
+endwhen
+button "Browse online levels" menu onlinelevels
+button "Saved custom levels" menu savedlevels
+endwhen

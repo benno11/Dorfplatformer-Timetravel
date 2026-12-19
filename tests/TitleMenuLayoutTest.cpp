@@ -15,7 +15,9 @@ int main() {
                 }
                 const auto settings=l.buttons[0], play=l.buttons[1], edit=l.buttons[2];
                 require(settings.x < size.first/4 && settings.y < size.second/4 && settings.y+settings.h<play.y);
-                require(play.y+play.h<l.footerY && l.footerY<size.second);
+                require(play.y+play.h<l.quickLaunch.y && l.quickLaunch.y+l.quickLaunch.h<l.footerY && l.footerY<size.second);
+                require(l.quickLaunch.x>=0 && l.quickLaunch.x+l.quickLaunch.w<=size.first);
+                require(std::abs(l.quickLaunch.x+l.quickLaunch.w/2-size.first/2)<=1);
                 if(editor) {
                     require(play.w==edit.w && play.y==edit.y && play.x+play.w<edit.x);
                     require(std::abs((play.x+edit.x+edit.w)/2-size.first/2)<=2);

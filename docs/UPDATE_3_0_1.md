@@ -15,3 +15,7 @@ Older shipped 3.0.0 game clients and older launchers cannot interpret the staged
 ## Verification
 
 Run the build-ID and manual channel Python tests, C++ title layout and update manifest tests, then the platform CI builds. Test the title layout with touch, keyboard and controller. Releasing 3.0.1 to stable is a separate action.
+
+## Quick launch drawer
+
+The title menu's Quick Launch handle opens a MenuScript bottom sheet (tap/click, swipe upward from the handle or the center of the bottom edge, or select with keyboard/controller). Swipe down from its header, use the close control, or press Back to dismiss. Valid Adventure and Hardmode saves are listed with the active slot first and go straight to their existing resume path; empty slots can be selected in the regular save selector. Full editions with online levels enabled show three rotating daily recommendations from the complete public catalog, plus normal online and saved-custom-level browsing. The catalog is loaded asynchronously; offline play and save resuming do not wait for it. Lite and retired Android retain the save section without online recommendations.

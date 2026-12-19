@@ -73,6 +73,12 @@ jobs:
           python3 -m unittest discover -s comp -p test_staged_rollout.py
           g++ -std=c++17 -Isrc tests/TitleMenuLayoutTest.cpp -o /tmp/title_menu_layout_test
           /tmp/title_menu_layout_test
+          g++ -std=c++17 -Isrc tests/QuickLaunchTest.cpp -o /tmp/quick_launch_test
+          /tmp/quick_launch_test
+          g++ -std=c++17 -DPLATFORMER_LITE_EDITION=1 -Isrc tests/QuickLaunchTest.cpp -o /tmp/quick_launch_lite_test
+          /tmp/quick_launch_lite_test
+          g++ -std=c++17 -Isrc -Ideps/android/include tests/SlimMenuLayoutTest.cpp -o /tmp/slim_menu_layout_test
+          /tmp/slim_menu_layout_test
           g++ -std=c++17 -Isrc -Ithird_party tests/UpdateManifestTest.cpp -o /tmp/update_manifest_test
           /tmp/update_manifest_test
 

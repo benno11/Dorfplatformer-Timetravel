@@ -3,6 +3,10 @@ title "Dorfplatformer Timetravel"
 control settings "SETTINGS" menu mainsetting settings_btn_logo
 control play "PLAY" menu mainplay play_btn_logo
 control editor "EDIT" menu mainedit Editor_logo
+control quicklaunch "QUICK LAUNCH" menu quicklaunch
+set quick_width 260
+set quick_height 48
+set quick_y 430
 set settings_size 64
 set settings_margin 20
 set button_size 126
