@@ -41,6 +41,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/networkbusy.menu"
   "assets/menus/onlinelevels.menu"
   "assets/menus/pause.menu"
+  "assets/menus/quicklaunch.menu"
   "assets/menus/quitconfirm.menu"
   "assets/menus/savedelete.menu"
   "assets/menus/savedlevels.menu"
