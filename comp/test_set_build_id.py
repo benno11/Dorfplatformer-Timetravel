@@ -17,7 +17,7 @@ class BuildIdTest(unittest.TestCase):
             script = root / "comp" / "set-build-id.py"
             shutil.copyfile(Path(__file__).with_name(script.name), script)
             config = root / "assets" / "config.json"
-            original = {"version": version, "version_id": 29, "build_id_overrides": {"3.0.0 RC1": 498, "3.0.0 RC2": 499, "3.0.0": 499}, "update_channel": "stable"}
+            original = {"version": version, "version_id": 29, "build_id_overrides": {"3.0.0 RC1": 498, "3.0.0 RC2": 499, "3.0.0": 500}, "update_channel": "stable"}
             config.write_text(json.dumps(original), encoding="utf-8")
             env = dict(os.environ, BUILD_ID_OVERRIDE=override, GITHUB_REF_NAME=branch, PLATFORMER_LITE_EDITION=lite)
             result = subprocess.run([sys.executable, str(script), run_number], env=env, capture_output=True, text=True)
@@ -38,10 +38,18 @@ class BuildIdTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config["version_id"], 499)
 
-    def test_final_version_keeps_build_499(self):
+    def test_final_version_keeps_build_500(self):
         result, config, _ = self.run_stamp(version="3.0.0", run_number="548")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((config["version"], config["version_id"]), ("3.0.0", 499))
+        self.assertEqual((config["version"], config["version_id"]), ("3.0.0", 500))
+
+    def test_final_version_build_500_for_both_editions(self):
+        for lite in ("ON", "OFF"):
+            with self.subTest(lite=lite):
+                result, config, _ = self.run_stamp(version="3.0.0", run_number="569", lite=lite)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(config["version_id"], 500)
+                self.assertEqual(config["update_edition"], "lite" if lite == "ON" else "full")
 
     def test_other_versions_use_workflow_number(self):
         result, config, _ = self.run_stamp(version="3.0.0 RC3", run_number="499")
