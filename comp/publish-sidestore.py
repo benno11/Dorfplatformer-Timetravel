@@ -92,22 +92,32 @@ def read_manual_selection(runs, cutoff):
         return manual_selection(json.loads((Path(directory) / 'update-manifest.json').read_text()), runs, cutoff)
 
 def publish_ipa(run, module, output, channel):
-    build = run.get('build_id', run['run_number'])
-    source_tag = run.get('source_release', f'draft-main-{build}')
-    tag = f'sidestore-build-{build}'
+    # The source and mirror are identified by workflow run, not the
+    # (possibly explicitly overridden or repeated) game build ID.
+    source_tag = run.get('source_release', f"draft-main-{run['run_number']}")
+    tag = f"sidestore-build-{run['run_number']}"
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         gh('release', 'download', source_tag, '--repo', REPO,
            '--pattern', 'platformer-ios-device.ipa', '--pattern', 'platformer-ios-device-manifest.json', '--dir', directory)
         ipa = root / 'platformer-ios-device.ipa'
+        # Build the feed in staging; no public output is written until the
+        # exact IPA and mirror have been verified.
+        staging = root / 'source'
         source = module.generate(ipa, f'https://github.com/{REPO}/releases/download/{tag}/platformer.ipa',
-                                 run.get('ios_completed_at', run['updated_at']), output, channel)
+                                 run.get('ios_completed_at') or run['updated_at'], staging, channel)
         version = source['apps'][0]['versions'][0]
         manifest = json.loads((root / 'platformer-ios-device-manifest.json').read_text())
         if manifest['ipa']['sha256'] != version['sha256'] or manifest['ipa']['size_bytes'] != version['size']:
             raise ValueError('IPA does not match its build manifest')
-        if version['buildVersion'] != str(build):
-            raise ValueError('IPA build does not match the selected workflow run')
+        build = version['buildVersion']
+        expected = run.get('build_id')
+        if expected is not None and build != str(expected):
+            # A legacy manual pin might contain the release tag number rather
+            # than the actual version; only tolerate that known schema.
+            if source_tag != f'draft-main-{expected}':
+                raise ValueError('IPA build does not match the selected manual build ID')
+            print(f'::warning::Manual pin {expected} contains actual IPA build {build}')
         existing = release_info(tag)
         if existing is None:
             gh('release', 'create', tag, '--repo', REPO, '--target', run['head_sha'], '--prerelease', '--draft',
@@ -123,7 +133,9 @@ def publish_ipa(run, module, output, channel):
                 raise ValueError('Existing immutable SideStore IPA differs from the source IPA')
         if existing['isDraft']:
             gh('release', 'edit', tag, '--repo', REPO, '--draft=false')
-        print(f'{channel}: verified iOS build {build}')
+        import shutil
+        shutil.copytree(staging, output, dirs_exist_ok=True)
+        print(f'{channel}: verified iOS build {build} (workflow run {run["run_number"]})')
 
 def updater_package(manifest):
     """Resolve the exact immutable iOS package chosen by the game updater."""
@@ -186,11 +198,45 @@ def read_platform_manifest(channel):
         return json.loads((Path(directory) / 'update-manifest.json').read_text())
 
 
+def read_stable_rollout_plan():
+    path = Path(__file__).with_name('stable-release-plan.json')
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def stable_rollout_ready(plan, now, stable=None):
+    """Keep the stable subscription empty until the planned release is live."""
+    if plan is None:
+        return True
+    due = dt.datetime.fromisoformat(plan['publish_at'].replace('Z', '+00:00'))
+    if now < due:
+        return False
+    if stable is None:
+        return True
+    planned_build = int(plan['version_id'])
+    actual = int(stable.get('version_id', 0))
+    if actual < planned_build:
+        return False
+    if actual == planned_build:
+        expected = f"https://github.com/{REPO}/releases/tag/{plan['source_release']}"
+        metadata = stable.get('channels', {}).get('stable', {})
+        return (int(metadata.get('version_id', 0)) == planned_build and
+                metadata.get('source_release_url', '').lower() == expected.lower())
+    # Future stable versions are selected normally from the deployed API.
+    return True
+
+
 def read_updater_manifest(channel):
     if channel not in CHANNELS:
         raise ValueError('Unknown updater channel')
+    plan = None
     if channel == 'stable':
+        plan = read_stable_rollout_plan()
+        now = dt.datetime.now(dt.timezone.utc)
+        if not stable_rollout_ready(plan, now):
+            return None
         stable = read_stable_manifest()
+        if not stable_rollout_ready(plan, now, stable):
+            return None
         if stable.get('channel', 'stable') != 'stable':
             raise ValueError('Stable API returned a different channel')
         # A successfully read stable document without an iOS package is an
@@ -203,7 +249,18 @@ def read_updater_manifest(channel):
         raise ValueError(f'Unexpected updater channel for {channel}')
     _, url = updater_package(manifest)
     if channel == 'stable' and (url != ios_url or str(manifest['version_id']) != str(stable['version_id'])):
+        # The API document and platform pins can become visible at different
+        # times. During this rollout, keep the feed empty and retry instead of
+        # advertising a mismatched release or blocking nightly publication.
+        if plan is not None and int(stable['version_id']) == int(plan['version_id']):
+            print('::warning::Stable publication is still propagating; keeping the stable source empty.')
+            return None
         raise ValueError('Stable API and iOS platform manifest disagree; retry after promotion')
+    if channel == 'stable' and plan is not None and int(stable['version_id']) == int(plan['version_id']):
+        if (manifest.get('commit') != plan['commit'] or
+                manifest.get('source_release') != plan['source_release']):
+            print('::warning::Stable release does not match the rollout plan; keeping the stable source empty.')
+            return None
     return manifest
 
 

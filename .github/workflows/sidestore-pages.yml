@@ -11,16 +11,18 @@ on:
         default: updater
         required: true
   workflow_run:
-    workflows: [Build Game, Update stable, Update prerelease, Weekly prerelease snapshot, Scheduled build 400]
+    workflows: [Build Game, Update stable, Update prerelease, Weekly prerelease snapshot, Scheduled build 400, Scheduled stable build 500]
     types: [completed]
     branches: [main, nightly]
   schedule:
     - cron: '23 */6 * * *'
+    # Reconcile GitHub Pages/API propagation during the scheduled stable rollout.
+    - cron: '15 5,6 21 12 *'
   pull_request:
-    paths: ['comp/*sidestore*.py', '.github/workflows/sidestore-pages.yml']
+    paths: ['comp/*sidestore*.py', 'comp/stable-release-plan.json', '.github/workflows/sidestore-pages.yml']
   push:
     branches: [main]
-    paths: ['comp/*sidestore*.py', '.github/workflows/sidestore-pages.yml']
+    paths: ['comp/*sidestore*.py', 'comp/stable-release-plan.json', '.github/workflows/sidestore-pages.yml']
 permissions:
   contents: read
 concurrency:

@@ -104,6 +104,34 @@ class ReleaseSelectionRegression(unittest.TestCase):
         self.assertEqual(nightly['run_number'], 497)
         self.assertEqual(weekly['run_number'], 497)
 
+    def test_automatic_nightly_uses_real_build_id_not_workflow_number(self):
+        import hashlib
+        from unittest.mock import patch
+        run = dict(run_number=571, head_sha='a'*40, updated_at='2026-12-19T13:00:00Z')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / 'fixture.ipa'
+            with zipfile.ZipFile(fixture, 'w') as archive:
+                archive.writestr('Payload/game.app/Info.plist', plistlib.dumps(dict(
+                    CFBundleIdentifier='com.benno111.dorfplatformertimetravel', CFBundleVersion='500',
+                    CFBundleShortVersionString='3.0.0', MinimumOSVersion='15.0')))
+            data = fixture.read_bytes()
+            def gh(*args):
+                if args[:2] == ('release', 'download'):
+                    self.assertEqual(args[2], 'draft-main-571')
+                    folder = Path(args[args.index('--dir')+1])
+                    (folder / 'platformer-ios-device.ipa').write_bytes(data)
+                    (folder / 'platformer-ios-device-manifest.json').write_text(json.dumps({
+                        'ipa':{'sha256':hashlib.sha256(data).hexdigest(),'size_bytes':len(data)}}))
+                return ''
+            with patch.object(publisher, 'release_info', return_value=None), \
+                 patch.object(publisher, 'gh', side_effect=gh) as commands:
+                publisher.publish_ipa(run, source, root/'feed', 'nightly')
+            version = json.loads((root/'feed/source.json').read_text())['apps'][0]['versions'][0]
+            self.assertEqual(version['buildVersion'], '500')
+            self.assertIn('/sidestore-build-571/', version['downloadURL'])
+            self.assertTrue(any(call.args[:3] == ('release','edit','sidestore-build-571') for call in commands.call_args_list))
+
     def test_release_assets_must_exist_and_match_commit(self):
         from unittest.mock import patch
         run = dict(run_number=504, build_id=498, source_release='draft-main-498', head_sha='a'*40)
@@ -221,10 +249,47 @@ class StableUpdaterSelection(unittest.TestCase):
         return dict(channel='stable', version_id=498, installer_urls={'ios': {'arm64':
             f'https://github.com/{publisher.REPO}/releases/download/draft-main-498/platformer-ios-device.ipa'}})
 
+    def test_scheduled_stable_is_empty_until_release_is_live(self):
+        import datetime as dt
+        plan = dict(publish_at='2026-12-21T05:00:00Z', version_id=500,
+                    source_release='draft-main-569', commit='a'*40)
+        due = dt.datetime(2026, 12, 21, 5, tzinfo=dt.timezone.utc)
+        stable = dict(version_id=500, channels={'stable':{
+            'version_id':500, 'source_release_url':f'https://github.com/{publisher.REPO}/releases/tag/draft-main-569'}})
+        self.assertFalse(publisher.stable_rollout_ready(plan, due-dt.timedelta(seconds=1), stable))
+        self.assertFalse(publisher.stable_rollout_ready(plan, due, dict(version_id=239)))
+        self.assertFalse(publisher.stable_rollout_ready(plan, due, dict(version_id=500)))
+        self.assertTrue(publisher.stable_rollout_ready(plan, due, stable))
+        self.assertTrue(publisher.stable_rollout_ready(plan, due, dict(version_id=501)))
+
+    def test_scheduled_stable_requires_matching_platform_release(self):
+        from unittest.mock import patch
+        import datetime as dt
+        plan = dict(publish_at='2026-12-21T05:00:00Z', version_id=500,
+                    source_release='draft-main-569', commit='a'*40)
+        due = dt.datetime(2026, 12, 21, 5, tzinfo=dt.timezone.utc)
+        platform = {**UpdaterSelection().manifest('draft-main-569', 500),
+                    'source_release':'draft-main-569', 'channel':'stable'}
+        stable = dict(channel='stable', version_id=500, installer_urls=platform['installer_urls'],
+                      channels={'stable':{'version_id':500,
+                        'source_release_url':f'https://github.com/{publisher.REPO}/releases/tag/draft-main-569'}})
+        ready = publisher.stable_rollout_ready
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=plan), \
+             patch.object(publisher, 'stable_rollout_ready', side_effect=lambda p,n,s=None: ready(p,due,s)), \
+             patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+             patch.object(publisher, 'read_platform_manifest', return_value=platform):
+            self.assertEqual(publisher.read_updater_manifest('stable'), platform)
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=plan), \
+             patch.object(publisher, 'stable_rollout_ready', side_effect=lambda p,n,s=None: ready(p,due,s)), \
+             patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+             patch.object(publisher, 'read_platform_manifest', return_value={**platform, 'commit':'b'*40}):
+            self.assertIsNone(publisher.read_updater_manifest('stable'))
+
     def test_stable_without_ios_does_not_read_another_channel(self):
         from unittest.mock import patch
         stable = dict(channel='stable', version_id=239, installer_urls={'windows': {'x64': 'installer.exe'}})
-        with patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=None), \
+                patch.object(publisher, 'read_stable_manifest', return_value=stable), \
                 patch.object(publisher, 'read_platform_manifest') as platform:
             self.assertIsNone(publisher.read_updater_manifest('stable'))
             platform.assert_not_called()
@@ -233,12 +298,14 @@ class StableUpdaterSelection(unittest.TestCase):
         from unittest.mock import patch
         stable = self.stable_manifest()
         platform = {**UpdaterSelection().manifest(), 'channel': 'stable'}
-        with patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=None), \
+                patch.object(publisher, 'read_stable_manifest', return_value=stable), \
                 patch.object(publisher, 'read_platform_manifest', return_value=platform) as read:
             self.assertEqual(publisher.read_updater_manifest('stable'), platform)
             read.assert_called_once_with('stable')
         wrong = {**platform, 'version_id': 499}
-        with patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=None), \
+                patch.object(publisher, 'read_stable_manifest', return_value=stable), \
                 patch.object(publisher, 'read_platform_manifest', return_value=wrong):
             with self.assertRaises(ValueError):
                 publisher.read_updater_manifest('stable')

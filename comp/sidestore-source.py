@@ -42,6 +42,8 @@ def generate_unavailable(output, channel):
     output = Path(output)
     source = source_metadata(channel)
     message = f'No {channel} iOS build is currently available in the game updater.'
+    if channel == 'stable':
+        message += ' Subscribe now; the game will appear here once the stable update is published.'
     source['subtitle'] = message
     write_source(output, source)
     add = 'sidestore://source?url=' + urllib.parse.quote(source['sourceURL'], safe='')
