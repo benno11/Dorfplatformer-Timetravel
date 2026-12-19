@@ -61,6 +61,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/settingsgeneral.menu"
   "assets/menus/settingslogging.menu"
   "assets/menus/settingsmods.menu"
+  "assets/menus/settingsserver.menu"
   "assets/menus/settingsupdater.menu"
   "assets/menus/title.menu"
   "assets/menus/update3history1.menu"

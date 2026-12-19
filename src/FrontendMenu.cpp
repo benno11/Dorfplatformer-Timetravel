@@ -121,6 +121,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (out.size() > 48) out.resize(48);
         return out;
     };    auto loginWithGameServer = [&](const std::string& email, const std::string& password, const std::string& authenticatorCode, std::string& errOut) -> bool {
+        if(GetLocalServerPreferences().enabled) { errOut="Local guest mode does not require login."; return false; }
         errOut.clear();
         if (Edition::lite) { errOut = "Accounts are unavailable in Lite."; return false; }
         SDL_Log("ACCOUNT: sign-in requested email=%s", email.c_str());

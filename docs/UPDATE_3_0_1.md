@@ -19,3 +19,14 @@ Run the build-ID and manual channel Python tests, C++ title layout and update ma
 ## Quick launch drawer
 
 The title menu's Quick Launch handle opens a MenuScript bottom sheet (tap/click, swipe upward from the handle or the center of the bottom edge, or select with keyboard/controller). Swipe down from its header, use the close control, or press Back to dismiss. Valid Adventure and Hardmode saves are listed with the active slot first and go straight to their existing resume path; empty slots can be selected in the regular save selector. Full editions with online levels enabled show three rotating daily recommendations from the complete public catalog, plus normal online and saved-custom-level browsing. The catalog is loaded asynchronously; offline play and save resuming do not wait for it. Lite and retired Android retain the save section without online recommendations.
+
+
+## Local level server
+
+Full editions can switch between the public server and a private LAN guest
+server in General Settings → Level Server, without changing the saved
+public login or the game update channel. The local mode supports browsing,
+playing, saving and verified uploads without sign-in. Start the server with
+`python3 server/game_server.py --local-mode --host 127.0.0.1 --port 8080`
+(or bind its actual private IPv4 address for other devices). Its database is
+separate and guest writes cannot overwrite or delete published levels.

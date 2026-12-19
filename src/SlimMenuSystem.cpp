@@ -401,14 +401,31 @@ std::string aboutVarValue(const std::string& var, const SlimMenuContext& ctx) {
     return {};
 }
 
+bool localServerEnabled(const SlimMenuContext& ctx) {
+    return !ctx.capturedServer && GetLocalServerPreferences().enabled;
+}
+std::string selectedServer(const SlimMenuContext& ctx) {
+    if(!ctx.capturedServer) {
+        const auto prefs=GetLocalServerPreferences();
+        if(prefs.enabled) return prefs.url;
+    }
+    return ctx.levelServerUrl?*ctx.levelServerUrl:std::string{};
+}
+std::string selectedToken(const SlimMenuContext& ctx) {
+    return !localServerEnabled(ctx) && ctx.levelServerAuthToken?*ctx.levelServerAuthToken:std::string{};
+}
 std::string contextVarValue(const std::string& name, const SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (name == "clipboard_status") {
         const auto found = runtime.vars.find(name);
         return found == runtime.vars.end() ? "Select an information button to copy its value." : found->second;
     }
+    if(name=="local_server_enabled") return localServerEnabled(ctx)?"true":"false";
+    if(name=="level_server_mode") return localServerEnabled(ctx)?"Local guest":"Public";
+    if(name=="local_server_address") return GetLocalServerPreferences().url;
     if (name == "account_email") return runtime.accountForm.display(AccountMenu::Field::Email);
     if (name == "account_password") return runtime.accountForm.display(AccountMenu::Field::Password);
     if (name == "account_signed_out" || name == "account_signed_in" || name == "account_needs_repair") {
+        if(localServerEnabled(ctx)) return "false";
         const bool user = ctx.levelServerAccountUsername && !ctx.levelServerAccountUsername->empty();
         const bool token = ctx.levelServerAuthToken && !ctx.levelServerAuthToken->empty();
         const bool value = name == "account_signed_in" ? user && token :
@@ -432,11 +449,12 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "hardmode_complete") return ctx.progression && ctx.progression->hardmodeComplete ? "YES" : "NO";
     if (var == "hardmode_furthest_level") return std::to_string(ctx.progression ? ctx.progression->hardmodeFurthestLevel : 0);
     if (var == "hardmode_save_exists") return HasGameSnapshot(ctx.activeSaveSlotIndex ? *ctx.activeSaveSlotIndex : 0, true) ? "true" : "false";
-    if (var == "username" && ctx.levelServerAccountUsername) return *ctx.levelServerAccountUsername;
-    if (var == "api" && ctx.levelServerUrl) return *ctx.levelServerUrl;
+    if (var == "username" && ctx.levelServerAccountUsername) return localServerEnabled(ctx)?std::string{}:*ctx.levelServerAccountUsername;
+    if (var == "api") return selectedServer(ctx);
     if (var == "debugger_attached" && ctx.debuggerAttached) return *ctx.debuggerAttached ? "true" : "false";
     if (var == "account_manager_url" && ctx.accountManagerUrl) return *ctx.accountManagerUrl;
     if (var == "account_status") {
+        if(localServerEnabled(ctx)) return "LOCAL GUEST - NO LOGIN REQUIRED";
         const bool hasUser = ctx.levelServerAccountUsername && !ctx.levelServerAccountUsername->empty();
         const bool hasToken = ctx.levelServerAuthToken && !ctx.levelServerAuthToken->empty();
         if (hasUser && hasToken) return "SIGNED IN: " + *ctx.levelServerAccountUsername;
@@ -684,7 +702,7 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
 
 std::string makeApiUrl(const SlimMenuContext& ctx, std::string path) {
     if (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0) return path;
-    std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    std::string base = selectedServer(ctx);
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (base.empty()) return {};
     if (path.empty() || path[0] != '/') path = "/" + path;
@@ -759,8 +777,8 @@ bool accountLookupResponseIsMod(const std::string& body) {
 }
 
 std::string accountLookupBody(const SlimMenuContext& ctx) {
-    const std::string token = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : std::string();
-    std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    const std::string token = selectedToken(ctx);
+    std::string base = selectedServer(ctx);
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (token.empty() || base.empty()) return {};
 
@@ -845,8 +863,8 @@ std::string accountLookupBody(const SlimMenuContext& ctx) {
 }
 
 bool currentAccountIsMod(SlimRuntime& runtime, const SlimMenuContext& ctx) {
-    std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
-    std::string token = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : std::string();
+    std::string base = selectedServer(ctx);
+    std::string token = selectedToken(ctx);
     const std::string key = base + "\n" + token;
     if (runtime.accountRoleKey != key) runtime.vars.erase("__account_is_mod");
     auto cached = runtime.vars.find("__account_is_mod");
@@ -856,6 +874,7 @@ bool currentAccountIsMod(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         runtime.pendingAccountRoleKey = key;
         runtime.accountRoleRequest = SubmitNetworkOperation([base, token]() mutable {
             SlimMenuContext snapshot;
+            snapshot.capturedServer = true;
             snapshot.levelServerUrl = &base;
             snapshot.levelServerAuthToken = &token;
             return accountLookupResponseIsMod(accountLookupBody(snapshot));
@@ -949,7 +968,7 @@ int configuredLevelPageSize(const SlimMenuContext& ctx) {
 OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, int pageSize, const std::string& filter,
                                     const std::string& query, const std::string& author) {
     OnlineLevelPage result;
-    if (!ctx.levelServerUrl || ctx.levelServerUrl->empty()) return result;
+    if (selectedServer(ctx).empty()) return result;
     const std::string rootText = ReadTextFile(makeApiUrl(ctx, "/levels.json?metadata=true&page=" +
         std::to_string(page) + "&page_size=" + std::to_string(std::clamp(pageSize, 1, 100)) + "&filter=" + filter +
         "&q=" + urlEncodePathSegment(query) + "&author=" + urlEncodePathSegment(author)));
@@ -961,7 +980,7 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, int p
     result.total = std::max(0, response.at("total").get<int>());
     result.maintenance = response.value("maintenance", false);
     auto& out = result.levels;
-    const std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    const std::string base = selectedServer(ctx);
     for (auto it = j.begin(); it != j.end(); ++it) {
         int difficulty = 0;
         if (it.value().is_object() &&
@@ -997,11 +1016,12 @@ OnlineLevelPage loadOnlineSlimLevels(const SlimMenuContext& ctx, int page, int p
 }
 
 std::string onlineCatalogKey(const SlimMenuContext& ctx) {
-    return ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    return selectedServer(ctx);
 }
 
 std::shared_ptr<const OnlineLevelCatalog> loadOnlineCatalog(std::string base) {
     SlimMenuContext snapshot;
+    snapshot.capturedServer = true;
     snapshot.levelServerUrl = &base;
     constexpr int batchSize = 100;
     auto first = loadOnlineSlimLevels(snapshot, 0, batchSize, "all", "", "");
@@ -1237,8 +1257,8 @@ bool updateOnlineLevelCache(const SlimLevelEntry& level, std::string& outPath) {
 
 bool putOnlineLevelDifficulty(const SlimLevelEntry& level, int difficulty, const SlimMenuContext& ctx, std::string& status) {
     status.clear();
-    const std::string token = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : std::string();
-    std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    const std::string token = selectedToken(ctx);
+    std::string base = selectedServer(ctx);
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (base.empty()) {
         status = "Level server URL is not configured.";
@@ -1335,8 +1355,8 @@ bool putOnlineLevelDifficulty(const SlimLevelEntry& level, int difficulty, const
 
 bool putOnlineLevelVote(const SlimLevelEntry& level, const std::string& vote, const SlimMenuContext& ctx, std::string& status) {
     status.clear();
-    const std::string token = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : std::string();
-    std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    const std::string token = selectedToken(ctx);
+    std::string base = selectedServer(ctx);
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (base.empty()) {
         status = "Level server URL is not configured.";
@@ -1432,8 +1452,8 @@ bool putOnlineLevelVote(const SlimLevelEntry& level, const std::string& vote, co
 
 bool putServerUpdateTrigger(const SlimMenuContext& ctx, std::string& status) {
     status.clear();
-    const std::string token = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : std::string();
-    std::string base = ctx.levelServerUrl ? *ctx.levelServerUrl : std::string();
+    const std::string token = selectedToken(ctx);
+    std::string base = selectedServer(ctx);
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (base.empty()) {
         status = "Level server URL is not configured.";
@@ -2389,6 +2409,41 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if(command=="local_server_mode" || command=="local_server_address") {
+        auto prefs=GetLocalServerPreferences();
+        if(command=="local_server_address") {
+            const auto address=PromptLocalServerAddressForMenu(ctx.win,ctx.ren,prefs.url,ctx.gameTarget);
+            if(address.empty()) return SlimMenuExit::Continue;
+            const auto normalized=LocalServer::normalize(address);
+            if(normalized.empty()) {
+                runtime.vars["local_server_status"]="Use a private IPv4 address, e.g. 192.168.1.50:8080.";
+                runtime.vars["__reload_menu"]="1";
+                return SlimMenuExit::Continue;
+            }
+            prefs.url=normalized;
+        } else if(arg=="local" || arg=="public") prefs.enabled=arg=="local";
+        else return SlimMenuExit::Continue;
+        if(SaveLocalServerPreferences(prefs)) {
+            runtime.vars["local_server_status"]=prefs.enabled?"Local guest mode saved.":"Public server restored.";
+            runtime.vars["online_level_query"].clear();
+            runtime.vars["online_level_author"].clear();
+            runtime.vars["online_level_filter"]="all";
+            runtime.vars["online_level_page"]="0";
+            runtime.vars["detail_path"].clear();
+            runtime.vars.erase("__account_is_mod");
+            runtime.onlineLevelsKey.clear();
+            runtime.onlineLevelsRequest={};
+            runtime.onlineCatalog.reset();
+            runtime.onlineLevels.clear();
+            runtime.onlineMatchesValid=false;
+            runtime.quickHighlights.clear();
+            invalidateOnlineCatalog(runtime,ctx);
+        } else runtime.vars["local_server_status"]="Could not save server settings.";
+        runtime.vars["__reload_menu"]="1";
+        return SlimMenuExit::Continue;
+    }
+    if(localServerEnabled(ctx) && (command.rfind("account_",0)==0 || command=="server_update" ||
+        command=="vote_online_level" || command=="rate_online_level")) return SlimMenuExit::Continue;
     if (command.rfind("mod_", 0) == 0 && ctx.mods) {
         if (command == "mod_action") {
             ctx.mods->menuAction(currentMenu, arg); runtime.vars["__reload_menu"] = "1";
@@ -2594,8 +2649,9 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "creator_profile") {
-        if (!arg.empty() && ctx.levelServerUrl && !ctx.levelServerUrl->empty()) {
+        if (!arg.empty() && !selectedServer(ctx).empty()) {
             const bool own = currentMenu == "settingsaccount";
+            if(own && localServerEnabled(ctx)) return SlimMenuExit::Continue;
             runtime.vars["profile_back"] = currentMenu;
             runtime.vars["profile_username"] = arg;
             runtime.vars["profile_status"].clear();
@@ -3332,8 +3388,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 bool isMod = false;
                 try { isMod = runtime.accountRoleRequest.get(); }
                 catch (const std::exception& error) { SoundEvents::emit(SoundEvents::Event::Error); SDL_Log("Account role lookup failed: %s", error.what()); }
-                const std::string currentRoleKey = (ctx.levelServerUrl ? *ctx.levelServerUrl : std::string()) + "\n" +
-                    (ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : std::string());
+                const std::string currentRoleKey = (selectedServer(ctx)) + "\n" +
+                    (selectedToken(ctx));
                 if (runtime.pendingAccountRoleKey == currentRoleKey) {
                     runtime.accountRoleKey = currentRoleKey;
                     runtime.vars["__account_is_mod"] = isMod ? "true" : "false";

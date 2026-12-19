@@ -424,3 +424,33 @@ See [Android server host](android/README.md) for rootless Termux hosting with th
 ## Scheduled 3.0.0 rollout (December 21, 2026)
 
 Deploy this server revision before 08:00 Europe/Berlin time (07:00 UTC). A background worker persists the minimum compiled build 500 on/after that time, but only once the public stable manifest confirms the planned release `draft-main-569` (3.0.0 build 500). It retries every 30 seconds if publication is delayed. It leaves an already higher minimum unchanged, audits the change, and records the rollout as applied so that later dashboard changes are respected. Older server revisions must be updated/restarted; a GitHub commit alone cannot change a running server's SQLite database. Normal local/offline gameplay remains available.
+
+
+## Private local guest server (3.0.1+)
+
+Run a separate server on the same PC:
+
+```sh
+python3 server/game_server.py --local-mode --host 127.0.0.1 --port 8080
+```
+
+For phones or other devices on your trusted LAN, replace `127.0.0.1` with the
+host's actual private IPv4 address (for example `192.168.1.50`). Permit TCP
+port 8080 on the private network firewall only. In the Full game go to
+General Settings → Level Server → Edit Local Server Address, then Use Local
+Server (Guest). No public account is sent or required. Browse/Play/Save levels
+from the local catalog and upload verified local levels. Guest uploads are
+append-only, duplicate-content retries are idempotent, and creator voting,
+account management and moderator/server-update actions are unavailable in
+guest mode. Operators can manage the local database with the existing local
+admin dashboard. Return to Public Server to restore the previous public
+connection and account; game update channels are unchanged.
+
+The local server defaults to `server/data/local.sqlite3`, distinct from the
+public database. If running both servers on one machine, use different game
+and dashboard ports (for example `--port 8082 --admin-port 8083`). The existing
+100-level owner limit applies to the shared local guest owner. It accepts loopback and RFC1918 IPv4 addresses only; do not
+forward its port, use a tunnel, or expose it through a public reverse proxy.
+The local guest mode is deliberately not a replacement for the authenticated
+public server. The scheduled public minimum-build promotion does not run in
+local mode.

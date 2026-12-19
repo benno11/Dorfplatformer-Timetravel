@@ -1936,6 +1936,10 @@ std::string PromptSaveBackupPassword(SDL_Window* win, SDL_Renderer* ren, const s
     return RunLocalLevelRenamePrompt(win, ren, "", title, "Password: ", true);
 }
 
+std::string PromptLocalServerAddressForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialAddress, SDL_Texture* background) {
+    CancelNativeTextOverlay(ren);
+    return RunLocalLevelRenamePrompt(win,ren,initialAddress,"Local Server Address","Address: ",false,background);
+}
 std::string PromptLevelSearchForMenu(SDL_Window* win, SDL_Renderer* ren, const std::string& initialQuery, SDL_Texture* background) {
     CancelNativeTextOverlay(ren);
     return RunLocalLevelRenamePrompt(win, ren, initialQuery, "Search Online Levels", "Search: ", false, background);
@@ -2556,8 +2560,9 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
         statusText = "Level server URL is not configured.";
         return false;
     }
-    const std::string authToken = GetLevelServerAuthToken();
-    std::string accountUsernameRaw = GetLevelServerAccountUsername();
+    const bool localGuest=GetLocalServerPreferences().enabled;
+    const std::string authToken = localGuest?std::string{}:GetLevelServerAuthToken();
+    std::string accountUsernameRaw = localGuest?"LocalGuest":GetLevelServerAccountUsername();
     if (accountUsernameRaw.empty() && !authToken.empty()) {
         std::string resolvedUsername;
         if (resolveAccountUsernameFromToken(authToken, resolvedUsername) && !resolvedUsername.empty()) {
@@ -2586,7 +2591,7 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
     const std::string levelName = sanitizeFilePart(level.label);
     const std::string levelId = accountUsername + "-" + levelName;
     const std::string levelApiVersionId = readLevelApiVersionIdFromConfig();
-    const std::string uploadUrl = buildGameLevelUploadUrl(levelServerUrl, levelId);
+    const std::string uploadUrl = localGuest?levelServerUrl+"/api/local/upload":buildGameLevelUploadUrl(levelServerUrl, levelId);
     nlohmann::json payload;
     payload["name"] = level.label;
     payload["level_id"] = levelId;
@@ -2627,7 +2632,7 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
         if (jBody) env->DeleteLocalRef(jBody);
         env->DeleteLocalRef(cls);
         if (code >= 200 && code < 300) {
-            statusText = "Uploaded as " + levelId + ".";
+            statusText = localGuest?"Uploaded to local server.":"Uploaded as " + levelId + ".";
             SDL_Log("NET/UI: upload ok (Java) file=%s id=%s code=%d", level.path.c_str(), levelId.c_str(), (int)code);
             return true;
         }
@@ -2646,7 +2651,7 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
     const std::string authorization = "Authorization: Bearer " + authToken;
-    headers = curl_slist_append(headers, authorization.c_str());
+    if(!authToken.empty()) headers = curl_slist_append(headers, authorization.c_str());
     curl_easy_setopt(curl, CURLOPT_URL, uploadUrl.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
@@ -2680,7 +2685,7 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
         SDL_Log("NET/UI: upload failed file=%s code=%ld curl=%d", level.path.c_str(), code, (int)rc);
         return false;
     }
-    statusText = "Uploaded as " + levelId + ".";
+    statusText = localGuest?"Uploaded to local server.":"Uploaded as " + levelId + ".";
     SDL_Log("NET/UI: upload ok file=%s id=%s", level.path.c_str(), levelId.c_str());
     return true;
 #else

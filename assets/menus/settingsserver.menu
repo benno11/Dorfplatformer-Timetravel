@@ -1,0 +1,17 @@
+cut 8 8
+center
+title "Level Server"
+include settingssidebar
+text "Server mode: ${level_server_mode}"
+when local_server_enabled
+text "Guest access - no sign-in needed."
+button "Use Public Server" local_server_mode public
+otherwise
+button "Use Local Server (Guest)" local_server_mode local
+endwhen
+text "${local_server_address}"
+button "Edit Local Server Address" local_server_address
+text "${local_server_status}"
+text "Use a private IPv4 address and port." wrap
+snap center bottom
+button "Back" menu mainsetting

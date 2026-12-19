@@ -1,5 +1,8 @@
 #include "GameSandbox.h"
 #include "EditionPolicy.h"
+#include "AndroidRetirement.h"
+#include "SavedLevels.h"
+#include <fstream>
 #include "BuildInfo.h"
 #include "AssetPath.h"
 #include "NetworkTransport.h"
@@ -28,6 +31,23 @@ std::mutex g_levelServerMutex;
 std::string g_levelServerUrl;
 std::string g_levelServerAuthToken;
 std::string g_levelServerAccountUsername;
+LocalServer::Preferences g_localServer;
+bool g_localServerLoaded=false;
+// The public URL and its credentials are retained, never copied into local mode.
+std::filesystem::path localServerSettingsPath() {
+    return std::filesystem::u8path(GetAppSaveRootPath())/"local-level-server.txt";
+}
+bool localServerAllowed() { return !Edition::lite && !AndroidRetirement::active(); }
+void loadLocalServerLocked() {
+    if(g_localServerLoaded) return;
+    g_localServerLoaded=true;
+    std::ifstream in(localServerSettingsPath());
+    if(in) g_localServer=LocalServer::read(in);
+}
+bool localServerEnabledLocked() {
+    loadLocalServerLocked();
+    return localServerAllowed() && g_localServer.enabled;
+}
 
 bool isHttpUrl(const std::string& path) {
     if (path.size() < 8) return false;
@@ -41,6 +61,7 @@ bool isHttpUrl(const std::string& path) {
 // Never send the account credential to arbitrary assets, other origins or redirects.
 std::string downloadCredential(const std::string& url) {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
+    if(localServerEnabledLocked()) return {};
     auto base = g_levelServerUrl;
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (base.empty() || !isHttpUrl(base) || url.rfind(base + "/", 0) != 0) return {};
@@ -394,6 +415,37 @@ std::string GetAppSaveRootPath() {
     return base;
 }
 
+LocalServer::Preferences GetLocalServerPreferences() {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
+    loadLocalServerLocked();
+    auto prefs=g_localServer;
+    if(!localServerAllowed()) prefs.enabled=false;
+    return prefs;
+}
+bool SaveLocalServerPreferences(const LocalServer::Preferences& prefs) {
+    if(!localServerAllowed()) return false;
+    const auto url=LocalServer::normalize(prefs.url);
+    if(url.empty()) return false;
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
+    const auto path=localServerSettingsPath();
+    auto temporary=path; temporary+=".tmp";
+    std::error_code ec;
+    if(std::filesystem::is_symlink(std::filesystem::symlink_status(temporary,ec))) return false;
+    {
+        std::ofstream out(temporary,std::ios::trunc);
+        if(!out || !LocalServer::write(out,{prefs.enabled,url})) return false;
+        out.flush();
+        if(!out.good()) return false;
+    }
+    if(!SavedLevels::replaceFile(temporary,path)) {
+        std::filesystem::remove(temporary,ec);
+        return false;
+    }
+    g_localServer={prefs.enabled,url};
+    g_localServerLoaded=true;
+    return true;
+}
+
 void SetLevelServerUrl(const std::string& url) {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
     g_levelServerUrl = url;
@@ -401,7 +453,7 @@ void SetLevelServerUrl(const std::string& url) {
 
 std::string GetLevelServerUrl() {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
-    return g_levelServerUrl;
+    return localServerEnabledLocked()?g_localServer.url:g_levelServerUrl;
 }
 
 void SetLevelServerAuthToken(const std::string& token) {
@@ -411,7 +463,7 @@ void SetLevelServerAuthToken(const std::string& token) {
 
 std::string GetLevelServerAuthToken() {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
-    return g_levelServerAuthToken;
+    return localServerEnabledLocked()?std::string{}:g_levelServerAuthToken;
 }
 
 void SetLevelServerAccountUsername(const std::string& username) {
@@ -421,7 +473,7 @@ void SetLevelServerAccountUsername(const std::string& username) {
 
 std::string GetLevelServerAccountUsername() {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
-    return g_levelServerAccountUsername;
+    return localServerEnabledLocked()?std::string{}:g_levelServerAccountUsername;
 }
 
 

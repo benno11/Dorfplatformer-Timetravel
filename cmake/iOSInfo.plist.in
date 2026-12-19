@@ -70,6 +70,8 @@
   <true/>
   <key>MinimumOSVersion</key>
   <string>${PLATFORMER_IOS_DEPLOYMENT_TARGET}</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Connect to your selected local game level server on your network.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>

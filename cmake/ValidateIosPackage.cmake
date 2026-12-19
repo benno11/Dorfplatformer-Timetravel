@@ -170,6 +170,7 @@ foreach(_plist_fragment IN ITEMS
     "<key>LSRequiresIPhoneOS</key>"
     "<key>LSSupportsOpeningDocumentsInPlace</key>"
     "<key>MinimumOSVersion</key>"
+    "<key>NSLocalNetworkUsageDescription</key>"
     "<key>NSAppTransportSecurity</key>"
     "<key>NSAllowsArbitraryLoads</key>"
     "<key>UILaunchStoryboardName</key>"

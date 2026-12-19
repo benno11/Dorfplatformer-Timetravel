@@ -4,6 +4,10 @@ center
 title "Account"
 include settingssidebar
 text "Status: ${account_status}"
+when local_server_enabled
+text "Local server guest mode does not require an account." wrap
+button "Server Settings" menu settingsserver
+otherwise
 text "${account_action_status}"
 if account_signed_out skip 4
 text "Select a field to type. Enter moves to Password or signs in."
@@ -18,5 +22,6 @@ if account_signed_in skip 1
 button "Log Out" account_logout
 if account_needs_repair skip 1
 button "Repair Login" account_repair
+endwhen
 snap center bottom
 button "Back" menu settingsgeneral

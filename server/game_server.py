@@ -1,5 +1,6 @@
 """Self-hosted Dorfplatformer accounts and levels. Python 3.11+, no dependencies."""
 import argparse
+import ipaddress
 import datetime as dt
 from contextlib import contextmanager
 import hashlib
@@ -145,6 +146,22 @@ def normalize_command(command):
     if not command:
         return []
     return shlex.split(command, posix=(os.name != "nt"))
+
+
+def local_address(host):
+    """Only numeric loopback or RFC1918 addresses are accepted in guest mode."""
+    if host == "localhost":
+        host = "127.0.0.1"
+    try:
+        address = ipaddress.IPv4Address(host)
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+    return any(address in ipaddress.IPv4Network(network) for network in
+               ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+LOCAL_GUEST_ID = "local-guest"
+LOCAL_GUEST_NAME = "LocalGuest"
 
 
 class Store:
@@ -622,8 +639,29 @@ class Store:
             username = user["username"]
         return self.public_profile(username, include_unpublished=True)
 
+    def prepare_local_guest(self):
+        # Internal owner only: no usable password or token is issued.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM users WHERE id=?", (LOCAL_GUEST_ID,)).fetchone():
+                db.execute("INSERT INTO users VALUES(?,?,?,?,?)",
+                           (LOCAL_GUEST_ID, "local-guest@invalid.local", LOCAL_GUEST_NAME,
+                            secrets.token_hex(16), secrets.token_hex(32)))
+
+    def upload_local_guest(self, body, client_version):
+        name, data = body.get("name"), body.get("data")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 160:
+            raise ApiError(400, "Level name must contain 1 to 160 characters.")
+        if not isinstance(data, str) or not data.strip() or len(data.encode()) > MAX_BODY - 4096:
+            raise ApiError(400, "Level data must be nonempty text smaller than 2 MiB.")
+        # Append-only, content-addressed uploads make retries idempotent and
+        # prevent another unauthenticated device from replacing published data.
+        digest = hashlib.sha256(json.dumps([name.strip(), data], ensure_ascii=False).encode()).hexdigest()
+        return self.levels("PUT", "LocalGuest-" + digest, False, False, body, "",
+                           client_version=client_version, local_guest=True)
+
     def levels(self, method, level_id, data_only, shallow, body, token, metadata=False, client_version=None,
-               page=None, page_size=10, difficulty_filter="all", search="", author=""):
+               page=None, page_size=10, difficulty_filter="all", search="", author="", local_guest=False):
         if not isinstance(search, str) or len(search) > 160 or not isinstance(author, str) or (author and not USERNAME.fullmatch(author)):
             raise ApiError(400, "Invalid level search or creator.")
         search = search.strip()
@@ -689,7 +727,12 @@ class Store:
                 return self.level_data(row)
             if not level_id or data_only:
                 raise ApiError(405, "Write a complete level object.")
-            user = self.authenticate(db, token)
+            # Only the dedicated local upload route enables this guest path.
+            if local_guest and method != "PUT":
+                raise ApiError(403, "Guest uploads are append-only.")
+            user = db.execute("SELECT * FROM users WHERE id=?", (LOCAL_GUEST_ID,)).fetchone() if local_guest else self.authenticate(db, token)
+            if not user:
+                raise ApiError(403, "Guest uploads are disabled.")
             # Serialize ownership checks with writes so concurrent uploads cannot claim another user's ID.
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT user_id,data FROM levels WHERE id=?", (level_id,)).fetchone()
@@ -722,6 +765,10 @@ class Store:
             version = numeric_version_id(version)
             if version is None:
                 raise ApiError(400, "API version ID must be a positive integer of at most 32 digits.")
+            if local_guest and existing:
+                link = db.execute("SELECT link_id FROM level_download_links WHERE level_id=?", (level_id,)).fetchone()
+                return {"level_id": level_id, "owner": user["username"], "ok": True,
+                        "download_url": "/downloads/" + link["link_id"]}
             if not existing and db.execute("SELECT count(*) FROM levels WHERE user_id=?", (user["id"],)).fetchone()[0] >= 100:
                 raise ApiError(409, "Account level limit reached (100).")
             db.execute("""INSERT INTO levels VALUES(?,?,?,?,?,?)
@@ -750,9 +797,18 @@ class GameServer(ThreadingHTTPServer):
     daemon_threads = True
     def __init__(self, address, database, public_url="", releases=None,
                  update_manifest_url=DEFAULT_UPDATE_MANIFEST_URL, server_update_command=None,
-                 server_update_cwd=None, handler=None, server_update_timeout=900, maze_tokens=None):
+                 server_update_cwd=None, handler=None, server_update_timeout=900, maze_tokens=None,
+                 local_mode=False):
+        self.local_mode = bool(local_mode)
+        if self.local_mode:
+            if not local_address(address[0]) or public_url or server_update_command or maze_tokens:
+                raise ValueError("Local guest mode requires a private IPv4 bind and no public URL, server update command or maze authentication.")
+            if address[0] == "localhost":
+                address = ("127.0.0.1", address[1])
         self.releases = Path(releases or ROOT / "server/releases").resolve()
         self.store = Store(database)
+        if self.local_mode:
+            self.store.prepare_local_guest()
         self.maze_tokens = maze_tokens
         self.public_url = public_url.rstrip("/")
         self.update_manifest_url = (update_manifest_url or "").strip()
@@ -1000,6 +1056,32 @@ class Handler(BaseHTTPRequestHandler):
         try:
             url = urlsplit(self.path)
             path = url.path
+            if self.server.local_mode:
+                # A local server is for trusted LAN use, not a tunnel or public
+                # reverse proxy. Also reject public browser Host names.
+                host = self.headers.get("Host", "")
+                try:
+                    authority = urlsplit("//" + host)
+                    permitted = (not authority.username and not authority.password and
+                                 not authority.path and not authority.query and not authority.fragment and
+                                 local_address(authority.hostname or ""))
+                except ValueError:
+                    permitted = False
+                if not local_address(self.client_address[0]) or not permitted:
+                    raise ApiError(403, "Local guest mode is restricted to private network addresses.")
+                if path == "/api/local/upload":
+                    if self.command != "PUT":
+                        raise ApiError(405, "Use PUT to upload a guest level.")
+                    if self.headers.get("Authorization", "").strip() not in ("", "Bearer"):
+                        raise ApiError(403, "Do not send account credentials to local guest mode.")
+                    agent = self.headers.get("User-Agent", "")
+                    self.server.store.check_client_version(agent)
+                    self.send(200, self.server.store.upload_local_guest(self.body(), client_build_id(agent)))
+                    return
+                public_read = (path in ("/health", "/api.json", "/api/discover", "/discover", "/discover.js", "/theme.css")
+                               or path.startswith(("/levels", "/downloads/", "/api/profiles/")))
+                if self.command != "GET" or not public_read:
+                    raise ApiError(403, "Local guest mode does not expose account, moderation or update endpoints.")
             # Recovery downloads must be handled before any client-version or
             # account policy so blocked and legacy clients can still update.
             release_name = None
@@ -1035,20 +1117,22 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "GET" and path == "/health":
                 with self.server.store.connect() as db:
                     db.execute("SELECT id FROM users LIMIT 1").fetchone()
-                self.send(200, {"status": "ok", "api_version": 1})
+                self.send(200, {"status": "ok", "api_version": 1, "local_guest": self.server.local_mode})
                 return
             if self.command == "GET" and path == "/api.json":
                 self.send(200, {"name": "Dorfplatformer custom server", "api_version_id": 1,
                                 "level_server_url": self.server.public_url,
-                                "account_manager_url": "/", "auth": "opaque bearer sessions",
-                                "level_reactions": "/levels/<id>/vote",
+                                "account_manager_url": "" if self.server.local_mode else "/",
+                                "auth": "none (local guest)" if self.server.local_mode else "opaque bearer sessions",
+                                "local_guest": self.server.local_mode,
+                                "level_reactions": None if self.server.local_mode else "/levels/<id>/vote",
                                 "level_search": "/levels.json?metadata=true&q=...",
                                 "creator_profiles": "/api/profiles/<username>",
                                 "discovery": "/discover",
                                 "windows_update_manifest_url": self.server.get_updater_config()["manifest_url"] or "/update-manifest.json",
                                 "server_update": {
                                     "endpoint": "/api/server/update",
-                                    "configured": self.server.get_server_update_status()["configured"],
+                                    "configured": False if self.server.local_mode else self.server.get_server_update_status()["configured"],
                                     "requires": "moderator bearer token",
                                 }})
                 return
@@ -1169,7 +1253,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
-    parser.add_argument("--database", default=os.environ.get("DATABASE_PATH", str(ROOT / "server/data/game.sqlite3")))
+    parser.add_argument("--database", default=None)
+    parser.add_argument("--local-mode", action="store_true", help="Private LAN guest server; no account login. Uses a separate local database by default.")
     parser.add_argument("--public-url", default=os.environ.get("PUBLIC_URL", ""))
     parser.add_argument("--releases", default=os.environ.get("RELEASES_PATH", str(ROOT / "server/releases")))
     parser.add_argument("--update-manifest-url",
@@ -1192,6 +1277,17 @@ def main():
                         help="Outstanding maze tokens database, defaults to a file beside the key.")
     parser.add_argument("--maze-public-key", action="store_true", help="Print the maze verification key and exit.")
     args = parser.parse_args()
+    if args.database is None:
+        args.database = str(ROOT / "server/data/local.sqlite3") if args.local_mode else os.environ.get(
+            "DATABASE_PATH", str(ROOT / "server/data/game.sqlite3"))
+    if args.local_mode:
+        if not local_address(args.host):
+            parser.error("--local-mode requires localhost or a private IPv4 bind (not 0.0.0.0).")
+        if args.public_url or args.server_update_command or args.maze_key or args.maze_public_key or args.maze_database:
+            parser.error("--local-mode cannot use public URL, server updates or maze authentication.")
+        if Path(args.database).resolve() == (ROOT / "server/data/game.sqlite3").resolve():
+            parser.error("--local-mode requires a separate database from the default public server.")
+        args.no_maze_auth = True
     if not 1 <= args.server_update_timeout <= 86400:
         parser.error("--server-update-timeout must be from 1 to 86400 seconds")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -1220,14 +1316,15 @@ def main():
             parser.error(f"Could not initialize Project 3D maze auth: {error}")
     server = GameServer((args.host, args.port), args.database, args.public_url, args.releases,
                         args.update_manifest_url, args.server_update_command, args.server_update_cwd,
-                        server_update_timeout=args.server_update_timeout, maze_tokens=maze_tokens)
+                        server_update_timeout=args.server_update_timeout, maze_tokens=maze_tokens, local_mode=args.local_mode)
     logging.info("Game server listening on %s:%s", args.host, server.server_port)
     dashboard = None
     dashboard_thread = None
     rollout_stop = threading.Event()
-    rollout_thread = threading.Thread(target=minimum_500_worker, args=(server.store, rollout_stop),
-                                      name="minimum-build-rollout", daemon=True)
-    rollout_thread.start()
+    if not args.local_mode:
+        rollout_thread = threading.Thread(target=minimum_500_worker, args=(server.store, rollout_stop),
+                                          name="minimum-build-rollout", daemon=True)
+        rollout_thread.start()
     try:
         if not args.no_dashboard:
             # The embedded Windows Python runtime does not add the script directory.

@@ -80,6 +80,8 @@ struct SlimMenuContext {
     SDL_Scancode* keyMoveDown = nullptr;
     SDL_Scancode* keyJump = nullptr;
     SDL_Scancode* keyPause = nullptr;
+    // Worker snapshots retain their captured server even if the UI switches servers.
+    bool capturedServer = false;
     std::string* levelServerUrl = nullptr;
     std::string* accountManagerUrl = nullptr;
     std::string* levelServerAuthToken = nullptr;

@@ -26,6 +26,8 @@ snap center center
 text "${level_detail_status}"
 button "Play" start "${detail_path}"
 when detail_online
+when local_server_enabled
+otherwise
 footer 1
 button "More by Creator" level_creator "${detail_owner}"
 button "Like" vote_online_level "${detail_index}:like"
@@ -33,6 +35,7 @@ footer 2
 button "Creator Profile" creator_profile "${detail_owner}"
 button "Dislike" vote_online_level "${detail_index}:dislike"
 button "Clear Vote" vote_online_level "${detail_index}:clear"
+endwhen
 footer 3
 button "Back" menu "${detail_back}"
 when detail_downloaded

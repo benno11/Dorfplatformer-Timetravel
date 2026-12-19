@@ -194,6 +194,7 @@ make_app() {
 <key>LSRequiresIPhoneOS</key><true/>
 <key>LSSupportsOpeningDocumentsInPlace</key><true/>
 <key>MinimumOSVersion</key><string>${minimum_os}</string>
+<key>NSLocalNetworkUsageDescription</key><string>Connect to your selected local game level server on your network.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 <key>UILaunchStoryboardName</key><string>LaunchScreen</string>
 <key>UIFileSharingEnabled</key><true/>

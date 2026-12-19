@@ -3,6 +3,7 @@ snap center center
 # DF Slim Menu: general settings
 title "General Settings"
 include settingssidebar
+button "Level Server: ${level_server_mode}" menu settingsserver
 button "Account" menu settingsaccount
 button "Extra Settings" menu settingsextras
 button "Controls" menu settingscontrols

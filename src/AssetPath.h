@@ -2,6 +2,10 @@
 
 #include <string>
 #include <future>
+#include "LocalServerSettings.h"
+
+LocalServer::Preferences GetLocalServerPreferences();
+bool SaveLocalServerPreferences(const LocalServer::Preferences& prefs);
 
 std::string ResolveAssetPath(const std::string& path);
 std::string ReadTextFile(const std::string& path);
