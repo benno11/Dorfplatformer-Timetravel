@@ -21,4 +21,12 @@ int main() {
     assert(write(publicMode,{false,loaded.url}));
     const auto publicPrefs=read(publicMode);
     assert(!publicPrefs.enabled && publicPrefs.url==loaded.url);
+    std::stringstream integrated;
+    assert(write(integrated,{true,loaded.url,true,"192.168.1.25:8080"}));
+    const auto host=read(integrated);
+    assert(host.enabled && host.integrated && host.activeUrl()==integratedUrl);
+    assert(host.lanUrl=="http://192.168.1.25:8080");
+    assert(normalizeLan("https://192.168.1.25").empty());
+    std::stringstream old("local\nhttp://192.168.1.25:8080\n");
+    assert(read(old).enabled);
 }

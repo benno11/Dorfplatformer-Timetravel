@@ -75,6 +75,9 @@ jobs:
           /tmp/title_menu_layout_test
           g++ -std=c++17 -Isrc tests/LocalServerSettingsTest.cpp -o /tmp/local_server_settings_test
           /tmp/local_server_settings_test
+          cc -c third_party/monocypher/monocypher.c -o /tmp/integrated_server_crypto.o
+          g++ -std=c++17 -pthread -Isrc -Ithird_party -Ithird_party/monocypher tests/IntegratedLevelServerTest.cpp src/IntegratedLevelServer.cpp /tmp/integrated_server_crypto.o -o /tmp/integrated_server_test
+          python3 tests/integrated_server_http_test.py /tmp/integrated_server_test
           python3 -m unittest discover -s server -p test_local_server.py
           g++ -std=c++17 -Isrc tests/QuickLaunchTest.cpp -o /tmp/quick_launch_test
           /tmp/quick_launch_test

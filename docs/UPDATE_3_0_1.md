@@ -30,3 +30,19 @@ playing, saving and verified uploads without sign-in. Start the server with
 `python3 server/game_server.py --local-mode --host 127.0.0.1 --port 8080`
 (or bind its actual private IPv4 address for other devices). Its database is
 separate and guest writes cannot overwrite or delete published levels.
+
+
+### Integrated server
+
+Select **Use Integrated Server** in General Settings → Level Server. The
+game runs its own durable guest catalog in-process without Python,
+an internet connection, an account, or even a loopback socket. Levels reside in
+`integrated-level-server/levels` under the game save directory, separate from
+the public server and the standalone Python server. Verified uploads and
+browse/play/save work with the same level API. To let other devices connect,
+choose **Share on LAN / Set Host Address** and enter this device's private IPv4
+address and a free TCP port. Switch other devices to Join LAN Server at that
+address. Stop LAN Sharing or select another server to stop the listener.
+On-device access survives a failed LAN bind; on mobile keep the host game
+running in the foreground. The integrated catalog is append-only for guests
+and limited to 100 published levels, just like standalone local guest mode.

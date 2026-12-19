@@ -3,15 +3,27 @@ center
 title "Level Server"
 include settingssidebar
 text "Server mode: ${level_server_mode}"
+when integrated_server_enabled
+text "${integrated_server_status}" wrap
+button "Share on LAN / Set Host Address" local_server_share
+text "Use this device's private IPv4 address and port." wrap
+when integrated_lan_enabled
+button "Stop LAN Sharing" local_server_unshare
+endwhen
+otherwise
+button "Use Integrated Server" local_server_mode integrated
+endwhen
 when local_server_enabled
-text "Guest access - no sign-in needed."
+when integrated_server_enabled
+button "Join Another LAN Server" local_server_mode local
+otherwise
+text "${local_server_address}"
+button "Edit LAN Server Address" local_server_address
+endwhen
 button "Use Public Server" local_server_mode public
 otherwise
-button "Use Local Server (Guest)" local_server_mode local
+button "Join LAN Server" local_server_mode local
 endwhen
-text "${local_server_address}"
-button "Edit Local Server Address" local_server_address
-text "${local_server_status}"
-text "Use a private IPv4 address and port." wrap
+text "${local_server_status}" wrap
 snap center bottom
 button "Back" menu mainsetting

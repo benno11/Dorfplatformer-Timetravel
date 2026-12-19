@@ -454,3 +454,17 @@ forward its port, use a tunnel, or expose it through a public reverse proxy.
 The local guest mode is deliberately not a replacement for the authenticated
 public server. The scheduled public minimum-build promotion does not run in
 local mode.
+
+
+### In-game hosting
+
+3.0.1 also supports a native integrated guest server (General Settings →
+Level Server → Use Integrated Server). No external process, Python interpreter,
+SQLite installation, or login is needed. It stores levels under the game
+save root in `integrated-level-server/levels`. The built-in catalog is
+available on the hosting device even when offline. For optional sharing,
+choose Share on LAN / Set Host Address and enter the hosting device's private
+IPv4 address and TCP port; other game clients choose Join LAN Server. The
+host stays running while the game is open. Switch server modes or Stop LAN
+Sharing to close the listener. Only share on trusted private networks.
+The standalone Python server remains an alternative for an always-on server.

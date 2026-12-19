@@ -5,6 +5,8 @@
 #include <fstream>
 #include "BuildInfo.h"
 #include "AssetPath.h"
+#include "IntegratedLevelServer.h"
+#include <memory>
 #include "NetworkTransport.h"
 #include "Platform.h"
 
@@ -33,6 +35,7 @@ std::string g_levelServerAuthToken;
 std::string g_levelServerAccountUsername;
 LocalServer::Preferences g_localServer;
 bool g_localServerLoaded=false;
+std::shared_ptr<IntegratedLevelServer::Service> g_integratedServer;
 // The public URL and its credentials are retained, never copied into local mode.
 std::filesystem::path localServerSettingsPath() {
     return std::filesystem::u8path(GetAppSaveRootPath())/"local-level-server.txt";
@@ -47,6 +50,26 @@ void loadLocalServerLocked() {
 bool localServerEnabledLocked() {
     loadLocalServerLocked();
     return localServerAllowed() && g_localServer.enabled;
+}
+void syncIntegratedServerLocked() {
+    if(!localServerEnabledLocked()||!g_localServer.integrated) {
+        if(g_integratedServer) g_integratedServer->share("");
+        g_integratedServer.reset();
+        return;
+    }
+    try {
+        if(!g_integratedServer||!g_integratedServer->ready())
+            g_integratedServer=std::make_shared<IntegratedLevelServer::Service>(
+                std::filesystem::u8path(GetAppSaveRootPath())/"integrated-level-server"/"levels");
+        g_integratedServer->share(g_localServer.lanUrl);
+    } catch(...) {
+        g_integratedServer.reset();
+        SDL_Log("Integrated server could not initialize.");
+    }
+}
+std::shared_ptr<IntegratedLevelServer::Service> activeIntegratedServer() {
+    std::lock_guard<std::mutex> lock(g_levelServerMutex);
+    return localServerEnabledLocked()&&g_localServer.integrated?g_integratedServer:nullptr;
 }
 
 bool isHttpUrl(const std::string& path) {
@@ -198,6 +221,16 @@ std::string ResolveAssetPath(const std::string& path) {
 }
 
 static std::string readTextContent(const std::string& path, bool updateManifest) {
+    // All requests to the reserved virtual origin are handled in-process.
+    // Even stale level URLs or a stopped host must never reach external DNS.
+    const std::string virtualOrigin=LocalServer::integratedUrl;
+    if(path==virtualOrigin||path.rfind(virtualOrigin+"/",0)==0) {
+        if(updateManifest)return {};
+        const auto service=activeIntegratedServer();
+        if(!service)return {};
+        const auto response=service->request("GET",path.substr(virtualOrigin.size()),"",PLATFORMER_CLIENT_VERSION_ID);
+        return response.status==200?response.body:std::string{};
+    }
     const std::string resolved = ResolveAssetPath(path);
     if (Edition::lite && isHttpUrl(resolved) && !updateManifest) return {};
     const auto token = updateManifest ? std::string{} : downloadCredential(resolved);
@@ -419,13 +452,15 @@ LocalServer::Preferences GetLocalServerPreferences() {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
     loadLocalServerLocked();
     auto prefs=g_localServer;
-    if(!localServerAllowed()) prefs.enabled=false;
+    if(!localServerAllowed()) {prefs.enabled=false;prefs.integrated=false;}
     return prefs;
 }
 bool SaveLocalServerPreferences(const LocalServer::Preferences& prefs) {
     if(!localServerAllowed()) return false;
     const auto url=LocalServer::normalize(prefs.url);
-    if(url.empty()) return false;
+    const auto lan=LocalServer::normalizeLan(prefs.lanUrl);
+    if(url.empty()||(!prefs.lanUrl.empty()&&lan.empty())) return false;
+    const LocalServer::Preferences normalized{prefs.enabled,url,prefs.enabled&&prefs.integrated,lan};
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
     const auto path=localServerSettingsPath();
     auto temporary=path; temporary+=".tmp";
@@ -433,7 +468,7 @@ bool SaveLocalServerPreferences(const LocalServer::Preferences& prefs) {
     if(std::filesystem::is_symlink(std::filesystem::symlink_status(temporary,ec))) return false;
     {
         std::ofstream out(temporary,std::ios::trunc);
-        if(!out || !LocalServer::write(out,{prefs.enabled,url})) return false;
+        if(!out || !LocalServer::write(out,normalized)) return false;
         out.flush();
         if(!out.good()) return false;
     }
@@ -441,19 +476,37 @@ bool SaveLocalServerPreferences(const LocalServer::Preferences& prefs) {
         std::filesystem::remove(temporary,ec);
         return false;
     }
-    g_localServer={prefs.enabled,url};
+    g_localServer=normalized;
     g_localServerLoaded=true;
+    syncIntegratedServerLocked();
     return true;
 }
 
 void SetLevelServerUrl(const std::string& url) {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
     g_levelServerUrl = url;
+    syncIntegratedServerLocked();
+}
+std::string IntegratedLevelServerStatus() {
+    const auto service=activeIntegratedServer();
+    return service?service->status():"Integrated server unavailable.";
+}
+bool UploadIntegratedLevel(const std::string& payload,std::string& status) {
+    const auto service=activeIntegratedServer();
+    if(!service){status="Integrated server unavailable.";return false;}
+    const auto response=service->request("PUT","/api/local/upload",payload,PLATFORMER_CLIENT_VERSION_ID);
+    if(response.status==200){status="Uploaded to the integrated server.";return true;}
+    status="Integrated upload failed ("+std::to_string(response.status)+").";
+    try{
+        const auto result=nlohmann::json::parse(response.body);
+        status=result.at("error").at("message").get<std::string>();
+    }catch(...){}
+    return false;
 }
 
 std::string GetLevelServerUrl() {
     std::lock_guard<std::mutex> lock(g_levelServerMutex);
-    return localServerEnabledLocked()?g_localServer.url:g_levelServerUrl;
+    return localServerEnabledLocked()?g_localServer.activeUrl():g_levelServerUrl;
 }
 
 void SetLevelServerAuthToken(const std::string& token) {

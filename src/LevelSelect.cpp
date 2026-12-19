@@ -2604,6 +2604,8 @@ bool uploadLocalLevelToServer(const LevelEntry& level, std::string& statusText) 
     payload["data"] = levelData;
     payload["uploaded_at"] = (long long)std::time(nullptr);
     const std::string body = payload.dump();
+    if(levelServerUrl==LocalServer::integratedUrl)
+        return UploadIntegratedLevel(body,statusText);
 
     auto tryAndroidJavaUpload = [&]() -> bool {
 #if defined(__ANDROID__)

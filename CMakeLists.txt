@@ -210,6 +210,7 @@ set(PLATFORMER_GAME_SOURCES
   src/GameProgression.cpp
   src/PlayerController.cpp
   src/AssetPath.cpp
+  src/IntegratedLevelServer.cpp
   src/NetworkTransport.cpp
   src/LevelManager.cpp
   src/GameSupport.cpp
@@ -897,7 +898,7 @@ else()
   target_sources(platformer PRIVATE src/SandboxPointerRuntime.cpp)
 endif()
 if(WIN32)
-  target_link_libraries(platformer PRIVATE crypt32 bcrypt userenv advapi32)
+  target_link_libraries(platformer PRIVATE crypt32 bcrypt userenv advapi32 ws2_32)
   target_compile_definitions(platformer PRIVATE _WIN32_WINNT=0x0A00)
 elseif(APPLE)
   target_link_libraries(platformer PRIVATE "-framework Security" "-framework CoreFoundation")

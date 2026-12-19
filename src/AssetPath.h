@@ -6,6 +6,8 @@
 
 LocalServer::Preferences GetLocalServerPreferences();
 bool SaveLocalServerPreferences(const LocalServer::Preferences& prefs);
+std::string IntegratedLevelServerStatus();
+bool UploadIntegratedLevel(const std::string& payload,std::string& status);
 
 std::string ResolveAssetPath(const std::string& path);
 std::string ReadTextFile(const std::string& path);

@@ -407,7 +407,7 @@ bool localServerEnabled(const SlimMenuContext& ctx) {
 std::string selectedServer(const SlimMenuContext& ctx) {
     if(!ctx.capturedServer) {
         const auto prefs=GetLocalServerPreferences();
-        if(prefs.enabled) return prefs.url;
+        if(prefs.enabled) return prefs.activeUrl();
     }
     return ctx.levelServerUrl?*ctx.levelServerUrl:std::string{};
 }
@@ -420,7 +420,16 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
         return found == runtime.vars.end() ? "Select an information button to copy its value." : found->second;
     }
     if(name=="local_server_enabled") return localServerEnabled(ctx)?"true":"false";
-    if(name=="level_server_mode") return localServerEnabled(ctx)?"Local guest":"Public";
+    if(name=="level_server_mode") {
+        const auto prefs=GetLocalServerPreferences();
+        return prefs.enabled?(prefs.integrated?"Integrated":"LAN guest"):"Public";
+    }
+    if(name=="integrated_server_enabled") {
+        const auto prefs=GetLocalServerPreferences();
+        return prefs.enabled&&prefs.integrated?"true":"false";
+    }
+    if(name=="integrated_lan_enabled") return !GetLocalServerPreferences().lanUrl.empty()?"true":"false";
+    if(name=="integrated_server_status") return IntegratedLevelServerStatus();
     if(name=="local_server_address") return GetLocalServerPreferences().url;
     if (name == "account_email") return runtime.accountForm.display(AccountMenu::Field::Email);
     if (name == "account_password") return runtime.accountForm.display(AccountMenu::Field::Password);
@@ -2409,7 +2418,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
-    if(command=="local_server_mode" || command=="local_server_address") {
+    if(command=="local_server_mode" || command=="local_server_address" || command=="local_server_share" || command=="local_server_unshare") {
         auto prefs=GetLocalServerPreferences();
         if(command=="local_server_address") {
             const auto address=PromptLocalServerAddressForMenu(ctx.win,ctx.ren,prefs.url,ctx.gameTarget);
@@ -2421,10 +2430,26 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
                 return SlimMenuExit::Continue;
             }
             prefs.url=normalized;
-        } else if(arg=="local" || arg=="public") prefs.enabled=arg=="local";
-        else return SlimMenuExit::Continue;
+        } else if(command=="local_server_share") {
+            if(!prefs.enabled||!prefs.integrated)return SlimMenuExit::Continue;
+            const auto address=PromptLocalServerAddressForMenu(ctx.win,ctx.ren,
+                prefs.lanUrl,ctx.gameTarget);
+            if(address.empty())return SlimMenuExit::Continue;
+            const auto normalized=LocalServer::normalizeLan(address);
+            if(normalized.empty()){
+                runtime.vars["local_server_status"]="Enter this device's private IPv4 address and port (HTTP).";
+                runtime.vars["__reload_menu"]="1";
+                return SlimMenuExit::Continue;
+            }
+            prefs.lanUrl=normalized;
+        } else if(command=="local_server_unshare") {
+            prefs.lanUrl.clear();
+        } else if(arg=="local" || arg=="public" || arg=="integrated") {
+            prefs.enabled=arg!="public";
+            prefs.integrated=arg=="integrated";
+        } else return SlimMenuExit::Continue;
         if(SaveLocalServerPreferences(prefs)) {
-            runtime.vars["local_server_status"]=prefs.enabled?"Local guest mode saved.":"Public server restored.";
+            runtime.vars["local_server_status"]=prefs.enabled?(prefs.integrated?"Integrated mode saved.":"LAN guest mode saved."):"Public server restored.";
             runtime.vars["online_level_query"].clear();
             runtime.vars["online_level_author"].clear();
             runtime.vars["online_level_filter"]="all";
