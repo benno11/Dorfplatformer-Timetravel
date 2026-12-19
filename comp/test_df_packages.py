@@ -158,6 +158,32 @@ class PackagesTest(unittest.TestCase):
         self.assertEqual((final / "assets/music/theme.ogg").read_bytes(), b"same music")
         self.assertFalse(any("music-" in name for name, *_ in self.calls))
 
+    def test_misnumbered_build_can_migrate_to_500(self):
+        old = self.root / "versions/568"
+        self.old.rename(old)
+        config = old / "assets/config.json"
+        config.write_text(json.dumps({"version":"3.0.0", "version_id":568, "update_edition":"full"}))
+        (self.root / "current_version.txt").write_text("568\n")
+        (self.new / "assets/config.json").write_text(json.dumps({"version":"3.0.0", "version_id":500, "update_edition":"full"}))
+        self.out = self.base / "corrected"
+        p.create(self.new, self.out, "linux-x64", "full")
+        manifest = json.loads((self.out / p.INDEX).read_bytes())
+        final = p.install(manifest, "https://example.test/", self.root, open_request=self.transport)
+        self.assertEqual(final.name, "500")
+        self.assertEqual((self.root / "current_version.txt").read_text().strip(), "500")
+        self.assertTrue(old.is_dir())
+
+    def test_correction_is_narrowly_scoped(self):
+        for build in (567, 568):
+            self.assertTrue(p.is_build_id_correction({"version":"3.0.0", "version_id":build}, "3.0.0", 500))
+        for config, version, build in [
+            ({"version":"3.0.0", "version_id":569}, "3.0.0", 500),
+            ({"version":"3.1.0", "version_id":568}, "3.0.0", 500),
+            ({"version":"3.0.0", "version_id":568}, "2.3.2", 500),
+            ({"version":"3.0.0", "version_id":568}, "3.0.0", 499),
+        ]:
+            self.assertFalse(p.is_build_id_correction(config, version, build))
+
     def test_pre_30_no_index(self):
         config = self.new / "assets/config.json"
         config.write_text(json.dumps({"version":"2.3.2", "version_id": 450}))

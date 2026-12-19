@@ -26,6 +26,48 @@ class ChannelsTest(unittest.TestCase):
             self.assertEqual(manifest['version_id'], 499)
             self.assertEqual(manifest['workflow_run_number'], 506)
 
+    def test_nightly_accepts_corrected_lower_build_id(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / 'device.ipa'
+            package.write_bytes(b'ipa')
+            previous = {'version': '3.0.0', 'version_id': 568, 'workflow_run_number': 568}
+            with patch.dict(c.os.environ, GITHUB_RUN_NUMBER='571', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA='commit'), \
+                 patch.object(c, 'read_build_config', return_value={'version':'3.0.0', 'version_id':500}), \
+                 patch.object(c, 'release'), patch.object(c, 'gh'), \
+                 patch.object(c, 'read_manifest', return_value=previous), \
+                 patch.object(c, 'upload_manifest') as upload:
+                c.publish('ios-arm64', 'full', package)
+            self.assertEqual(upload.call_count, 2)
+            tag, manifest = upload.call_args.args
+            self.assertEqual(tag, 'nightly-ios-arm64-full')
+            self.assertEqual(manifest['version_id'], 500)
+            self.assertEqual(manifest['workflow_run_number'], 571)
+
+    def test_workflow_attempt_order_and_legacy_urls(self):
+        manifest = {'version_id':500, 'installer_urls':{'linux':{'x64':
+                    'https://github.com/benno11/Dorfplatformer-Timetravel/releases/download/build-570-3-linux-x64-full/game.zip'}}}
+        self.assertEqual(c.workflow_order(manifest), (570, 3))
+        self.assertLess(c.workflow_order({'version_id':568, 'workflow_run_number':568}),
+                        c.workflow_order(manifest))
+        self.assertGreater(c.workflow_order({'version_id':500, 'workflow_run_number':571, 'workflow_run_attempt':2}),
+                           c.workflow_order({'version_id':568, 'workflow_run_number':571, 'workflow_run_attempt':1}))
+
+    def test_prerelease_uses_workflow_order_not_biggest_build_id(self):
+        import json
+        old = 'build-568-1-linux-x64-full'
+        corrected = 'build-571-1-linux-x64-full'
+        releases = [dict(tag_name=tag, draft=False, assets=[{'name':'update-manifest.json'}]) for tag in (old, corrected)]
+        manifests = {
+            old: dict(version_id=568, workflow_run_number=568, built_at='2026-12-19T13:00:00+00:00', commit='old'),
+            corrected: dict(version_id=500, workflow_run_number=571, built_at='2026-12-20T13:00:00+00:00', commit='corrected')
+        }
+        with patch.object(c, 'gh', return_value=json.dumps([releases])), \
+             patch.object(c, 'read_manifest', side_effect=lambda tag: manifests[tag]), \
+             patch.object(c, 'release'), patch.object(c, 'upload_manifest') as upload:
+            c.promote(dt.datetime(2026, 12, 22, tzinfo=c.UTC))
+        self.assertEqual(upload.call_args.args[1]['version_id'], 500)
+
     def test_weekly_anchor(self):
         self.assertIsNone(c.boundary(c.ANCHOR - dt.timedelta(seconds=1)))
         for days, expected in [(0, 0), (6, 0), (7, 7), (13, 7), (14, 14)]:

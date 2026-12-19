@@ -77,6 +77,27 @@ def package_map(target, edition, packages):
     return result
 
 
+def workflow_order(manifest, tag=""):
+    """Build IDs are release labels, not chronological workflow counters.
+
+    Recover ordering from immutable asset tags for legacy manifests that lack
+    workflow metadata. Never use a manually overridden version_id to rank
+    modern builds.
+    """
+    if not tag:
+        for architectures in manifest.get("installer_urls", {}).values():
+            if isinstance(architectures, dict):
+                for url in architectures.values():
+                    match = re.search(r"/releases/download/(build-\d+-\d+-[^/]+)/", str(url))
+                    if match:
+                        tag = match[1]
+                        break
+    match = re.match(r"^build-(\d+)-(\d+)-", tag)
+    run = int(manifest.get("workflow_run_number", match[1] if match else manifest.get("version_id", -1)))
+    attempt = int(manifest.get("workflow_run_attempt", match[2] if match else 1))
+    return run, attempt
+
+
 def read_build_config():
     return json.loads(Path('assets/config.json').read_text())
 
@@ -94,6 +115,7 @@ def publish(target, edition, packages, package_dir=None):
     config = read_build_config()
     build_id = int(config['version_id'])
     manifest = {'version': config['version'], 'version_id': build_id, 'workflow_run_number': int(run),
+                'workflow_run_attempt': int(os.environ.get('GITHUB_RUN_ATTEMPT', '1')),
                 'sandbox_version': Path('src/SandboxVersion.h').read_text().split('version[] = "')[1].split('"')[0], 'commit': commit,
                 'built_at': dt.datetime.now(UTC).isoformat(), 'target': target, 'edition': edition,
                 'installer_urls': {os_name: {architecture: f'https://github.com/{REPO}/releases/download/{tag}/{package.name}'
@@ -118,9 +140,10 @@ def publish(target, edition, packages, package_dir=None):
         previous = read_manifest(channel)
     except (subprocess.CalledProcessError, StopIteration):
         previous = {}
-    if (int(previous.get('workflow_run_number', previous.get('version_id', -1))) <= int(run)
-            and ('workflow_run_number' not in previous or int(previous['version_id']) <= build_id)):
+    if workflow_order(previous) <= workflow_order(manifest):
         upload_manifest(channel, manifest)
+    else:
+        print(f'Keeping newer workflow pin for {channel}: {workflow_order(previous)}')
 
 
 def promote(now):
@@ -148,13 +171,13 @@ def promote(now):
             else:
                 candidates = [r for r in releases if r['tag_name'].startswith('build-') and
                               r['tag_name'].endswith('-' + key)]
-                manifests = [read_manifest(r['tag_name']) for r in candidates
+                manifests = [(r['tag_name'], read_manifest(r['tag_name'])) for r in candidates
                              if any(a['name'] == 'update-manifest.json' for a in r['assets'])]
-                manifests = [m for m in manifests if dt.datetime.fromisoformat(m['built_at']) <= cutoff]
+                manifests = [(tag, m) for tag, m in manifests if dt.datetime.fromisoformat(m['built_at']) <= cutoff]
                 if not manifests:
                     print(f'No successful build at {cutoff.isoformat()} for {key}; keeping previous pin.')
                     continue
-                manifest = max(manifests, key=lambda m: int(m['version_id']))
+                tag, manifest = max(manifests, key=lambda item: workflow_order(item[1], item[0]))
                 manifest = {**manifest, 'snapshot_date': str(cutoff.date())}
                 release(snapshot, manifest['commit'])
                 upload_manifest(snapshot, manifest)

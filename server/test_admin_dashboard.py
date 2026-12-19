@@ -136,11 +136,17 @@ class AdminTests(unittest.TestCase):
         store = Store(path)
         with store.connect() as db:
             self.assertEqual(db.execute("SELECT minimum_build FROM client_version_policy").fetchone()[0], 239)
-        for ua in ("DF-New/2.3.1 (build/27)", "DF-New/4.0.0 (build/238)", "DF-New/1.0"):
+        for ua in ("DF-New/2.3.1 (build/27)", "DF-New/4.0.0 (build/238)"):
             with self.assertRaises(ApiError) as result:
                 store.check_client_version(ua)
             self.assertEqual(result.exception.status, 426)
             self.assertIn("239", result.exception.message)
+        # Legacy clients are individually blacklisted, so their explicit block
+        # takes precedence over the generic minimum, as the server documents.
+        with self.assertRaises(ApiError) as legacy:
+            store.check_client_version("DF-New/1.0")
+        self.assertEqual(legacy.exception.status, 426)
+        self.assertEqual(legacy.exception.code, "client_version_blacklisted")
         for ua in ("DF-New/4.0.0 (build/239)", "DF-New/4.1.0 Alpha 1 (build/240)", "Mozilla/5.0"):
             store.check_client_version(ua)
         with store.connect() as db:

@@ -476,6 +476,17 @@ def current_build(root):
     return root / "versions" / build
 
 
+def is_build_id_correction(config, version, build_id):
+    """Only these two published 3.0.0 CI builds were misnumbered.
+
+    Keep the usual downgrade protection for all other versions and IDs.
+    The target package still goes through official URL and SHA-256 verification.
+    """
+    return (str(config.get("version")) == "3.0.0" and
+            str(config.get("version_id")) in ("567", "568") and
+            str(version) == "3.0.0" and str(build_id) == "500")
+
+
 def install(index, base, root, source=None, progress=print, open_request=request):
     root = root.resolve()
     versions = root / "versions"
@@ -492,7 +503,9 @@ def install(index, base, root, source=None, progress=print, open_request=request
         if config.get("update_edition", index["edition"]) != index["edition"]:
             raise ValueError("Cannot update a different edition")
         if int(config["version_id"]) > int(new_id):
-            raise ValueError("Refusing to downgrade the installed build")
+            if not is_build_id_correction(config, index["version"], new_id):
+                raise ValueError("Refusing to downgrade the installed build")
+            progress("Correcting the previously misnumbered 3.0.0 build to build 500.")
     lock = acquire_lock(root)
     stage = None
     try:

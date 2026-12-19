@@ -310,7 +310,9 @@ class Launcher(tk.Tk):
                 elif action == "install":
                     current = packages.current_build(root)
                     if current and int(current.name) > int(build):
-                        raise ValueError("Selected channel is older than the installed build")
+                        config = json.loads((current / "assets/config.json").read_text(encoding="utf-8-sig"))
+                        if not packages.is_build_id_correction(config, version, build):
+                            raise ValueError("Selected channel is older than the installed build")
                     if current and current.name == build:
                         progress("Already on this build.")
                     else:

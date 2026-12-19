@@ -74,6 +74,6 @@ The Build Game workflow stamps the same numeric `version_id` into every platform
 2. An exact version-name entry in `assets/config.json` under `build_id_overrides`.
 3. The workflow run number supplied to `comp/set-build-id.py`.
 
-`3.0.0 RC1` defaults to build ID **498**; the checked-in config also uses 498 for local builds. Valid IDs are integers from 1 through 2100000000. For a subsequent release, configure a higher build ID if the workflow run number has not yet exceeded 498, so platform upgrades and update manifests remain monotonic.
+`3.0.0 RC1` defaults to build ID **498**, RC2 to **499**, and final `3.0.0` to **500**. Valid IDs are integers from 1 through 2100000000. Workflow run numbers and release tag names are independent of game build IDs. Nightly pins and new weekly snapshots use workflow run/attempt order, not the greatest numerical game build ID. The desktop package updater permits the specific misnumbered 3.0.0 builds 567 and 568 to migrate to corrected build 500; other downgrades are still blocked.
 
 Local example: `BUILD_ID_OVERRIDE=499 python3 comp/set-build-id.py 19`.
