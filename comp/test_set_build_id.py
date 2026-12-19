@@ -9,7 +9,7 @@ import unittest
 
 
 class BuildIdTest(unittest.TestCase):
-    def run_stamp(self, version="3.0.0 RC1", override="", run_number="19", branch="main", lite="OFF"):
+    def run_stamp(self, version="3.0.0 RC1", override="", run_number="19", branch="main", lite="OFF", timestamp="1797670800", timestamp_mode=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "comp").mkdir()
@@ -18,8 +18,10 @@ class BuildIdTest(unittest.TestCase):
             shutil.copyfile(Path(__file__).with_name(script.name), script)
             config = root / "assets" / "config.json"
             original = {"version": version, "version_id": 29, "build_id_overrides": {"3.0.0 RC1": 498, "3.0.0 RC2": 499, "3.0.0": 500}, "update_channel": "stable"}
+            if timestamp_mode:
+                original["build_id_mode"] = "utc_timestamp"
             config.write_text(json.dumps(original), encoding="utf-8")
-            env = dict(os.environ, BUILD_ID_OVERRIDE=override, GITHUB_REF_NAME=branch, PLATFORMER_LITE_EDITION=lite)
+            env = dict(os.environ, BUILD_ID_OVERRIDE=override, GITHUB_REF_NAME=branch, PLATFORMER_LITE_EDITION=lite, BUILD_TIMESTAMP=timestamp)
             result = subprocess.run([sys.executable, str(script), run_number], env=env, capture_output=True, text=True)
             return result, json.loads(config.read_text(encoding="utf-8")), original
 
@@ -55,6 +57,23 @@ class BuildIdTest(unittest.TestCase):
         result, config, _ = self.run_stamp(version="3.0.0 RC3", run_number="499")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config["version_id"], 499)
+
+    def test_timestamp_build_is_shared_across_editions(self):
+        for lite in ("ON", "OFF"):
+            result, config, _ = self.run_stamp(version="3.0.1", timestamp_mode=True, lite=lite)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(config["version_id"], 1797670800)
+            self.assertTrue(config["build_timestamp"].endswith("Z"))
+
+    def test_timestamp_build_rejects_mismatched_override(self):
+        result, config, original = self.run_stamp(version="3.0.1", timestamp_mode=True, override="500")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(config, original)
+
+    def test_invalid_timestamp_is_rejected(self):
+        result, config, original = self.run_stamp(version="3.0.1", timestamp_mode=True, timestamp="2100000001")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(config, original)
 
     def test_invalid_override_does_not_modify_config(self):
         for value in ("0", "-1", "bad", "2100000001"):

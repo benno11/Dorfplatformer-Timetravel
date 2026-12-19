@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       build_id_override:
-        description: "Optional numeric build ID; overrides the version-specific default and workflow run number"
+        description: "Legacy numeric build override (timestamp-mode releases must use their shared build timestamp)"
         required: false
         type: string
 
@@ -34,7 +34,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     outputs:
+      build_timestamp: ${{ steps.build_clock.outputs.timestamp }}
       release_enabled: ${{ steps.release.outputs.release_enabled }}
       release_tag: ${{ steps.release.outputs.release_tag }}
       release_name: ${{ steps.release_name.outputs.value }}
@@ -63,12 +65,30 @@ jobs:
           g++ -std=c++17 -Isrc -Ithird_party tests/GameProgressionTest.cpp src/GameProgression.cpp -o /tmp/game_progression_test
           /tmp/game_progression_test
 
-      - name: Test build ID selection
+      - name: Test title layout, staged updates and build ID selection
         shell: bash
-        run: python3 -m unittest discover -s comp -p test_set_build_id.py
+        run: |
+          python3 -m unittest discover -s comp -p test_set_build_id.py
+          python3 -m unittest discover -s comp -p test_manual_update_channels.py
+          python3 -m unittest discover -s comp -p test_staged_rollout.py
+          g++ -std=c++17 -Isrc tests/TitleMenuLayoutTest.cpp -o /tmp/title_menu_layout_test
+          /tmp/title_menu_layout_test
+          g++ -std=c++17 -Isrc -Ithird_party tests/UpdateManifestTest.cpp -o /tmp/update_manifest_test
+          /tmp/update_manifest_test
 
+      - name: Resolve shared UTC build timestamp
+        id: build_clock
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          test -n "$created"
+          echo "timestamp=$(date -u -d "$created" +%s)" >> "$GITHUB_OUTPUT"
       - name: Set effective build ID
         shell: bash
+        env:
+          BUILD_TIMESTAMP: ${{ steps.build_clock.outputs.timestamp }}
         run: python3 comp/set-build-id.py "$GITHUB_RUN_NUMBER"
 
 
@@ -175,6 +195,8 @@ jobs:
 
       - name: Set effective build ID
         shell: bash
+        env:
+          BUILD_TIMESTAMP: ${{ needs.prepare_release.outputs.build_timestamp }}
         run: python3 comp/set-build-id.py "$GITHUB_RUN_NUMBER"
 
       - name: Restore build scripts to build/
@@ -489,6 +511,8 @@ jobs:
 
       - name: Set effective build ID
         shell: bash
+        env:
+          BUILD_TIMESTAMP: ${{ needs.prepare_release.outputs.build_timestamp }}
         run: python3 comp/set-build-id.py "$GITHUB_RUN_NUMBER"
 
       - name: Restore build scripts to build/
@@ -708,6 +732,8 @@ jobs:
 
       - name: Set effective build ID
         shell: bash
+        env:
+          BUILD_TIMESTAMP: ${{ needs.prepare_release.outputs.build_timestamp }}
         run: python3 comp/set-build-id.py "$GITHUB_RUN_NUMBER"
 
       - name: Restore build scripts to build/

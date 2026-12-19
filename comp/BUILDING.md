@@ -68,7 +68,7 @@ rebuilding both editions and checking their ELF runtime requirements.
 
 ## Build ID overrides
 
-The Build Game workflow stamps the same numeric `version_id` into every platform and edition before compiling or packaging. Precedence is:
+The Build Game workflow stamps the same numeric `version_id` into every platform and edition before compiling or packaging. Timestamp-mode versions (3.0.1+) always use their shared UTC workflow creation timestamp in Unix epoch seconds (`BUILD_TIMESTAMP`); a different manual override is rejected. Locally the stamping script defaults to the current UTC time. For older versions, precedence is:
 
 1. Optional `build_id_override` input when manually running Build Game (or the `BUILD_ID_OVERRIDE` environment variable when running the stamping script locally).
 2. An exact version-name entry in `assets/config.json` under `build_id_overrides`.

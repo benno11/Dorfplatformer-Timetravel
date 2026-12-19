@@ -96,3 +96,7 @@ reference source cannot be read, or the deletion plan changes. Only release
 objects and their assets are removed; Git tags, branches, Actions artifacts and
 workflow history are not deleted. Links outside the known reference sources
 are not tracked, so review the preview before applying.
+
+## Staged stable rollout (3.0.1+)
+
+The **Update stable** workflow defaults to a 5% candidate. Candidate metadata is nested under `channels.stable.rollout` in the stable API document. The established public stable build and its platform pins stay unchanged until a 100% promotion. Increase the percentage for the same source, or set it to 0 to withdraw the offer. Updated clients persist an anonymous per-edition bucket, so repeated checks do not reshuffle users. The SideStore stable feed and older clients ignore this new metadata; they receive the ordinary stable build at 100%. See [3.0.1 development](docs/UPDATE_3_0_1.md).

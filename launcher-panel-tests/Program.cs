@@ -116,6 +116,19 @@ try
     using var corruptClient = new HttpClient(new InstallerFixture(new byte[payload.Length]));
     try { await LauncherUpdates.DownloadVerifiedAsync(launcherUpdate!, Path.Combine(temp, "corrupt.exe"), client: corruptClient); throw new Exception("Corrupt launcher installer accepted"); }
     catch (InvalidDataException) { }
+    using var rolloutDocument = System.Text.Json.JsonDocument.Parse("""
+    {"version":"3.0.0","version_id":500,"channels":{"stable":{"rollout":{
+      "schema":1,"percentage":5,"source_release":"draft-main-570","candidates":{"full":{
+      "version":"3.0.1","version_id":1797701292,"channel":"stable","edition":"full","source_release":"draft-main-570",
+      "installer_urls":{"windows":{"x64":"https://github.com/benno11/Dorfplatformer-Timetravel/releases/download/draft-main-570/platformer-x64-windows-installer.exe"}}
+    }}}}}}
+    """);
+    var rolloutRoot=rolloutDocument.RootElement;
+    Check(GamePackages.StagedCandidate(rolloutRoot, Edition.Full, "x64", 0)?.Id == "1797701292", "First rollout cohort");
+    Check(GamePackages.StagedCandidate(rolloutRoot, Edition.Full, "x64", 499)?.Id == "1797701292", "Last 5% cohort");
+    Check(GamePackages.StagedCandidate(rolloutRoot, Edition.Full, "x64", 500) == null, "Excluded rollout cohort");
+    Check(GamePackages.StagedCandidate(rolloutRoot, Edition.Lite, "x64", 0) == null, "Missing candidate edition");
+    Check(GamePackages.StagedCandidate(rolloutRoot, Edition.Full, "x86", 0) == null, "Missing candidate architecture");
     Console.WriteLine("Launcher panel storage, channel validation and self-update checks passed.");
 }
 finally { Directory.Delete(temp, true); }

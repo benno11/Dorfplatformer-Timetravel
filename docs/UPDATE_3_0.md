@@ -1,5 +1,7 @@
 # Update 3.0: changes since 2.3.2
 
+**Development status: complete.** The final 3.0.0 build 500 is frozen for the scheduled stable release on 2026-12-21 at 06:00 CET, with minimum online build 500 at 08:00 CET after verification. Main development continues in [3.0.1](UPDATE_3_0_1.md).
+
 Baseline: 2.3.2 build 239 (6afe6e419dc1c1070c6bac4258f922cd00cd4dd4). Comparison head: 0813567cdbef398ebb67f6a0b39d7c1449267e00. This is a user-facing summary followed by the complete 276 commit subjects, not a guarantee that every intermediate experiment remains enabled. Some subjects are abbreviated or represent reverted work.
 
 ## WELCOME TO UPDATE 3.0

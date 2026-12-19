@@ -32,7 +32,24 @@ def resolve_build_id(config, release_number, release):
     """Use the actual published device build, not the release tag number."""
     asset = next((a for a in release['assets'] if a['name'] == 'platformer-ios-device.ipa'), None)
     if asset is None:
-        # Without iOS, use the same checked-in override as the build script.
+        # A timestamp-stamped draft must use the actual packaged identity,
+        # not the checked-in source ID or workflow run number.
+        if config.get('build_id_mode') == 'utc_timestamp':
+            indexes = [a for a in release['assets'] if re.fullmatch(r'df-package-index-(windows-x(?:64|86)|linux-x64)-(full|lite)\.json', a['name'])]
+            if not indexes:
+                raise ValueError('Timestamp build has no verifiable package identity')
+            ids = set()
+            with tempfile.TemporaryDirectory() as directory:
+                for index in indexes:
+                    gh('release', 'download', release['tag_name'], '--repo', REPO,
+                       '--pattern', index['name'], '--dir', directory)
+                    body = (Path(directory) / index['name']).read_bytes()
+                    if len(body) != index['size'] or 'sha256:' + hashlib.sha256(body).hexdigest() != index.get('digest'):
+                        raise ValueError('Package index digest mismatch')
+                    ids.add(validated_build_id(json.loads(body)['version_id']))
+            if len(ids) != 1:
+                raise ValueError('Package identities differ between editions/platforms')
+            return ids.pop()
         return validated_build_id(config.get('build_id_overrides', {}).get(config.get('version'), release_number))
     with tempfile.TemporaryDirectory() as directory:
         gh('release', 'download', release['tag_name'], '--repo', REPO,
@@ -77,11 +94,52 @@ def stable_document(document, config, sandbox_version, build, packages, source):
     return document
 
 
-def update_stable_api(config, sandbox_version, build, packages, source):
+def rollout_document(document, config, sandbox_version, build, packages, source, percentage):
+    """Expose a candidate only to rollout-aware clients; leave every stable pin intact."""
+    if type(percentage) is not int or not 0 <= percentage < 100:
+        raise ValueError('Rollout percentage must be between 0 and 99')
+    stable = document.get('channels', {}).get('stable')
+    if not isinstance(stable, dict) or validated_build_id(document.get('version_id')) < 500:
+        raise ValueError('Publish stable 3.0.0 build 500 before starting a rollout')
+    public_version = document.get('version', '')
+    if (not re.fullmatch(r'\d+\.\d+\.\d+', public_version) or
+            tuple(map(int, public_version.split('.'))) < (3, 0, 0) or
+            public_version == '3.0.0' and validated_build_id(document['version_id']) != 500 or
+            stable.get('version') != public_version or
+            validated_build_id(stable.get('version_id')) != validated_build_id(document['version_id'])):
+        raise ValueError('Public stable metadata is inconsistent; verify the 3.0.0 release first')
+    current = stable.get('rollout')
+    if percentage == 0:
+        if current and current.get('source_release') != source:
+            raise ValueError('Cannot cancel a different active rollout')
+        stable.pop('rollout', None)
+        return document
+    if build <= validated_build_id(document['version_id']):
+        raise ValueError('Rollout candidate must be newer than public stable')
+    if current and current.get('source_release') != source:
+        raise ValueError('Cancel the active rollout before selecting a different build')
+    candidates = {}
+    for (_, edition), platforms in packages.items():
+        candidate = candidates.setdefault(edition, dict(version=config['version'], version_id=build,
+            sandbox_version=sandbox_version, channel='stable', edition=edition,
+            source_release=source, source_release_url=f'https://github.com/{REPO}/releases/tag/{source}',
+            installer_urls={}, notes=f'Stable staged rollout: {source}.'))
+        for platform, architectures in platforms.items():
+            candidate['installer_urls'].setdefault(platform, {}).update(architectures)
+    if 'full' not in candidates:
+        raise ValueError('A staged rollout requires a full-edition candidate')
+    stable['rollout'] = dict(schema=1, percentage=percentage, source_release=source, candidates=candidates)
+    return document
+
+
+def update_stable_api(config, sandbox_version, build, packages, source, percentage=100):
     endpoint = 'repos/Benno111/Dorfplatformer-API/contents/update-manifest.json'
     current = json.loads(gh('api', endpoint))
     document = json.loads(base64.b64decode(current['content']))
-    document = stable_document(document, config, sandbox_version, build, packages, source)
+    if percentage == 100:
+        document = stable_document(document, config, sandbox_version, build, packages, source)
+    else:
+        document = rollout_document(document, config, sandbox_version, build, packages, source, percentage)
     payload = {'message': f'Update stable to {source}', 'sha': current['sha'],
                'content': base64.b64encode((json.dumps(document, indent=2)+'\n').encode()).decode()}
     with tempfile.TemporaryDirectory() as directory:
@@ -138,6 +196,17 @@ def main():
     print(f'Selected {source}: package build ID {build_id}')
     deferred = os.environ.get('DEFER_STABLE_API') == '1'
     api_only = os.environ.get('STABLE_API_ONLY') == '1'
+    percentage = int(os.environ.get('STABLE_ROLLOUT_PERCENT', '100' if config['version'] == '3.0.0' else '5'))
+    if channel == 'stable' and not 0 <= percentage <= 100:
+        raise ValueError('Stable rollout percentage must be 0..100')
+    if channel == 'stable' and (deferred or api_only) and percentage != 100:
+        raise ValueError('Scheduled/API-only stable pinning requires 100%')
+    if channel == 'stable' and percentage < 100:
+        if not config.get('build_id_mode') == 'utc_timestamp':
+            raise ValueError('Staged rollout is supported from 3.0.1; publish 3.0.0 at 100%')
+        update_stable_api(config, sandbox_version, build_id, packages, source, percentage)
+        print(f'Stable rollout set to {percentage}%; existing stable pins unchanged')
+        return
     if api_only and (channel != 'stable' or deferred):
         raise ValueError('API-only publication requires the stable channel')
     if channel == 'stable':

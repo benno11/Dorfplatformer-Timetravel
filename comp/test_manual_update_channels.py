@@ -28,6 +28,33 @@ class ManualChannelTests(unittest.TestCase):
                          f'https://github.com/{module.REPO}/releases/download/stable-windows-x64-lite/update-manifest.json')
         self.assertEqual(result['version_id'], 500)
 
+    def test_rollout_leaves_stable_and_other_channels_intact(self):
+        packages = {('linux-x64', 'full'): {'linux': {'x64': 'old.zip'}}}
+        stable = module.stable_document({'channels': {'nightly': {'status': 'available'}}},
+            {'version': '3.0.0'}, '2', 500, packages, 'draft-main-569')
+        new_packages = {('linux-x64', 'full'): {'linux': {'x64': 'new.zip'}},
+                        ('windows-x86', 'lite'): {'windows': {'x86': 'new-lite.exe'}}}
+        for percent in (5, 25, 99):
+            staged = module.rollout_document(stable, {'version': '3.0.1'}, '2', 1797701292,
+                new_packages, 'draft-main-570', percent)
+            self.assertEqual(staged['version_id'], 500)
+            self.assertEqual(staged['installer_urls']['linux']['x64'], 'old.zip')
+            self.assertEqual(staged['channels']['nightly'], {'status': 'available'})
+            rollout = staged['channels']['stable']['rollout']
+            self.assertEqual(rollout['percentage'], percent)
+            self.assertEqual(rollout['candidates']['lite']['installer_urls']['windows']['x86'], 'new-lite.exe')
+        with self.assertRaises(ValueError):
+            module.rollout_document(stable, {'version': '3.0.1'}, '2', 1797701292,
+                new_packages, 'draft-main-571', 5)
+        module.rollout_document(stable, {'version': '3.0.1'}, '2', 1797701292,
+            new_packages, 'draft-main-570', 0)
+        self.assertNotIn('rollout', stable['channels']['stable'])
+        module.rollout_document(stable, {'version': '3.0.1'}, '2', 1797701292,
+            new_packages, 'draft-main-570', 5)
+        promoted = module.stable_document(stable, {'version': '3.0.1'}, '2', 1797701292, new_packages, 'draft-main-570')
+        self.assertEqual(promoted['version_id'], 1797701292)
+        self.assertNotIn('rollout', promoted['channels']['stable'])
+
     def test_no_stale_legacy_installer_for_mobile_only_release(self):
         result = module.stable_document({'installer_url': 'old'}, {'version': '3'}, '2', 500,
                     {('ios-arm64', 'full'): {'ios': {'arm64': 'game.ipa'}}}, 'draft-main-500')

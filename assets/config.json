@@ -1,6 +1,6 @@
 {
-  "version": "3.0.0",
-  "version_id": 500,
+  "version": "3.0.1",
+  "version_id": 1797701292,
   "build_id_overrides": {
     "3.0.0 RC1": 498,
     "3.0.0 RC2": 499,
@@ -36,5 +36,7 @@
   "account_manager_url": "http://critique-unsmooth.tun.ply.gg:49642/",
   "windows_update_manifest_url": "https://benno111.github.io/Dorfplatformer-API/update-manifest.json",
   "level_server_account_username": "",
-  "level_server_auth_token": ""
+  "level_server_auth_token": "",
+  "build_id_mode": "utc_timestamp",
+  "build_timestamp": "2026-12-19T17:28:12Z"
 }

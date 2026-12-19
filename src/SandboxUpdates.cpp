@@ -16,6 +16,17 @@ nlohmann::json activeConfig = nlohmann::json::object();
 Fetch activeFetch;
 std::string activeGameId;
 constexpr size_t maximumManifest = 1024*1024;
+Fetch withStagedStable(Fetch fetch,const nlohmann::json& config) {
+    if(!fetch || config.value("update_channel",std::string("stable"))!="stable")return fetch;
+    const auto edition=config.value("update_edition",std::string(Edition::lite?"lite":"full"));
+    const int bucket=AppUpdate::rolloutBucket(config);
+    return [fetch=std::move(fetch),edition,bucket](const std::string& url) {
+        auto body=fetch(url);
+        if(body.empty() || body.size()>maximumManifest)return body;
+        try {return AppUpdate::selectStagedStable(nlohmann::json::parse(body),bucket,edition).dump();}
+        catch(...){return body;}
+    };
+}
 void copy(char* destination,size_t capacity,const std::string& text) {
     const size_t count=std::min(capacity-1,text.size());
     std::memcpy(destination,text.data(),count);destination[count]='\0';
@@ -87,7 +98,7 @@ void configureFile(const std::filesystem::path& path,Fetch fetch) {
         url=AppUpdate::manifestUrl(config);
         activeConfig=std::move(config);
     }catch(...){}
-    checker().configure(std::move(url),PLATFORMER_CLIENT_VERSION_ID,std::move(fetch));
+    checker().configure(std::move(url),PLATFORMER_CLIENT_VERSION_ID,withStagedStable(std::move(fetch),activeConfig));
 }
 bool request(uint32_t action) {
     std::lock_guard<std::mutex> lock(mutex());
@@ -107,7 +118,7 @@ bool request(uint32_t action) {
         auto url=AppUpdate::manifestUrl(config);
         if(!AppUpdate::saveChannel(config,selected))return false;
         activeConfig=std::move(config);
-        checker().configure(std::move(url),activeGameId,activeFetch);
+        checker().configure(std::move(url),activeGameId,withStagedStable(activeFetch,activeConfig));
         return true;
     }catch(...){return false;}
 }

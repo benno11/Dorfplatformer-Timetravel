@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 namespace AppUpdate {
 inline std::filesystem::path channelSettingsPath(const nlohmann::json& config) {
@@ -12,6 +13,19 @@ inline std::filesystem::path channelSettingsPath(const nlohmann::json& config) {
     auto path = std::filesystem::u8path(pref) / "update-channel.txt";
     SDL_free(pref);
     return path;
+}
+// Anonymous bucket is stored alongside the existing update-channel preference.
+inline int rolloutBucket(const nlohmann::json& config) {
+    try {
+        auto path=channelSettingsPath(config).parent_path()/"update-rollout-bucket.txt";
+        int bucket=-1; char extra;
+        {std::ifstream input(path); if(input >> bucket && !(input >> extra) && bucket>=0 && bucket<10000)return bucket;}
+        bucket=std::uniform_int_distribution<int>(0,9999)([]()->std::mt19937&{
+            static thread_local std::mt19937 rng(std::random_device{}());return rng;
+        }());
+        std::ofstream output(path);output << bucket << '\n';output.close();
+        return output?bucket:10000;
+    }catch(...){return 10000;}
 }
 inline void applySavedChannel(nlohmann::json& config) {
     std::ifstream input(channelSettingsPath(config));

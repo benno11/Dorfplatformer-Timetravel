@@ -85,6 +85,45 @@ public sealed class GamePackages
         return (size, digest);
     }
 
+    private static int RolloutBucket(Edition edition)
+    {
+        try
+        {
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "Benno111", edition.Storage, "update-rollout-bucket.txt");
+            if (File.Exists(path) && int.TryParse(File.ReadAllText(path).Trim(), out int existing) && existing is >= 0 and < 10000)
+                return existing;
+            int bucket = RandomNumberGenerator.GetInt32(10000);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, bucket.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
+            return bucket;
+        }
+        catch (IOException) { return 10000; }
+        catch (UnauthorizedAccessException) { return 10000; }
+    }
+
+    public static AvailableBuild? StagedCandidate(JsonElement root, Edition edition, string arch, int bucket)
+    {
+        try
+        {
+            if (!TryPath(root, out var rollout, "channels", "stable", "rollout") ||
+                rollout.GetProperty("schema").GetInt32() != 1 ||
+                !rollout.GetProperty("percentage").TryGetInt32(out int percent) ||
+                percent is <= 0 or >= 100 || bucket < 0 || bucket >= percent * 100 ||
+                !TryPath(rollout, out var candidate, "candidates", edition.Key) ||
+                candidate.GetProperty("channel").GetString() != "stable" ||
+                candidate.GetProperty("edition").GetString() != edition.Key ||
+                candidate.GetProperty("source_release").GetString() != rollout.GetProperty("source_release").GetString())
+                return null;
+            var build = ParseManifest(candidate, edition, arch);
+            if (!long.TryParse(root.GetProperty("version_id").ToString(), out long current) ||
+                !long.TryParse(build.Id, out long next) || next <= current) return null;
+            return build;
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or JsonException or InvalidOperationException or FormatException or IOException || ex is InvalidDataException)
+        { return null; }
+    }
+
     public static async Task<AvailableBuild> CheckAsync(Edition edition, string channel, string arch, HttpClient? client = null)
     {
         if (!LauncherStore.Channels.Contains(channel) || arch is not ("x86" or "x64"))
@@ -99,7 +138,10 @@ public sealed class GamePackages
             if (channel == "stable")
             {
                 using var index = await ReadMetadataAsync(client, "https://benno111.github.io/Dorfplatformer-API/update-manifest.json", token);
-                if (TryPath(index.RootElement, out var pin, "channels", "stable", "manifest_urls", edition.Key, "windows", arch))
+                if (TryPath(index.RootElement, out _, "channels", "stable", "rollout"))
+                    build = StagedCandidate(index.RootElement, edition, arch, RolloutBucket(edition));
+                if (build is not null) { /* Candidate has passed edition and URL checks. */ }
+                else if (TryPath(index.RootElement, out var pin, "channels", "stable", "manifest_urls", edition.Key, "windows", arch))
                 {
                     if (!string.Equals(pin.GetString(), source, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Unexpected stable manifest URL.");

@@ -6,6 +6,11 @@ on:
         description: Published build release to use (draft-main-N)
         type: string
         required: true
+      rollout_percentage:
+        description: Stable rollout percentage (5 starts testing, 0 cancels, 100 promotes to everyone)
+        type: string
+        default: '5'
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -31,4 +36,5 @@ jobs:
           GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
           SOURCE_RELEASE: ${{ inputs.source_release }}
           UPDATE_CHANNEL: stable
+          STABLE_ROLLOUT_PERCENT: ${{ inputs.rollout_percentage }}
         run: python3 comp/pin-prerelease.py

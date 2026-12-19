@@ -60,5 +60,20 @@ int main() {
           "prerelease-android-universal-full/") != std::string::npos, "Android universal channel");
     try { manifestUrl(nlohmann::json{{"update_channel", "typo"}}); check(false, "Reject unknown channels"); }
     catch (const std::runtime_error&) {}
+    auto staged=nlohmann::json::parse(R"({
+        "version":"3.0.0","version_id":500,
+        "installer_urls":{"linux":{"x64":"https://example.com/old.zip"}},
+        "channels":{"stable":{"rollout":{"schema":1,"percentage":5,"source_release":"draft-main-570",
+        "candidates":{"full":{"version":"3.0.1","version_id":1797701292,"channel":"stable","edition":"full",
+        "source_release":"draft-main-570","installer_urls":{"linux":{"x64":"https://example.com/new.zip"}}}}}}}
+    })");
+    check(versionId(selectStagedStable(staged,0,"full","linux","x64"))=="1797701292","First rollout bucket");
+    check(versionId(selectStagedStable(staged,499,"full","linux","x64"))=="1797701292","Last 5% bucket");
+    check(versionId(selectStagedStable(staged,500,"full","linux","x64"))=="500","First excluded bucket");
+    check(versionId(selectStagedStable(staged,9999,"full","linux","x64"))=="500","Last excluded bucket");
+    check(versionId(selectStagedStable(staged,0,"lite","linux","x64"))=="500","Missing edition fallback");
+    check(versionId(selectStagedStable(staged,0,"full","android","arm64"))=="500","Missing platform fallback");
+    staged["channels"]["stable"]["rollout"]["percentage"]=0;
+    check(versionId(selectStagedStable(staged,0,"full","linux","x64"))=="500","Cancelled rollout");
     return failures ? 1 : 0;
 }

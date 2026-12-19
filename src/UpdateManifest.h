@@ -128,4 +128,22 @@ inline int compareVersions(std::string a, std::string b) {
     };
     return rank(a) - rank(b);
 }
+// A stable candidate is an overlay, not a replacement for the public pins.
+// Malformed rollout data or a missing compatible package keeps ordinary stable.
+inline nlohmann::json selectStagedStable(const nlohmann::json& manifest, int bucket,
+        const std::string& edition, const std::string& os=platform(), const std::string& arch=architecture()) {
+    if(bucket<0 || bucket>=10000)return manifest;
+    try {
+        const auto& rollout=manifest.at("channels").at("stable").at("rollout");
+        if(rollout.at("schema")!=1 || !rollout.at("percentage").is_number_integer())return manifest;
+        const int percent=rollout.at("percentage").get<int>();
+        if(percent<=0 || percent>=100 || bucket>=percent*100)return manifest;
+        const auto& candidate=rollout.at("candidates").at(edition);
+        if(candidate.at("channel")!="stable" || candidate.at("edition")!=edition ||
+           candidate.at("source_release")!=rollout.at("source_release") ||
+           compareVersions(versionId(candidate),versionId(manifest))<=0)return manifest;
+        (void)installerUrl(candidate,os,arch);
+        return candidate;
+    } catch(...) {return manifest;}
+}
 } // namespace AppUpdate

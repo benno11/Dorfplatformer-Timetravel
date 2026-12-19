@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -41,6 +42,39 @@ def save(path, text):
     packages.atomic_text(path, text + "\n")
 
 
+def rollout_bucket(edition):
+    path = prefs(edition) / "update-rollout-bucket.txt"
+    try:
+        try:
+            bucket = int(path.read_text().strip())
+            if 0 <= bucket < 10000:
+                return bucket
+        except (OSError, ValueError):
+            pass
+        bucket = secrets.randbelow(10000)
+        save(path, str(bucket))
+        return bucket
+    except OSError:
+        return 10000
+
+
+def staged_candidate(stable, edition, bucket):
+    try:
+        rollout = stable["channels"]["stable"]["rollout"]
+        percent = rollout["percentage"]
+        if rollout["schema"] != 1 or type(percent) is not int or not 0 < percent < 100 or not 0 <= bucket < percent * 100:
+            return None
+        candidate = rollout["candidates"][edition]
+        if (candidate["channel"] != "stable" or candidate["edition"] != edition or
+            candidate["source_release"] != rollout["source_release"] or
+            int(candidate["version_id"]) <= int(stable["version_id"]) or
+            not candidate["installer_urls"]["linux"]["x64"]):
+            return None
+        return candidate
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def check(channel, edition):
     if channel not in CHANNELS:
         raise ValueError("Invalid channel")
@@ -48,7 +82,11 @@ def check(channel, edition):
     if channel == "stable":
         stable = packages.read_json("https://benno111.github.io/Dorfplatformer-API/update-manifest.json")
         pin = stable.get("channels", {}).get("stable", {}).get("manifest_urls", {}).get(edition, {}).get("linux", {}).get("x64")
-        if pin:
+        rollout = stable.get("channels", {}).get("stable", {}).get("rollout")
+        candidate = staged_candidate(stable, edition, rollout_bucket(edition)) if rollout else None
+        if candidate is not None:
+            manifest = candidate
+        elif pin:
             if pin != source:
                 raise ValueError("Unexpected stable manifest URL")
             manifest = packages.read_json(source)

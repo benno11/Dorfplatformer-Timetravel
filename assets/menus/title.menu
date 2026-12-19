@@ -1,9 +1,15 @@
+# 3.0.1 title presentation. Logo is intentionally not present yet.
 title "Dorfplatformer Timetravel"
 control settings "SETTINGS" menu mainsetting settings_btn_logo
 control play "PLAY" menu mainplay play_btn_logo
-control editor "EDITOR" menu mainedit Editor_logo
-set button_size 112
-set button_gap 44
-set button_center_y 266
+control editor "EDIT" menu mainedit Editor_logo
+set settings_size 64
+set settings_margin 20
+set button_size 126
+set button_gap 38
+set button_center_y 270
 set canvas_center_x 480
+set footer_y 496
+set version_label "v${client_version} | Build ${client_version_id}${edition_label}"
+set copyright_label "Copyright (c) Benno111 2024 - 2026"
 control android_info "Android support information" menu androidnotice

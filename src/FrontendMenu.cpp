@@ -104,7 +104,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     bool closeMenuOpen = false;
     ModalBackdrop quitBackdrop;
     int closeMenuSel = 0;
-    int menuSel = -1;
+    int menuSel = 1;
     ButtonAnimations buttonAnimations;
     Uint64 inputBlockUntilTicks = 0;
     auto blockMenuInput = [&]() { inputBlockUntilTicks = SDL_GetTicks() + 250; };
@@ -291,7 +291,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     auto titleLayout = [&]() {
         return TitleMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
             levelSelectEnabled && !AndroidRetirement::active(),titleMenu.number("button_size"),
-            titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"));
+            titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"),
+            titleMenu.number("settings_size"),titleMenu.number("settings_margin"),titleMenu.number("footer_y"));
     };
     auto mainMenuBtnRect = [&](int idx) -> SDL_Rect {
         const auto rect=titleLayout().buttons[idx];
@@ -808,13 +809,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         SDL_SetRenderTarget(ctx.ren, gameTarget);
         renderTitleBackground();
         {
-            SDL_Texture* mainLogoTex = nullptr;
             SDL_Texture* btnSpriteTex = nullptr;
             SDL_Texture* playLogoTex = nullptr;
             SDL_Texture* settingsLogoTex = nullptr;
             SDL_Texture* editorLogoTex = nullptr;
-            const char* mainLogoFrameName = Edition::lite ? "lite_logo" : "Main_logo";
-            const Frame* mainLogo = getMenuFrame(mainLogoFrameName, mainLogoTex);
             const Frame* btnSprite = getMenuFrame("btn_sprite", btnSpriteTex);
             bool btnSpriteIsGeneric = false;
             if (!btnSprite) {
@@ -825,19 +823,6 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const Frame* settingsLogo = getMenuFrame(titleMenu.control("settings").sprite.c_str(), settingsLogoTex);
             const Frame* editorLogo = getMenuFrame(titleMenu.control("editor").sprite.c_str(), editorLogoTex);
             const auto titleLayoutNow = titleLayout();
-            if (mainLogoTex && mainLogo) {
-                const auto box=titleLayoutNow.logo;
-                // Keep the entire logo inside the fitted title area, without
-                // stretching it or upscaling beyond the source artwork.
-                const float sourceW=float(mainLogo->rotated?mainLogo->rect.h:mainLogo->rect.w);
-                const float sourceH=float(mainLogo->rotated?mainLogo->rect.w:mainLogo->rect.h);
-                if(sourceW>0 && sourceH>0) {
-                    const float fit=std::min({1.0f,box.w/sourceW,box.h/sourceH});
-                    const auto fitted=TitleMenuLayout::centered(box.x+box.w*.5f,box.y+box.h*.5f,sourceW*fit,sourceH*fit);
-                    SDL_Rect dst{fitted.x,fitted.y,fitted.w,fitted.h};
-                    renderFrame(ctx.ren,mainLogoTex,*mainLogo,dst);
-                }
-            }
             const int menubuttoncount=titleLayoutNow.count;
             SDL_Rect menuBtns[3]{};
             for(int i=0;i<menubuttoncount;++i) {
@@ -906,15 +891,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     DrawGameText(ctx.ren, menuBtns[i].x + (menuBtns[i].w - tw) / 2, ty, labelScale, label);
                 }
             }
-            if (!mainLogoTex || !mainLogo) {
-                const std::string title = Edition::lite ? "Dorfplatformer Timetravel Lite" : "Dorfplatformer Timetravel";
-                const int titleY = (int)std::lround(menuCanvasOriginY() + 84.0f * menuCanvasScale());
-                int titleScale=3;
-                while(titleScale>1 && MeasureTextWidth(titleScale,title)>ctx.baseScreenW-16)--titleScale;
-                DrawGameText(ctx.ren, ctx.baseScreenW / 2 - MeasureTextWidth(titleScale, title) / 2, titleY, titleScale, title);
-            }
-            std::string versionText = std::string("v") + (ctx.versionString.empty() ? "dev" : ctx.versionString);
-            const std::string copyrightText = "Copyright (c) Benno111 2024 - 2026";
+            const MenuScript::Row versionFields{
+                {"client_version", ctx.versionString.empty() ? "dev" : ctx.versionString},
+                {"client_version_id", ctx.versionIdString.empty() ? "dev" : ctx.versionIdString},
+                {"edition_label", Edition::lite ? " | Lite" : ""}
+            };
+            const std::string versionText=MenuScript::substitute(titleMenu.text("version_label"),versionFields);
+            const std::string copyrightText=titleMenu.text("copyright_label");
             const int edgePad = std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
             int footerScale = std::max(1, (int)std::lround(1.25f * titleLayoutNow.canvas));
             const int footerY=titleLayoutNow.footerY;

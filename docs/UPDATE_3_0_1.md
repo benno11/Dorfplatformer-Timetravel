@@ -1,0 +1,17 @@
+# Dorfplatformer Timetravel 3.0.1 — development
+
+3.0.0 is development-complete, not yet published to stable. Its immutable build 500 release plan remains unchanged.
+
+## Changes in development
+
+- New MenuScript title layout in `assets/menus/title.menu`: Play and Edit are centered, Settings is in the top-left, and version/build and copyright labels are scripted. The old logo is deliberately not drawn; logo migration is deferred. Lite or retired Android mode retains the centered Play button without Edit.
+- Build IDs use the workflow creation time in UTC, as integer Unix epoch seconds. Every game platform/edition uses the same value, including reruns; the launcher's independent date-based identity remains independent. The legacy 3.0.0 build 500 override remains intact. The game no longer lists the separate build timestamp and timezone in About.
+- Stable testing starts with a 5% staged rollout after 3.0.0 is public. In the **Update stable** workflow, select the published source draft tag and percentage: 5 starts, higher percentages expand the same cohort, 0 removes the candidate, and 100 promotes it to the ordinary stable pins. This is manual promotion, not automatic publication. A candidate may not be older than or equal to public stable.
+
+Each rollout-aware client stores a random integer 0–9999 in `update-rollout-bucket.txt` alongside its existing update channel preference, with no account or personal identifier. The same edition on a device keeps its assignment as the percentage grows. A 5% rollout accepts 0–499. The default stable manifest and platform pins remain unchanged until 100%. Nightly/pre-release are separate. Missing compatible candidate packages fall back to ordinary stable. Cancelling removes the offer; it does not downgrade installations.
+
+Older shipped 3.0.0 game clients and older launchers cannot interpret the staged metadata. Updated Windows/Linux launchers can enroll installations of 3.0.0; older clients and public SideStore source stay on the full stable release until promotion. Mobile clients may test through prerelease before promotion. Do not enforce the candidate build as the server minimum during the rollout.
+
+## Verification
+
+Run the build-ID and manual channel Python tests, C++ title layout and update manifest tests, then the platform CI builds. Test the title layout with touch, keyboard and controller. Releasing 3.0.1 to stable is a separate action.
