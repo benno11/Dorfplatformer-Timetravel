@@ -420,3 +420,7 @@ For an independent backup host, copy the public snapshot atomically to the backu
 ## Android hosting
 
 See [Android server host](android/README.md) for rootless Termux hosting with the existing game server, Playit agent and normal authentication files.
+
+## Scheduled 3.0.0 rollout (December 21, 2026)
+
+Deploy this server revision before 08:00 Europe/Berlin time (07:00 UTC). A background worker persists the minimum compiled build 500 on/after that time, but only once the public stable manifest confirms the planned release `draft-main-569` (3.0.0 build 500). It retries every 30 seconds if publication is delayed. It leaves an already higher minimum unchanged, audits the change, and records the rollout as applied so that later dashboard changes are respected. Older server revisions must be updated/restarted; a GitHub commit alone cannot change a running server's SQLite database. Normal local/offline gameplay remains available.

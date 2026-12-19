@@ -129,11 +129,33 @@ def main():
     if not packages:
         raise ValueError('No supported packages in the source release.')
     build_id = resolve_build_id(config, int(match[1]), release)
+    expected_build = os.environ.get('EXPECTED_BUILD_ID')
+    expected_commit = os.environ.get('EXPECTED_SOURCE_COMMIT')
+    if expected_build and build_id != validated_build_id(expected_build):
+        raise ValueError(f'Expected build {expected_build}, found {build_id}')
+    if expected_commit and commit != expected_commit:
+        raise ValueError('Selected release source commit does not match the rollout plan')
     print(f'Selected {source}: package build ID {build_id}')
+    deferred = os.environ.get('DEFER_STABLE_API') == '1'
+    api_only = os.environ.get('STABLE_API_ONLY') == '1'
+    if api_only and (channel != 'stable' or deferred):
+        raise ValueError('API-only publication requires the stable channel')
     if channel == 'stable':
         if not any(edition == 'full' for target, edition in packages):
             raise ValueError('Stable publication requires full-edition packages.')
-        gh('api', 'repos/Benno111/Dorfplatformer-API/contents/update-manifest.json')
+        if not deferred:
+            gh('api', 'repos/Benno111/Dorfplatformer-API/contents/update-manifest.json')
+    if api_only:
+        for (target, edition) in packages:
+            tag = f'stable-{target}-{edition}'
+            pinned = json.loads(gh('api', f'repos/{REPO}/releases/tags/{tag}'))
+            asset = next(a for a in pinned['assets'] if a['name'] == 'update-manifest.json')
+            manifest = json.loads(gh('api', asset['url'], '-H', 'Accept: application/octet-stream'))
+            if (manifest.get('source_release') != source or manifest.get('commit') != commit or
+                    manifest.get('version_id') != build_id or manifest.get('channel') != 'stable'):
+                raise ValueError(f'Stable pin not verified: {tag}')
+        update_stable_api(config, sandbox_version, build_id, packages, source)
+        return
     now = dt.datetime.now(dt.timezone.utc)
     anchor = dt.datetime(2026, 11, 10, tzinfo=dt.timezone.utc)
     if now < anchor:
@@ -161,7 +183,7 @@ def main():
                 if actual != manifest:
                     raise RuntimeError(f'Manifest verification failed: {tag}')
                 print(f'Pinned and verified {tag} -> {source}')
-        if channel == 'stable':
+        if channel == 'stable' and not deferred:
             update_stable_api(config, sandbox_version, build_id, packages, source)
 
 

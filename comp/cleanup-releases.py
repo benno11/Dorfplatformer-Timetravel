@@ -17,7 +17,7 @@ PLATFORM_SNAPSHOT = re.compile(r"prerelease-(\d{4}-\d{2}-\d{2})-(?:windows-x(?:6
 BUILD = re.compile(r"build-\d+-\d+-(?:windows-x(?:64|86)|linux-x64|android-universal|ios-arm64)-(?:full|lite)")
 PROTECTED_PREFIX = ("stable-", "prerelease-", "nightly-", "sidestore-")
 PUBLISHERS = {"Build Game", "Weekly prerelease snapshot", "Update prerelease",
-              "Update stable", "Publish SideStore source", "Scheduled build 400"}
+              "Update stable", "Publish SideStore source", "Scheduled build 400", "Scheduled stable build 500"}
 ASSET_NAMES = {"update-manifest.json", "selection.json", "source.json"}
 
 
@@ -143,9 +143,10 @@ def external_references():
     documents.append(public_json("https://benno111.github.io/Dorfplatformer-API/update-manifest.json"))
     for path in ("source.json", "stable/source.json", "nightly/source.json", "prerelease/source.json"):
         documents.append(public_json(f"https://benno11.github.io/Dorfplatformer-Timetravel/{path}"))
-    scheduled = Path(__file__).with_name("prerelease-plan.json")
-    if scheduled.exists():
-        documents.append(json.loads(scheduled.read_text()))
+    for name in ("prerelease-plan.json", "stable-release-plan.json"):
+        scheduled = Path(__file__).with_name(name)
+        if scheduled.exists():
+            documents.append(json.loads(scheduled.read_text()))
     return documents
 
 

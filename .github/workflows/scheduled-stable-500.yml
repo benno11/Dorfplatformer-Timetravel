@@ -1,0 +1,59 @@
+name: Scheduled stable build 500
+on:
+  schedule:
+    - cron: '0 5 21 12 *'
+permissions:
+  contents: write
+concurrency:
+  group: scheduled-stable-500
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check one-time UTC date
+        id: window
+        shell: bash
+        run: |
+          if [ "$(date -u +%F)" = "2026-12-21" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.window.outputs.active == 'true'
+      - name: Validate release promotion tooling
+        if: steps.window.outputs.active == 'true'
+        run: |
+          python3 -m unittest discover -s comp -p test_manual_update_channels.py
+          python3 -m unittest discover -s comp -p test_scheduled_stable.py
+      - name: Publish scheduled release (3.0.0 build 500)
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 comp/publish-scheduled-stable.py
+      - name: Pin and verify all stable platform manifests
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RELEASE: draft-main-569
+          UPDATE_CHANNEL: stable
+          EXPECTED_BUILD_ID: '500'
+          EXPECTED_SOURCE_COMMIT: 0b3bbec1725760e623272330580b8f3a69d93b67
+          DEFER_STABLE_API: '1'
+        run: python3 comp/pin-prerelease.py
+      - name: Publish and verify the stable API document
+        if: steps.window.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
+          SOURCE_RELEASE: draft-main-569
+          UPDATE_CHANNEL: stable
+          EXPECTED_BUILD_ID: '500'
+          EXPECTED_SOURCE_COMMIT: 0b3bbec1725760e623272330580b8f3a69d93b67
+          STABLE_API_ONLY: '1'
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Stable platform pins are published; UPDATE_CHANNELS_TOKEN is absent. Complete the API publication using the scheduled verification task."
+            exit 0
+          fi
+          python3 comp/pin-prerelease.py

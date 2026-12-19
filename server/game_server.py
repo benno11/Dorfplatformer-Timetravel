@@ -1,5 +1,6 @@
 """Self-hosted Dorfplatformer accounts and levels. Python 3.11+, no dependencies."""
 import argparse
+import datetime as dt
 from contextlib import contextmanager
 import hashlib
 import hmac
@@ -18,6 +19,7 @@ import sys
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
+from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import updater_config
 import authenticator
@@ -44,6 +46,78 @@ def numeric_version_id(value):
         return None
     number = int(text)
     return number if number > 0 else None
+
+
+
+# One-time 3.0.0 rollout. Berlin is CET (UTC+1) on December 21.
+MINIMUM_500_AT = dt.datetime(2026, 12, 21, 7, tzinfo=dt.timezone.utc).timestamp()
+MINIMUM_500_PLAN = "stable-500-2026-12-21"
+MINIMUM_500_SOURCE = "https://github.com/benno11/Dorfplatformer-Timetravel/releases/tag/draft-main-569"
+
+
+def stable_500_available():
+    """Do not reject old clients before the stable API is serving the update."""
+    request = Request(DEFAULT_UPDATE_MANIFEST_URL, headers={
+        "User-Agent": "Dorfplatformer-server-rollout",
+        "Cache-Control": "no-cache",
+    })
+    with urlopen(request, timeout=10) as response:
+        payload = response.read(1024 * 1024 + 1)
+    if len(payload) > 1024 * 1024:
+        return False
+    manifest = json.loads(payload)
+    stable = manifest.get("channels", {}).get("stable", {})
+    return (manifest.get("channel") == "stable" and
+            numeric_version_id(manifest.get("version_id")) == 500 and
+            numeric_version_id(stable.get("version_id")) == 500 and
+            stable.get("source_release_url", "").lower() == MINIMUM_500_SOURCE.lower() and
+            bool(stable.get("manifest_urls")))
+
+
+def apply_minimum_500(store, now=None, published=stable_500_available):
+    """Apply the scheduled, persistent threshold once after the rollout time."""
+    now = time.time() if now is None else now
+    if now < MINIMUM_500_AT:
+        return False
+    with store.connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS applied_version_rollouts(
+            plan TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)""")
+        if db.execute("SELECT 1 FROM applied_version_rollouts WHERE plan=?", (MINIMUM_500_PLAN,)).fetchone():
+            return True
+        current = db.execute("SELECT minimum_build FROM client_version_policy WHERE id=1").fetchone()[0]
+    # If the operator has already configured a stricter threshold, never lower it.
+    if current < 500 and not published():
+        return False
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM applied_version_rollouts WHERE plan=?", (MINIMUM_500_PLAN,)).fetchone():
+            return True
+        reason = "Please update to Dorfplatformer Timetravel 3.0.0 (build 500) or newer."
+        updated = db.execute("""UPDATE client_version_policy
+            SET minimum_build=500,reason=?,updated_at=? WHERE id=1 AND minimum_build<500""",
+            (reason, int(now)))
+        if updated.rowcount:
+            db.execute("INSERT INTO admin_events(action,target_id,reason,actor,created_at) VALUES(?,?,?,?,?)",
+                       ("set_minimum_version", "500", reason, "scheduled-rollout", int(now)))
+        db.execute("INSERT INTO applied_version_rollouts VALUES(?,?)", (MINIMUM_500_PLAN, int(now)))
+    logging.info("Completed minimum-build 500 rollout; existing higher minimums were preserved.")
+    return True
+
+
+def minimum_500_worker(store, stop):
+    """Wait for the local time, then retry publication verification if necessary."""
+    while not stop.is_set():
+        delay = MINIMUM_500_AT - time.time()
+        if delay > 0:
+            stop.wait(min(delay, 30))
+            continue
+        try:
+            if apply_minimum_500(store):
+                return
+            logging.warning("Minimum-build rollout waiting for build 500 in the public stable manifest.")
+        except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error) as error:
+            logging.warning("Minimum-build rollout not applied yet: %s", error)
+        stop.wait(30)
 
 
 class ApiError(Exception):
@@ -1150,6 +1224,10 @@ def main():
     logging.info("Game server listening on %s:%s", args.host, server.server_port)
     dashboard = None
     dashboard_thread = None
+    rollout_stop = threading.Event()
+    rollout_thread = threading.Thread(target=minimum_500_worker, args=(server.store, rollout_stop),
+                                      name="minimum-build-rollout", daemon=True)
+    rollout_thread.start()
     try:
         if not args.no_dashboard:
             # The embedded Windows Python runtime does not add the script directory.
@@ -1166,6 +1244,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        rollout_stop.set()
         if dashboard:
             dashboard.shutdown()
             dashboard.server_close()

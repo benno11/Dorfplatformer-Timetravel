@@ -1,0 +1,9 @@
+{
+  "source_release": "draft-main-569",
+  "commit": "0b3bbec1725760e623272330580b8f3a69d93b67",
+  "version": "3.0.0",
+  "version_id": 500,
+  "publish_at": "2026-12-21T05:00:00Z",
+  "minimum_build_at": "2026-12-21T07:00:00Z",
+  "minimum_build": 500
+}
