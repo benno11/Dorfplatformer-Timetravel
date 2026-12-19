@@ -15,6 +15,21 @@ inline Rect centered(float x,float y,float w,float h) {
     const int iw=std::max(1,int(std::lround(w))), ih=std::max(1,int(std::lround(h)));
     return {int(std::lround(x-iw*.5f)),int(std::lround(y-ih*.5f)),iw,ih};
 }
+// Reserve the centered header above Play/Edit, away from the corner Settings control.
+inline Rect logoBounds(const Layout& layout,float width,float height,float centerY) {
+    if(width<=0 || height<=0) return {};
+    const float s=layout.canvas;
+    const float cx=layout.originX+480*s;
+    const float left=std::max(layout.originX+24*s,float(layout.buttons[0].x+layout.buttons[0].w)+12*s);
+    const float right=layout.originX+936*s;
+    const float top=layout.originY+12*s;
+    const float bottom=layout.buttons[1].y-12*s;
+    const float w=std::min(width*s,2*std::min(cx-left,right-cx));
+    const float h=std::min(height*s,bottom-top);
+    if(w<1 || h<1) return {};
+    const float cy=std::clamp(layout.originY+centerY*s,top+h/2,bottom-h/2);
+    return centered(cx,cy,w,h);
+}
 inline Layout build(int width,int height,float uiMultiplier,bool editor,
                     float buttonSize,float gap,float centerY,float centerX,
                     float settingsSize=64,float settingsMargin=20,float footerY=496,

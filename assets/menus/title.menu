@@ -1,5 +1,7 @@
-# 3.0.1 title presentation. Logo is intentionally not present yet.
+# 3.0.1 title presentation.
 title "Dorfplatformer Timetravel"
+image logo Main_logo 720 124 lite_logo
+set logo_y 82
 control settings "SETTINGS" menu mainsetting settings_btn_logo
 control play "PLAY" menu mainplay play_btn_logo
 control editor "EDIT" menu mainedit Editor_logo

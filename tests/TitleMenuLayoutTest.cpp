@@ -1,4 +1,5 @@
 #include "TitleMenuLayout.h"
+#include "MenuScriptTemplate.h"
 #include <cstdlib>
 #include <iostream>
 #include <utility>
@@ -18,6 +19,15 @@ int main() {
                 require(play.y+play.h<l.quickLaunch.y && l.quickLaunch.y+l.quickLaunch.h<l.footerY && l.footerY<size.second);
                 require(l.quickLaunch.x>=0 && l.quickLaunch.x+l.quickLaunch.w<=size.first);
                 require(std::abs(l.quickLaunch.x+l.quickLaunch.w/2-size.first/2)<=1);
+                const auto logo=TitleMenuLayout::logoBounds(l,720,124,82);
+                require(logo.w>0 && logo.h>0 && logo.x>=0 && logo.y>=0);
+                require(logo.x+logo.w<=size.first && logo.y+logo.h<play.y);
+                require(logo.x>settings.x+settings.w);
+                require(std::abs(logo.x+logo.w/2-size.first/2)<=1);
+                const auto full=MenuScript::fitImage({logo.x,logo.y,logo.w,logo.h},862,87);
+                const auto lite=MenuScript::fitImage({logo.x,logo.y,logo.w,logo.h},862,148);
+                require(full.w<=logo.w && full.h<=logo.h && lite.w<=logo.w && lite.h<=logo.h);
+                require(full.h>0 && lite.h>full.h);
                 if(editor) {
                     require(play.w==edit.w && play.y==edit.y && play.x+play.w<edit.x);
                     require(std::abs((play.x+edit.x+edit.w)/2-size.first/2)<=2);
@@ -25,5 +35,19 @@ int main() {
             }
         }
     }
-    std::cout<<"Responsive title menu tests passed\n";
+    const auto script=MenuScript::view("image logo Main_logo 720 124 lite_logo\ncontrol play PLAY menu mainplay\n");
+    const auto& logo=script.image("logo");
+    require(logo.valid() && logo.sourceFor(false)=="Main_logo" && logo.sourceFor(true)=="lite_logo");
+    require(script.controls.size()==1 && script.order.size()==1 && script.order.front()=="play");
+    require(!MenuScript::interactive(MenuScript::ItemKind::Image));
+    require(!MenuScript::interactive(MenuScript::ItemKind::Text));
+    require(MenuScript::interactive(MenuScript::ItemKind::Button) && MenuScript::interactive(MenuScript::ItemKind::Slider));
+    require(MenuScript::view("image local assets/UI/logo.png 100 30").image("local").valid());
+    for(const auto* line:{"image bad Main_logo 0 30","image bad Main_logo 10x 30",
+                         "image bad Main_logo 4097 30","image bad assets/../logo.png 1 1",
+                         "image bad https://example.com/logo.png 1 1","image bad Main_logo 1 1 quit extra"})
+        require(MenuScript::view(line).images.empty());
+    const auto fitted=MenuScript::fitImage({10,20,100,100},200,100);
+    require(fitted.x==10 && fitted.y==45 && fitted.w==100 && fitted.h==50);
+    std::cout<<"Responsive title menu and image component tests passed\n";
 }

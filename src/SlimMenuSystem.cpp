@@ -18,6 +18,7 @@
 #include "LevelLoader.h"
 #include "ModalBackdrop.h"
 #include "MenuScriptTemplate.h"
+#include "MenuImage.h"
 #include "ButtonAnimation.h"
 #include "DifficultySelector.h"
 
@@ -83,12 +84,14 @@ constexpr const char* kSavedGameSelectionToken = "__DF_SAVEGAME_CONTINUE__";
 constexpr const char* kSlimMenuUserAgent = PLATFORMER_CLIENT_USER_AGENT;
 
 struct MenuItem {
-    enum class Type { Text, Button, Slider };
+    using Type = MenuScript::ItemKind;
     Type type = Type::Text;
     std::string label;
     std::string command;
     std::string arg;
     std::string iconPath;
+    MenuScript::Image image;
+    bool interactive() const { return MenuScript::interactive(type); }
     bool docked = false;
     int footerRow = 0;
     SlimMenuLayout::Align horizontal = SlimMenuLayout::Align::Center;
@@ -191,6 +194,7 @@ struct SlimRuntime {
     SDL_Texture* menuTexture = nullptr;
     bool ownsMenuTexture = true;
     std::unordered_map<std::string, Frame> menuFrames;
+    MenuImage::Cache images;
     std::unordered_map<std::string, SDL_Texture*> modIcons;
     MenuScript::View difficultyMenu;
     std::array<SDL_Texture*, 3> sliderTextures{};
@@ -550,6 +554,15 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
         } else if (op == "dialog" && parts.size() >= 3) {
             menu.dialogWidth=std::max(1,std::atoi(parts[1].c_str()));
             menu.dialogHeight=std::max(1,std::atoi(parts[2].c_str()));
+            ++i;
+        } else if (op == "image") {
+            auto image=MenuScript::parseImage(parts);
+            if(image.valid()) {
+                MenuItem item=style;
+                item.type=MenuItem::Type::Image;
+                item.image=std::move(image);
+                menu.items.push_back(std::move(item));
+            } else SDL_Log("SLIM MENU: invalid image at %s:%d",menuPath(name).c_str(),lineInfo.lineNo);
             ++i;
         } else if (op == "text" && parts.size() >= 2) {
             MenuItem item = style;
@@ -1735,7 +1748,11 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
     std::vector<SlimMenuLayout::Item> items;
     const int buttonWidth = std::clamp(ctx.baseScreenW * 2 / 5, 220, 520);
     for (const auto& item : menu.items) {
-        const bool button = item.type != MenuItem::Type::Text;
+        if(item.type==MenuItem::Type::Image) {
+            items.push_back({item.image.width,item.image.height,item.horizontal,item.vertical,item.docked,item.footerRow});
+            continue;
+        }
+        const bool button = item.interactive();
         if (item.command == "difficulty_badge") {
             items.push_back({64, 64, item.horizontal, item.vertical, item.docked});
             continue;
@@ -1764,7 +1781,7 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
 
 size_t buttonItemIndex(const SlimMenu& menu, int button) {
     for (size_t i = 0; i < menu.items.size(); ++i) {
-        if (menu.items[i].type != MenuItem::Type::Text && button-- == 0) return i;
+        if (menu.items[i].interactive() && button-- == 0) return i;
     }
     return menu.items.size();
 }
@@ -2101,10 +2118,19 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         const auto& item = menu.items[index];
         const std::string label = item.command == "literal_log" ? item.label : expandVars(item.label, runtime, ctx);
         SDL_Rect r = SlimMenuLayout::itemRect(layout, index, runtime.scrollY);
-        const bool isSelected = item.type != MenuItem::Type::Text && buttonIndex++ == selected;
+        const bool isSelected = item.interactive() && buttonIndex++ == selected;
         const auto& clip = layout.clips[index];
         SDL_SetRenderClipRect(ctx.ren, &clip);
         if (r.y + r.h <= clip.y || r.y >= clip.y + clip.h) continue;
+        if(item.type==MenuItem::Type::Image) {
+            MenuImage::draw(ctx.ren,item.image,Edition::lite,r,runtime.images,
+                [&](const std::string& name,SDL_Texture*& texture)->const Frame* {
+                    const auto found=runtime.menuFrames.find(name);
+                    texture=runtime.menuTexture;
+                    return found==runtime.menuFrames.end()?nullptr:&found->second;
+                });
+            continue;
+        }
         if (item.type == MenuItem::Type::Text) {
             if (item.command == "updater_progress") {
                 DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(2, label)) / 2, r.y, 2, label);
@@ -2268,7 +2294,7 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
 MenuItem* buttonAt(SlimMenu& menu, int selected) {
     int buttonIndex = 0;
     for (auto& item : menu.items) {
-        if (item.type == MenuItem::Type::Text) continue;
+        if (!item.interactive()) continue;
         if (buttonIndex == selected) return &item;
         ++buttonIndex;
     }
@@ -2277,7 +2303,7 @@ MenuItem* buttonAt(SlimMenu& menu, int selected) {
 
 int buttonCount(const SlimMenu& menu) {
     int count = 0;
-    for (const auto& item : menu.items) if (item.type != MenuItem::Type::Text) ++count;
+    for (const auto& item : menu.items) if (item.interactive()) ++count;
     return count;
 }
 
@@ -2355,7 +2381,7 @@ void startAccountInput(SlimRuntime& runtime, const SlimMenuContext& ctx, Account
 }
 
 SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx, std::string& currentMenu) {
-    if (item.type == MenuItem::Type::Slider) return SlimMenuExit::Continue;
+    if (item.type == MenuItem::Type::Slider || item.type == MenuItem::Type::Image) return SlimMenuExit::Continue;
     const std::string arg = expandVars(item.arg, runtime, ctx);
     const std::string command = MenuScript::isExitAction(item.command,arg) ? "exit" : item.command;
     if(AndroidRetirement::ended() && currentMenu=="androidended" && command!="quit")return SlimMenuExit::Continue;
@@ -3135,7 +3161,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             NativeMods::Menu extension{menu.name, menu.title, {}};
             for (size_t i = 0; i < menu.items.size(); ++i) {
                 const auto& item = menu.items[i];
-                extension.items.push_back({static_cast<int>(item.type), item.label, item.command, item.arg, static_cast<int>(i)});
+                // The native mod ABI only knows text, buttons and sliders. Preserve decorative rows as text placeholders.
+                extension.items.push_back({static_cast<int>(item.type==MenuItem::Type::Image?MenuItem::Type::Text:item.type), item.label, item.command, item.arg, static_cast<int>(i)});
             }
             ctx.mods->editMenu(extension);
             const auto original = menu.items;
@@ -3143,7 +3170,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             for (const auto& row : extension.items) {
                 MenuItem item;
                 if (row.originalIndex >= 0 && row.originalIndex < static_cast<int>(original.size())) item = original[row.originalIndex];
-                item.type = static_cast<MenuItem::Type>(row.type); item.label = row.label; item.command = row.command; item.arg = row.argument;
+                if(item.type!=MenuItem::Type::Image) {
+                    item.type = static_cast<MenuItem::Type>(row.type); item.label = row.label; item.command = row.command; item.arg = row.argument;
+                }
                 menu.items.push_back(std::move(item));
             }
         }
@@ -3161,7 +3190,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             selected = 0;
             int index = 0;
             for (const auto& item : menu.items) {
-                if (item.type == MenuItem::Type::Text) continue;
+                if (!item.interactive()) continue;
                 if (item.command == restoreCommand && item.arg == restoreArgument &&
                     ((item.command != "level_detail" && item.command!="quick_level") || item.label == restoreLabel)) {
                     selected = index;
@@ -3376,7 +3405,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             auto hitButton = [&](float x, float y) {
                 int button = 0;
                 for (size_t i = 0; i < menu.items.size(); ++i) {
-                    if (menu.items[i].type == MenuItem::Type::Text) continue;
+                    if (!menu.items[i].interactive()) continue;
                     if (SlimMenuLayout::hit(layout, i, x, y, runtime.scrollY)) return button;
                     ++button;
                 }

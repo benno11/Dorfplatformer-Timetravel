@@ -29,6 +29,7 @@ the title screen ends the session, so reopening menus also reloads script change
 Commands:
 
 - `title "Text"` sets the menu title.
+- `image id source width height [lite_source]` displays a decorative, aspect-fitted image in the requested logical size. Use a frame name from the current menu atlas (without `.png`) or a local `assets/...` image path. The optional Lite source replaces the image in Lite builds. Images follow `align`, `snap`, menu scale and scrolling, but have no command, hover/click sound or keyboard/controller focus. The title menu uses `image logo Main_logo 720 124 lite_logo` with `set logo_y 82` for its centered header.
 - `scale 0.8` scales the whole menu, including text, buttons, icons, and spacing (default `1`, range `0.25` to `4`).
 - `menu_align right bottom` anchors the scaled panel in the screen (default `center center`).
 - `align left top` aligns subsequent text/button objects within the content area on both axes (default `center center`).

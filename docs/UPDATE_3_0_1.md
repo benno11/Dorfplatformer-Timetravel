@@ -4,7 +4,7 @@
 
 ## Changes in development
 
-- New MenuScript title layout in `assets/menus/title.menu`: Play and Edit are centered, Settings is in the top-left, and version/build and copyright labels are scripted. The old logo is deliberately not drawn; logo migration is deferred. Lite or retired Android mode retains the centered Play button without Edit.
+- New MenuScript title layout in `assets/menus/title.menu`: Play and Edit are centered, Settings is in the top-left, and version/build and copyright labels are scripted. The title logo now uses a decorative MenuScript `image` component with separate full/Lite atlas frames. Images respect layout and aspect ratio and never take control focus or execute actions. Lite or retired Android mode retains the centered Play button without Edit.
 - Build IDs use the workflow creation time in UTC, as integer Unix epoch seconds. Every game platform/edition uses the same value, including reruns; the launcher's independent date-based identity remains independent. The legacy 3.0.0 build 500 override remains intact. The game no longer lists the separate build timestamp and timezone in About.
 - Stable testing starts with a 5% staged rollout after 3.0.0 is public. In the **Update stable** workflow, select the published source draft tag and percentage: 5 starts, higher percentages expand the same cohort, 0 removes the candidate, and 100 promotes it to the ordinary stable pins. This is manual promotion, not automatic publication. A candidate may not be older than or equal to public stable.
 

@@ -6,6 +6,7 @@
 #include "ModalBackdrop.h"
 #include "AndroidRetirement.h"
 #include "MenuScriptTemplate.h"
+#include "MenuImage.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
@@ -287,6 +288,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         return false;
 #endif
     };
+    MenuImage::Cache titleImages;
     const auto titleMenu = MenuScript::view(ReadTextFile("assets/menus/title.menu"));
     const auto quitMenu = MenuScript::view(ReadTextFile("assets/menus/quitconfirm.menu"));
     const char* titleControls[] = {"settings", "play", "editor"};
@@ -857,6 +859,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const Frame* settingsLogo = getMenuFrame(titleMenu.control("settings").sprite.c_str(), settingsLogoTex);
             const Frame* editorLogo = getMenuFrame(titleMenu.control("editor").sprite.c_str(), editorLogoTex);
             const auto titleLayoutNow = titleLayout();
+            const auto& logo=titleMenu.image("logo");
+            const auto logoRect=TitleMenuLayout::logoBounds(titleLayoutNow,logo.width,logo.height,titleMenu.number("logo_y"));
+            MenuImage::draw(ctx.ren,logo,Edition::lite,{logoRect.x,logoRect.y,logoRect.w,logoRect.h},titleImages,
+                [&](const std::string& name,SDL_Texture*& texture){return getMenuFrame(name.c_str(),texture);});
             const int menubuttoncount=titleLayoutNow.count;
             SDL_Rect menuBtns[3]{};
             for(int i=0;i<menubuttoncount;++i) {

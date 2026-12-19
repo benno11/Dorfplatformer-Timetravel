@@ -86,6 +86,56 @@ inline std::vector<Line> include(const std::vector<Line>& source,
     return result;
 }
 
+// Decorative images share menu layout, but never participate in control input.
+enum class ItemKind { Text, Button, Slider, Image };
+inline bool interactive(ItemKind kind) {
+    return kind == ItemKind::Button || kind == ItemKind::Slider;
+}
+inline bool isAssetImage(const std::string& source) {
+    return source.rfind("assets/",0)==0 && source.size()>7;
+}
+inline bool validImageSource(const std::string& source) {
+    if(source.empty() || source.find_first_of("\\:")!=std::string::npos) return false;
+    if(source.find('/')==std::string::npos) return source!="." && source!="..";
+    if(!isAssetImage(source)) return false;
+    std::istringstream path(source); std::string part;
+    while(std::getline(path,part,'/')) if(part.empty() || part=="." || part=="..") return false;
+    return source.back()!='/';
+}
+struct Image {
+    std::string id, source, liteSource;
+    int width=0, height=0;
+    bool valid() const { return width>0 && height>0 && !source.empty(); }
+    const std::string& sourceFor(bool lite) const {
+        return lite && !liteSource.empty()?liteSource:source;
+    }
+};
+inline Image parseImage(const std::vector<std::string>& p) {
+    if(p.size()<5 || p.size()>6 || p[0]!="image" || p[1].empty() ||
+       !validImageSource(p[2]) || (p.size()==6 && !validImageSource(p[5]))) return {};
+    auto dimension=[](const std::string& value) {
+        if(value.empty()) return 0;
+        int n=0;
+        for(unsigned char c:value) {
+            if(c<'0' || c>'9') return 0;
+            n=n*10+c-'0';
+            if(n>4096) return 0;
+        }
+        return n;
+    };
+    Image image{p[1],p[2],p.size()==6?p[5]:"",dimension(p[3]),dimension(p[4])};
+    return image.valid()?image:Image{};
+}
+struct ImageRect { int x=0,y=0,w=0,h=0; };
+inline ImageRect fitImage(ImageRect bounds,float width,float height) {
+    if(bounds.w<=0 || bounds.h<=0 || !(width>0) || !(height>0) ||
+       !std::isfinite(width) || !std::isfinite(height)) return {};
+    const double scale=std::min(bounds.w/double(width),bounds.h/double(height));
+    const int w=std::clamp(int(std::lround(width*scale)),1,bounds.w);
+    const int h=std::clamp(int(std::lround(height*scale)),1,bounds.h);
+    return {bounds.x+(bounds.w-w)/2,bounds.y+(bounds.h-h)/2,w,h};
+}
+
 // Static presentation for animated menus. The .menu owns labels, destinations,
 // sprites and measurements; C++ retains the animation and game action handlers.
 struct Control { std::string label, action, target, sprite; };
@@ -93,6 +143,7 @@ struct View {
     std::string title;
     Row values;
     std::map<std::string, Control> controls;
+    std::map<std::string, Image> images;
     std::vector<std::string> order;
     std::vector<std::string> ordered(std::initializer_list<const char*> ids) const {
         std::vector<std::string> result;
@@ -108,6 +159,10 @@ struct View {
     float number(const std::string& key) const {
         try { const float value=std::stof(text(key)); return std::isfinite(value)?std::clamp(value,0.0f,4096.0f):0.0f; } catch (...) { return 0; }
     }
+    const Image& image(const std::string& id) const {
+        static const Image empty;
+        const auto found=images.find(id); return found==images.end()?empty:found->second;
+    }
     const Control& control(const std::string& id) const {
         static const Control empty;
         const auto found=controls.find(id); return found==controls.end()?empty:found->second;
@@ -119,6 +174,10 @@ inline View view(const std::string& source) {
         const auto& p=line.parts;
         if(p[0]=="title"&&p.size()>1)result.title=p[1];
         if(p[0]=="set"&&p.size()>2)result.values[p[1]]=p[2];
+        if(p[0]=="image") {
+            auto image=parseImage(p);
+            if(image.valid()) result.images[image.id]=image;
+        }
         if(p[0]=="control"&&p.size()>=4){
             if(!result.controls.count(p[1]))result.order.push_back(p[1]);
             result.controls[p[1]]={p[2],p[3],p.size()>4?p[4]:"",p.size()>5?p[5]:""};
