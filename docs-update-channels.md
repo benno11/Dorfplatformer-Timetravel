@@ -97,6 +97,6 @@ objects and their assets are removed; Git tags, branches, Actions artifacts and
 workflow history are not deleted. Links outside the known reference sources
 are not tracked, so review the preview before applying.
 
-## Staged stable rollout (3.0.1+)
+## Main-menu A/B experiment (3.0.1+)
 
-The **Update stable** workflow defaults to a 5% candidate. Candidate metadata is nested under `channels.stable.rollout` in the stable API document. The established public stable build and its platform pins stay unchanged until a 100% promotion. Increase the percentage for the same source, or set it to 0 to withdraw the offer. Updated clients persist an anonymous per-edition bucket, so repeated checks do not reshuffle users. The SideStore stable feed and older clients ignore this new metadata; they receive the ordinary stable build at 100%. See [3.0.1 development](docs/UPDATE_3_0_1.md).
+The **Update stable** workflow publishes the same stable game build to all installations. The new title screen starts at 5%; the remaining 95% see the original title. Use **Update main menu experiment** to change the feature percentage without changing the release or downloading new game packages. Each edition persists its own random installation bucket; the cached percentage is used offline and an online refresh applies on the next launch. Legacy staged-release metadata remains readable for older configurations, but stable publication no longer emits a staged build. See [3.0.1 development](docs/UPDATE_3_0_1.md).

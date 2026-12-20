@@ -196,7 +196,7 @@ def main():
     print(f'Selected {source}: package build ID {build_id}')
     deferred = os.environ.get('DEFER_STABLE_API') == '1'
     api_only = os.environ.get('STABLE_API_ONLY') == '1'
-    percentage = int(os.environ.get('STABLE_ROLLOUT_PERCENT', '100' if config['version'] == '3.0.0' else '5'))
+    percentage = int(os.environ.get('STABLE_ROLLOUT_PERCENT', '100'))
     if channel == 'stable' and not 0 <= percentage <= 100:
         raise ValueError('Stable rollout percentage must be 0..100')
     if channel == 'stable' and (deferred or api_only) and percentage != 100:

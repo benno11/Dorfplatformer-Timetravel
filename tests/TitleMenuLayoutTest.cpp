@@ -1,4 +1,6 @@
 #include "TitleMenuLayout.h"
+#include "MainMenuExperiment.h"
+#include <chrono>
 #include "MenuScriptTemplate.h"
 #include <cstdlib>
 #include <iostream>
@@ -8,6 +10,15 @@ int main() {
     for (auto size : {std::pair<int,int>{667,375}, {1334,750}, {2400,1080}, {1920,1080}, {640,480}, {375,667}}) {
         for (float scale : {0.5f,1.0f,2.0f,4.0f}) {
             for (bool editor : {false,true}) {
+                const auto classic=TitleMenuLayout::buildClassic(size.first,size.second,scale,editor,112,44,266,480);
+                require(classic.count==(editor?3:2) && classic.quickLaunch.w==0);
+                require(classic.logo.w>0 && classic.logo.h>0 && classic.logo.y+classic.logo.h<classic.buttons[0].y);
+                for(int i=0;i<classic.count;++i) {
+                    const auto r=classic.buttons[i];
+                    require(r.w>0 && r.h==r.w && r.x>=0 && r.y>=0 && r.x+r.w<=size.first && r.y+r.h<=size.second);
+                    if(i) require(classic.buttons[i-1].x+classic.buttons[i-1].w<r.x);
+                    require(std::abs(r.y+r.h/2-classic.buttons[1].y-classic.buttons[1].h/2)<=1);
+                }
                 auto l=TitleMenuLayout::build(size.first,size.second,scale,editor,126,38,270,480,64,20,496);
                 require(l.count==(editor?3:2));
                 for(int i=0;i<l.count;++i) {
@@ -49,5 +60,29 @@ int main() {
         require(MenuScript::view(line).images.empty());
     const auto fitted=MenuScript::fitImage({10,20,100,100},200,100);
     require(fitted.x==10 && fitted.y==45 && fitted.w==100 && fitted.h==50);
-    std::cout<<"Responsive title menu and image component tests passed\n";
+    using namespace MainMenuExperiment;
+    for(int percent : {0,5,50,100}) {
+        int assigned=0;
+        for(int bucket=0;bucket<bucketCount;++bucket) assigned+=useNewMenu(bucket,percent);
+        require(assigned==100*percent);
+    }
+    require(useNewMenu(499,5) && !useNewMenu(500,5));
+    require(!useNewMenu(-1,100) && !useNewMenu(invalidBucket,100));
+    require(!useNewMenu(0,101) && !useNewMenu(0,-1));
+    for(auto invalid:{"", "5.5", "-1", "101", "5 junk", "1000000000", "abc"})
+        require(!parseNumber(invalid,100));
+    const auto root=std::filesystem::temp_directory_path()/("menu-ab-test-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    require(cachedPercentage(root)==5);
+    int bucket=loadOrCreateBucket(root);
+    require(bucket>=0 && bucket<bucketCount && loadOrCreateBucket(root)==bucket);
+    require(cachePercentage(root,"25\n") && cachedPercentage(root)==25);
+    require(!cachePercentage(root,"invalid") && cachedPercentage(root)==25);
+    require(cachePercentage(root,"0") && cachedPercentage(root)==0);
+    require(cachePercentage(root,"100") && cachedPercentage(root)==100);
+    require(loadOrCreateBucket(root)==bucket);
+    require(writeNumber(root/"main-menu-ab-bucket.txt",10000));
+    require(loadOrCreateBucket(root)==invalidBucket);
+    std::filesystem::remove_all(root);
+    std::cout<<"Responsive title menu, image component and 5% experiment tests passed\n";
 }

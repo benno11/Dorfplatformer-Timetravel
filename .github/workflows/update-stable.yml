@@ -7,10 +7,10 @@ on:
         type: string
         required: true
       rollout_percentage:
-        description: Stable rollout percentage (5 starts testing, 0 cancels, 100 promotes to everyone)
+        description: Legacy release input (must be 100; use Update main menu experiment for UI testing)
         type: string
-        default: '5'
-        required: true
+        default: '100'
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -21,6 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Require full stable publication
+        env:
+          LEGACY_PERCENTAGE: ${{ inputs.rollout_percentage }}
+        run: |
+          if [ -n "$LEGACY_PERCENTAGE" ] && [ "$LEGACY_PERCENTAGE" != 100 ]; then
+            echo "::error::Stable updates are no longer staged; use Update main menu experiment for UI A/B testing."
+            exit 1
+          fi
       - name: Test build-ID resolution
         run: python3 -m unittest discover -s comp -p test_manual_update_channels.py
       - name: Check cross-repository publishing token
@@ -36,5 +44,5 @@ jobs:
           GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
           SOURCE_RELEASE: ${{ inputs.source_release }}
           UPDATE_CHANNEL: stable
-          STABLE_ROLLOUT_PERCENT: ${{ inputs.rollout_percentage }}
+          STABLE_ROLLOUT_PERCENT: '100'
         run: python3 comp/pin-prerelease.py

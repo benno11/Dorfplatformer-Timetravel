@@ -1,0 +1,41 @@
+name: Update main menu experiment
+on:
+  workflow_dispatch:
+    inputs:
+      percentage:
+        description: Percentage of installations using the new title (0-100)
+        type: string
+        default: '5'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: main-menu-experiment
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set independent main-menu experiment percentage
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
+          MENU_PERCENTAGE: ${{ inputs.percentage }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set UPDATE_CHANNELS_TOKEN with Contents write access to Benno111/Dorfplatformer-API."
+            exit 1
+          fi
+          if [[ ! "$MENU_PERCENTAGE" =~ ^(0|[1-9][0-9]?|100)$ ]]; then
+            echo "::error::Percentage must be an integer from 0 to 100."
+            exit 1
+          fi
+          endpoint='repos/Benno111/Dorfplatformer-API/contents/main-menu-experiment-percentage.txt'
+          sha="$(gh api "$endpoint" --jq .sha)"
+          content="$(printf '%s\n' "$MENU_PERCENTAGE" | base64 -w0)"
+          gh api --method PUT "$endpoint" -f sha="$sha" -f content="$content" \
+            -f message="Set main-menu experiment to ${MENU_PERCENTAGE}%" >/dev/null
+          actual="$(gh api "$endpoint" --jq .content | base64 --decode)"
+          test "$actual" = "$MENU_PERCENTAGE"
+          echo "Main menu experiment set to ${MENU_PERCENTAGE}% (no release metadata changed)."
