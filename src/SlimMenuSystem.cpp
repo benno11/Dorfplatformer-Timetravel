@@ -11,6 +11,7 @@
 #include "Achievements.h"
 #include "BuildInfo.h"
 #include "ExperimentPolicy.h"
+#include "FeatureExperiments.h"
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
@@ -2418,6 +2419,29 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if(command=="reroll_feature_experiments") {
+        const SDL_MessageBoxButtonData buttons[] = {
+            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
+            {0, 1, "Reroll"}
+        };
+        SDL_MessageBoxData dialog{};
+        dialog.flags=SDL_MESSAGEBOX_INFORMATION;
+        dialog.window=ctx.win;
+        dialog.title="Reroll A/B testing IDs?";
+        dialog.message="New random experiment numbers will be used next time you launch the game. Your saved games, login, and update channel will not change.";
+        dialog.numbuttons=2;
+        dialog.buttons=buttons;
+        int choice=0;
+        if(!SDL_ShowMessageBox(&dialog,&choice) || choice!=1) return SlimMenuExit::Continue;
+        if(FeatureExperiments::rerollForNextLaunch()) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION,"A/B testing IDs rerolled",
+                "Restart the game to receive new experiment assignments.",ctx.win);
+        } else {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Could not reroll A/B testing IDs",
+                "The experiment settings could not be saved. Your existing assignments have not been changed.",ctx.win);
+        }
+        return SlimMenuExit::Continue;
+    }
     if(command=="local_server_mode" || command=="local_server_address" || command=="local_server_share" || command=="local_server_unshare") {
         auto prefs=GetLocalServerPreferences();
         if(command=="local_server_address") {

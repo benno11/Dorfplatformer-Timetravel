@@ -90,7 +90,53 @@ int main() {
     require(writeFile(bucketPath(root,2),"10000\n"));
     Session corrupt(root);
     require(corrupt.enabled(1) && !corrupt.enabled(2));
+    // Reroll all features together, without changing the configured percentages,
+    // the old buckets, or the behavior of a running session (even unqueried IDs).
+    require(currentGeneration(root)==std::string{});
+    require(cacheConfig(root,serializeConfig({{1,5},{2,20},{37,100},{49,5}})));
+    require(writeFile(bucketPath(root,2),"1500\n"));
+    require(writeFile(bucketPath(root,49),"499\n"));
+    Session oldSession(root);
+    require(oldSession.enabled(1));
+    const auto configBefore=cachedConfig(root);
+    require(reroll(root));
+    const auto generation=currentGeneration(root);
+    require(generation && validGeneration(*generation));
+    require(cachedConfig(root)==configBefore);
+    require(readNumber(bucketPath(root,1),9999)==451);
+    require(readNumber(bucketPath(root,2),9999)==1500);
+    require(oldSession.enabled(1) && oldSession.enabled(2) && oldSession.enabled(49));
+    require(!std::filesystem::exists(bucketPath(root,1,*generation)));
+    require(!std::filesystem::exists(bucketPath(root,2,*generation)));
+    // A reroll must not migrate the old main-menu ID again, even if its old
+    // file is corrupt. A fresh random bucket is generated and persisted.
+    require(writeFile(root/"main-menu-ab-bucket.txt","invalid\n"));
+    const int fresh=loadOrCreateBucket(root,1,*generation);
+    require(fresh>=0 && fresh<bucketCount &&
+        readNumber(bucketPath(root,1,*generation),9999)==fresh);
+    require(writeFile(bucketPath(root,1,*generation),"500\n"));
+    require(writeFile(bucketPath(root,2,*generation),"2000\n"));
+    require(writeFile(bucketPath(root,49,*generation),"500\n"));
+    Session rerolled(root);
+    require(!rerolled.enabled(1) && !rerolled.enabled(2) && !rerolled.enabled(49));
+    require(rerolled.enabled(37));
+    const auto rerolled37=readNumber(bucketPath(root,37,*generation),9999);
+    require(rerolled37 && *rerolled37>=0 && *rerolled37<bucketCount);
+    Session rerolledRestart(root);
+    require(rerolledRestart.enabled(37) &&
+        readNumber(bucketPath(root,37,*generation),9999)==rerolled37);
+    require(reroll(root));
+    const auto generation2=currentGeneration(root);
+    require(generation2 && validGeneration(*generation2) && generation2!=generation);
+    require(!std::filesystem::exists(bucketPath(root,37,*generation2)));
+    require(rerolled.enabled(37));
+    require(!validGeneration("../bad"));
+    require(writeFile(generationPath(root),"../bad\n"));
+    Session invalidGeneration(root);
+    require(!invalidGeneration.enabled(37));
+    require(reroll(root) && currentGeneration(root) && validGeneration(*currentGeneration(root)));
+    require(!reroll({}));
     std::filesystem::remove_all(root);
-    std::cout<<"Independent feature IDs, overlapping random groups, migration and backend cache tests passed ("
+    std::cout<<"Independent feature IDs, overlapping random groups, migration, reroll and backend cache tests passed ("
         <<both<<" of 200000 sample players selected both 5% features)\n";
 }

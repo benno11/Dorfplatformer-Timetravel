@@ -43,7 +43,7 @@ inline bool commandAllowed(const std::string& command, const std::string& arg) {
     if (command == "inc" || command == "dec")
         return arg == "music_volume" || arg == "sfx_volume" || arg == "ui_scale_percent" || arg == "ui_edge_padding";
     for (const auto* allowed : {"back", "exit", "quit", "world", "campaign", "saved", "save_slot", "quick_resume", "select_save",
-        "android_retirement_continue", "delete_save", "save_backup", "save_restore", "backup_path", "start", "toggle", "bind", "inc", "dec", "updater", "copy"})
+        "android_retirement_continue", "delete_save", "save_backup", "save_restore", "backup_path", "start", "toggle", "bind", "inc", "dec", "updater", "copy", "reroll_feature_experiments"})
         if (command == allowed) return true;
     return false;
 }

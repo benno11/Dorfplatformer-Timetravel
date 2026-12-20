@@ -100,8 +100,54 @@ inline bool writeFile(const std::filesystem::path& path,const std::string& data)
     }
     return true;
 }
-inline std::filesystem::path bucketPath(const std::filesystem::path& root,FeatureId id) {
-    return root/"feature-experiments"/"buckets"/(std::to_string(id)+".txt");
+// Generation zero uses existing preview-build buckets. A reroll changes one
+// small pointer atomically; live sessions continue using their original folder.
+inline std::filesystem::path generationPath(const std::filesystem::path& root) {
+    return root/"feature-experiments"/"generation.txt";
+}
+inline bool validGeneration(const std::string& value) {
+    if(value.size()!=32) return false;
+    for(char ch:value) if(!((ch>='0' && ch<='9') || (ch>='a' && ch<='f'))) return false;
+    return true;
+}
+inline std::optional<std::string> currentGeneration(const std::filesystem::path& root) {
+    if(root.empty()) return std::nullopt;
+    std::error_code ec;
+    const auto path=generationPath(root);
+    const bool exists=std::filesystem::exists(path,ec);
+    if(ec) return std::nullopt;
+    if(!exists) return std::string{}; // existing installations keep their buckets
+    auto data=readFile(path,33);
+    if(!data) return std::nullopt;
+    if(!data->empty() && data->back()=='\n') data->pop_back();
+    if(!validGeneration(*data)) return std::nullopt;
+    return *data;
+}
+inline std::filesystem::path bucketFolder(const std::filesystem::path& root,const std::string& generation) {
+    const auto dir=root/"feature-experiments";
+    return generation.empty()?dir/"buckets":dir/"generations"/generation/"buckets";
+}
+inline std::filesystem::path bucketPath(const std::filesystem::path& root,FeatureId id,const std::string& generation="") {
+    return bucketFolder(root,generation)/(std::to_string(id)+".txt");
+}
+inline bool reroll(const std::filesystem::path& root) {
+    if(root.empty()) return false;
+    const auto current=currentGeneration(root);
+    try {
+        std::random_device random;
+        std::uniform_int_distribution<int> nibble(0,15);
+        constexpr char hex[]="0123456789abcdef";
+        for(int attempt=0;attempt<4;++attempt) {
+            std::string next;
+            for(int i=0;i<32;++i) next+=hex[nibble(random)];
+            if(current && *current==next) continue;
+            std::error_code ec;
+            if(std::filesystem::exists(bucketFolder(root,next).parent_path(),ec)) continue;
+            if(ec) return false;
+            return writeFile(generationPath(root),next+"\n");
+        }
+    } catch(...) { /* random source unavailable */ }
+    return false;
 }
 inline std::filesystem::path configPath(const std::filesystem::path& root) {
     return root/"feature-experiments"/"config.json";
@@ -121,9 +167,9 @@ inline bool cacheConfig(const std::filesystem::path& root,const std::string& res
     auto config=parseConfig(response);
     return config && writeFile(configPath(root),serializeConfig(*config));
 }
-inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id) {
-    if(root.empty() || !validId(id)) return invalidBucket;
-    const auto file=bucketPath(root,id);
+inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id,const std::string& generation="") {
+    if(root.empty() || !validId(id) || (!generation.empty() && !validGeneration(generation))) return invalidBucket;
+    const auto file=bucketPath(root,id,generation);
     std::error_code ec;
     if(std::filesystem::exists(file,ec))
         return readNumber(file,bucketCount-1).value_or(invalidBucket);
@@ -132,7 +178,7 @@ inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id) {
     // Feature 1 was shipped in preview builds before IDs existed. Migrate
     // its original random number, including fail-closed behavior on corruption.
     const auto legacy=root/"main-menu-ab-bucket.txt";
-    if(id==mainMenu && std::filesystem::exists(legacy,ec)) {
+    if(generation.empty() && id==mainMenu && std::filesystem::exists(legacy,ec)) {
         bucket=readNumber(legacy,bucketCount-1).value_or(invalidBucket);
     } else {
         if(ec) return invalidBucket;
@@ -150,17 +196,18 @@ inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id) {
 class Session {
     const std::filesystem::path root;
     const Configuration config;
+    const std::optional<std::string> generation;
     std::mutex mutex;
     std::map<FeatureId,bool> decisions;
 public:
-    explicit Session(std::filesystem::path saveRoot):root(std::move(saveRoot)),config(cachedConfig(root)) {}
+    explicit Session(std::filesystem::path saveRoot):root(std::move(saveRoot)),config(cachedConfig(root)),generation(currentGeneration(root)) {}
     bool enabled(FeatureId id) {
-        if(!validId(id)) return false;
+        if(!validId(id) || !generation) return false;
         const auto percent=config.find(id);
         if(percent==config.end() || percent->second==0) return false;
         std::lock_guard<std::mutex> lock(mutex);
         if(auto it=decisions.find(id);it!=decisions.end()) return it->second;
-        const bool decision=selected(loadOrCreateBucket(root,id),percent->second);
+        const bool decision=selected(loadOrCreateBucket(root,id,*generation),percent->second);
         decisions.emplace(id,decision);
         return decision;
     }
@@ -168,4 +215,6 @@ public:
 
 // Game-wide entry point: use after the save root and network runtime are set up.
 bool enabled(FeatureId id);
+// Change all feature assignments for the next launch, without changing config or saves.
+bool rerollForNextLaunch();
 }
