@@ -1573,6 +1573,22 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     v["client_version_id"] = fallbackText(ctx.versionIdString,"dev");
     v["log_path"] = ctx.getLogPath ? ctx.getLogPath() : "";
     v["logcat_status"] = ctx.getLogcatStatus ? ctx.getLogcatStatus() : "";
+    if(name=="settingsexperiments") {
+        // Capture the revision before building rows. If the background fetch
+        // finishes during enumeration, the next frame rebuilds this list.
+        v["feature_experiment_revision"]=std::to_string(FeatureExperiments::statusRevision());
+        for(const auto& feature:FeatureExperiments::statusList()) {
+            const auto state=[&](bool enabled) {
+                return feature.available?(enabled?"ENABLED":"DISABLED"):"UNAVAILABLE";
+            };
+            row("feature_experiments",{
+                {"id",std::to_string(feature.id)},{"name",feature.name},
+                {"current",state(feature.currentEnabled)},{"next",state(feature.nextEnabled)},
+                {"current_percent",std::to_string(feature.currentPercentage)},
+                {"next_percent",std::to_string(feature.nextPercentage)}
+            });
+        }
+    }
     if (name == "gamelog") {
         const auto lines = ctx.getLogLines ? ctx.getLogLines() : std::vector<std::string>{};
         for (size_t i = lines.size() > 50 ? lines.size() - 50 : 0; i < lines.size(); ++i) {
@@ -2434,8 +2450,9 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         int choice=0;
         if(!SDL_ShowMessageBox(&dialog,&choice) || choice!=1) return SlimMenuExit::Continue;
         if(FeatureExperiments::rerollForNextLaunch()) {
+            runtime.vars["__reload_menu"]="1";
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION,"A/B testing IDs rerolled",
-                "Restart the game to receive new experiment assignments.",ctx.win);
+                "Check the experiment list for the upcoming assignments. Restart the game to apply them.",ctx.win);
         } else {
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Could not reroll A/B testing IDs",
                 "The experiment settings could not be saved. Your existing assignments have not been changed.",ctx.win);
@@ -3330,6 +3347,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             if (ctx.pollUpdaterAutoRelaunch) ctx.pollUpdaterAutoRelaunch();
             if (!*ctx.running) return SlimMenuExit::Quit;
             if (currentMenu == "settingsupdater" && readUpdaterState(ctx) != runtime.updater) goto next_menu;
+            if(currentMenu=="settingsexperiments" && runtime.vars["feature_experiment_revision"]!=
+                std::to_string(FeatureExperiments::statusRevision())) goto next_menu;
             if (runtime.characterFileDialog) {
                 auto request = runtime.characterFileDialog;
                 bool ready, failed;

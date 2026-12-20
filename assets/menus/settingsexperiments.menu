@@ -1,0 +1,13 @@
+cut 8 8
+center
+title "A/B Experiments"
+include settingssidebar
+button "Reroll A/B Testing IDs" reroll_feature_experiments
+text "On restart: based on the saved assignments and percentages." wrap
+foreach feature_experiments
+text "ID ${row.id} - ${row.name}" wrap
+text "Current: ${row.current} (${row.current_percent}%)" wrap
+text "On restart: ${row.next} (${row.next_percent}%)" wrap
+endfor
+snap center bottom
+button "Back" menu settingsgeneral

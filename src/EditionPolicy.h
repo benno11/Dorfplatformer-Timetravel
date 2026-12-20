@@ -22,7 +22,7 @@ inline bool menuAllowed(const std::string& menu) {
     if (menu.rfind("achievement:", 0) == 0) return achievementAvailable(menu.substr(12));
     if (menu == "update3welcome" || menu == "update3history1" || menu == "update3history2" || menu == "update3history3" || menu == "update3history4") return true;
     for (const auto* allowed : {"mainsetting", "androidnotice", "androidretirement", "androidended", "quicklaunch", "mainplay", "saveplay", "worldselect", "savesettings", "savedelete",
-        "settingsgeneral", "settingsdisplay", "settingsaudio", "settingscontrols", "settingsdebug",
+        "settingsgeneral", "settingsexperiments", "settingsdisplay", "settingsaudio", "settingscontrols", "settingsdebug",
         "settingsabout", "settingsaboutrevision", "settingsupdater", "achievements", "settingslogging", "gamelog"})
         if (menu == allowed) return true;
     return false;

@@ -8,12 +8,20 @@
 #include <random>
 #include <string>
 #include <utility>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 namespace FeatureExperiments {
 using FeatureId=std::uint32_t;
 // Never reuse a released ID for a different feature.
 inline constexpr FeatureId mainMenu=1;
+struct FeatureDefinition { FeatureId id; const char* name; };
+// Only features implemented in this binary are named/available in the UI.
+inline constexpr FeatureDefinition registeredFeatures[]={{mainMenu,"New main menu"}};
+inline bool isRegistered(FeatureId id) {
+    for(const auto& feature:registeredFeatures) if(feature.id==id) return true;
+    return false;
+}
 inline constexpr FeatureId maxFeatureId=2147483647;
 inline constexpr int bucketCount=10000;
 inline constexpr int invalidBucket=bucketCount;
@@ -169,6 +177,10 @@ inline bool cacheConfig(const std::filesystem::path& root,const std::string& res
 }
 inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id,const std::string& generation="") {
     if(root.empty() || !validId(id) || (!generation.empty() && !validGeneration(generation))) return invalidBucket;
+    // Current and preview sessions may be queried concurrently. A shared lock
+    // prevents either session from overwriting the other's first random draw.
+    static std::mutex bucketMutex;
+    std::lock_guard<std::mutex> storageLock(bucketMutex);
     const auto file=bucketPath(root,id,generation);
     std::error_code ec;
     if(std::filesystem::exists(file,ec))
@@ -201,6 +213,11 @@ class Session {
     std::map<FeatureId,bool> decisions;
 public:
     explicit Session(std::filesystem::path saveRoot):root(std::move(saveRoot)),config(cachedConfig(root)),generation(currentGeneration(root)) {}
+    const Configuration& configuration() const { return config; }
+    int percentage(FeatureId id) const {
+        const auto it=config.find(id);
+        return it==config.end()?0:it->second;
+    }
     bool enabled(FeatureId id) {
         if(!validId(id) || !generation) return false;
         const auto percent=config.find(id);
@@ -213,8 +230,44 @@ public:
     }
 };
 
+struct FeatureStatus {
+    FeatureId id=0;
+    std::string name;
+    bool available=false, currentEnabled=false, nextEnabled=false;
+    int currentPercentage=0, nextPercentage=0;
+};
+
+// Preview the *persisted* next generation rather than drawing a transient
+// extra random number. A new Session at restart reads those exact buckets.
+inline std::vector<FeatureStatus> collectStatus(Session& current,const std::filesystem::path& root) {
+    Session next(root);
+    std::map<FeatureId,const char*> ids;
+    for(const auto& [id,percent]:current.configuration()) ids.try_emplace(id,nullptr);
+    for(const auto& [id,percent]:next.configuration()) ids.try_emplace(id,nullptr);
+    for(const auto& feature:registeredFeatures) ids[feature.id]=feature.name;
+    std::vector<FeatureStatus> result;
+    result.reserve(ids.size());
+    for(const auto& [id,name]:ids) {
+        FeatureStatus status;
+        status.id=id;
+        status.available=name!=nullptr;
+        status.name=name?name:"Not in this build";
+        status.currentPercentage=current.percentage(id);
+        status.nextPercentage=next.percentage(id);
+        if(status.available) {
+            status.currentEnabled=current.enabled(id);
+            status.nextEnabled=next.enabled(id);
+        }
+        result.push_back(std::move(status));
+    }
+    return result;
+}
+
 // Game-wide entry point: use after the save root and network runtime are set up.
 bool enabled(FeatureId id);
 // Change all feature assignments for the next launch, without changing config or saves.
 bool rerollForNextLaunch();
+std::vector<FeatureStatus> statusList();
+// Changes after a configuration refresh or reroll; cheap to poll on the list screen.
+unsigned statusRevision();
 }

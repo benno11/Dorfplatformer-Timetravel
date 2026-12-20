@@ -1,4 +1,7 @@
 #include "FeatureExperiments.h"
+#include "MenuScriptTemplate.h"
+#include "EditionPolicy.h"
+#include "ExperimentPolicy.h"
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -136,7 +139,63 @@ int main() {
     require(!invalidGeneration.enabled(37));
     require(reroll(root) && currentGeneration(root) && validGeneration(*currentGeneration(root)));
     require(!reroll({}));
+    require(isRegistered(mainMenu) && !isRegistered(2));
+    // The preview reserves the next launch's actual random bucket; listing
+    // it repeatedly does not reroll. Unknown server IDs are only informational.
+    const auto listRoot=root/"list-preview";
+    require(cacheConfig(listRoot,serializeConfig({{1,5},{2,100}})));
+    require(writeFile(bucketPath(listRoot,1),"499\n"));
+    Session listCurrent(listRoot);
+    auto rows=collectStatus(listCurrent,listRoot);
+    require(rows.size()==2 && rows[0].id==mainMenu && rows[0].available &&
+        rows[0].name=="New main menu" && rows[0].currentEnabled && rows[0].nextEnabled);
+    require(rows[1].id==2 && !rows[1].available && !rows[1].currentEnabled &&
+        !rows[1].nextEnabled && rows[1].nextPercentage==100);
+    require(!std::filesystem::exists(bucketPath(listRoot,2)));
+    require(reroll(listRoot));
+    const auto listGeneration=currentGeneration(listRoot);
+    require(listGeneration && validGeneration(*listGeneration));
+    require(cacheConfig(listRoot,serializeConfig({{1,5},{3,20}})));
+    rows=collectStatus(listCurrent,listRoot);
+    require(rows.size()==3 && rows[0].currentEnabled && rows[0].nextPercentage==5);
+    require(rows[1].id==2 && rows[1].currentPercentage==100 && rows[1].nextPercentage==0 &&
+        !rows[1].available);
+    require(rows[2].id==3 && !rows[2].available && rows[2].nextPercentage==20);
+    const auto previewBucket=readNumber(bucketPath(listRoot,1,*listGeneration),9999);
+    require(previewBucket && rows[0].nextEnabled==selected(*previewBucket,5));
+    const auto repeat=collectStatus(listCurrent,listRoot);
+    require(repeat[0].nextEnabled==rows[0].nextEnabled &&
+        readNumber(bucketPath(listRoot,1,*listGeneration),9999)==previewBucket);
+    Session actualNextLaunch(listRoot);
+    require(actualNextLaunch.enabled(mainMenu)==rows[0].nextEnabled);
+    require(cacheConfig(listRoot,serializeConfig({})));
+    const auto disabledPreview=collectStatus(listCurrent,listRoot);
+    require(disabledPreview[0].available && disabledPreview[0].currentEnabled &&
+        !disabledPreview[0].nextEnabled && disabledPreview[0].nextPercentage==0);
+
+    // Check the installed MenuScript expands the status rows and exposes the
+    // reroll action, including in Lite and stable builds.
+    std::ifstream menuFile("assets/menus/settingsexperiments.menu");
+    require(bool(menuFile));
+    const std::string menuSource((std::istreambuf_iterator<char>(menuFile)),std::istreambuf_iterator<char>());
+    MenuScript::Tables data;
+    data["feature_experiments"].push_back({{"id","1"},{"name","New main menu"},
+        {"current","ENABLED"},{"next","DISABLED"},{"current_percent","5"},{"next_percent","0"}});
+    const auto expanded=MenuScript::expand(MenuScript::parse(menuSource),data,[](const std::string&){return false;});
+    bool foundCurrent=false,foundNext=false,foundReroll=false;
+    for(const auto& line:expanded) {
+        if(line.parts.size()>=2 && line.parts[0]=="text") {
+            foundCurrent|=line.parts[1]=="Current: ENABLED (5%)";
+            foundNext|=line.parts[1]=="On restart: DISABLED (0%)";
+        }
+        if(line.parts.size()>=3 && line.parts[0]=="button") foundReroll|=line.parts[2]=="reroll_feature_experiments";
+    }
+    require(foundCurrent && foundNext && foundReroll);
+    require(Edition::menuAllowed("settingsexperiments") &&
+        Edition::commandAllowed("reroll_feature_experiments",""));
+    require(ExperimentPolicy::menuAllowed("3.0.1","settingsexperiments") &&
+        ExperimentPolicy::commandAllowed("3.0.1","reroll_feature_experiments",""));
     std::filesystem::remove_all(root);
-    std::cout<<"Independent feature IDs, overlapping random groups, migration, reroll and backend cache tests passed ("
+    std::cout<<"Independent feature IDs, overlapping random groups, migration, reroll, next-launch preview and backend cache tests passed ("
         <<both<<" of 200000 sample players selected both 5% features)\n";
 }
