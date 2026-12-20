@@ -1,0 +1,44 @@
+import base64
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+spec=importlib.util.spec_from_file_location("feature_config",Path(__file__).with_name("set-feature-experiment.py"))
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class FeatureConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        self.initial={"schema":1,"features":[{"id":1,"percentage":5}]}
+
+    def test_independent_updates(self):
+        both=module.update_config(self.initial,2,20)
+        self.assertEqual(module.checked_features(both),{1:5,2:20})
+        self.assertEqual(module.checked_features(module.update_config(both,1,0)),{1:0,2:20})
+        self.assertEqual(module.checked_features(module.update_config(both,2,100)),{1:5,2:100})
+        self.assertEqual(module.checked_features(self.initial),{1:5})
+
+    def test_reject_invalid(self):
+        for key,percent in [(0,5),(-1,5),(True,5),(2**31,5),(1,101),(1,-1),(1,True),(1,5.5)]:
+            with self.subTest(key=key,percent=percent), self.assertRaises(ValueError):
+                module.update_config(self.initial,key,percent)
+        for config in [None,{"schema":2,"features":[]},{"schema":True,"features":[]},
+                       {"schema":1,"features":[{"id":1,"percentage":5},{"id":1,"percentage":20}]},
+                       {"schema":1,"features":[{"id":0,"percentage":5}]}]:
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                module.checked_features(config)
+
+    def test_optimistic_update_request(self):
+        response={"sha":"old-blob","content":base64.b64encode(json.dumps(self.initial).encode()).decode()}
+        request=module.prepare_request(response,"17","25")
+        self.assertEqual(request["sha"],"old-blob")
+        self.assertEqual(module.checked_features(json.loads(base64.b64decode(request["content"]))),{1:5,17:25})
+        for key,percent in [("01","5"),("1","5.0"),("1","-1"),("1","101"),("1; echo bad","5")]:
+            with self.assertRaises(ValueError):
+                module.prepare_request(response,key,percent)
+
+
+if __name__ == "__main__":
+    unittest.main()

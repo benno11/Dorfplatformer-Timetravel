@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       rollout_percentage:
-        description: Legacy release input (must be 100; use Update main menu experiment for UI testing)
+        description: Legacy release input (must be 100; use Update feature experiment for UI testing)
         type: string
         default: '100'
         required: false
@@ -26,7 +26,7 @@ jobs:
           LEGACY_PERCENTAGE: ${{ inputs.rollout_percentage }}
         run: |
           if [ -n "$LEGACY_PERCENTAGE" ] && [ "$LEGACY_PERCENTAGE" != 100 ]; then
-            echo "::error::Stable updates are no longer staged; use Update main menu experiment for UI A/B testing."
+            echo "::error::Stable updates are no longer staged; use Update feature experiment for UI A/B testing."
             exit 1
           fi
       - name: Test build-ID resolution

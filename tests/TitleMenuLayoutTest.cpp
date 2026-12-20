@@ -1,6 +1,4 @@
 #include "TitleMenuLayout.h"
-#include "MainMenuExperiment.h"
-#include <chrono>
 #include "MenuScriptTemplate.h"
 #include <cstdlib>
 #include <iostream>
@@ -60,29 +58,5 @@ int main() {
         require(MenuScript::view(line).images.empty());
     const auto fitted=MenuScript::fitImage({10,20,100,100},200,100);
     require(fitted.x==10 && fitted.y==45 && fitted.w==100 && fitted.h==50);
-    using namespace MainMenuExperiment;
-    for(int percent : {0,5,50,100}) {
-        int assigned=0;
-        for(int bucket=0;bucket<bucketCount;++bucket) assigned+=useNewMenu(bucket,percent);
-        require(assigned==100*percent);
-    }
-    require(useNewMenu(499,5) && !useNewMenu(500,5));
-    require(!useNewMenu(-1,100) && !useNewMenu(invalidBucket,100));
-    require(!useNewMenu(0,101) && !useNewMenu(0,-1));
-    for(auto invalid:{"", "5.5", "-1", "101", "5 junk", "1000000000", "abc"})
-        require(!parseNumber(invalid,100));
-    const auto root=std::filesystem::temp_directory_path()/("menu-ab-test-"+std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
-    require(cachedPercentage(root)==5);
-    int bucket=loadOrCreateBucket(root);
-    require(bucket>=0 && bucket<bucketCount && loadOrCreateBucket(root)==bucket);
-    require(cachePercentage(root,"25\n") && cachedPercentage(root)==25);
-    require(!cachePercentage(root,"invalid") && cachedPercentage(root)==25);
-    require(cachePercentage(root,"0") && cachedPercentage(root)==0);
-    require(cachePercentage(root,"100") && cachedPercentage(root)==100);
-    require(loadOrCreateBucket(root)==bucket);
-    require(writeNumber(root/"main-menu-ab-bucket.txt",10000));
-    require(loadOrCreateBucket(root)==invalidBucket);
-    std::filesystem::remove_all(root);
-    std::cout<<"Responsive title menu, image component and 5% experiment tests passed\n";
+    std::cout<<"Responsive title menu and image component tests passed\n";
 }

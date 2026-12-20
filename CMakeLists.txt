@@ -217,6 +217,7 @@ set(PLATFORMER_GAME_SOURCES
   src/CrashReporter.cpp
   src/CustomBootLoader.cpp
   src/FrontendMenu.cpp
+  src/FeatureExperiments.cpp
   src/SlimMenuSystem.cpp
   src/AudioSystem.cpp
   src/AndroidAudioBridge.cpp

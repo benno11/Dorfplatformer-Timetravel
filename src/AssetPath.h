@@ -11,7 +11,7 @@ bool UploadIntegratedLevel(const std::string& payload,std::string& status);
 
 std::string ResolveAssetPath(const std::string& path);
 std::string ReadTextFile(const std::string& path);
-// Updater-only transport; available in Lite without enabling online levels.
+// Unauthenticated public configuration transport (updates and feature experiments); available in Lite.
 std::string ReadUpdateManifest(const std::string& url);
 // Poll the returned future from a game/menu update; do not block on get().
 std::future<std::string> ReadTextFileAsync(std::string path);

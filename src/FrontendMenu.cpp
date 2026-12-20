@@ -35,7 +35,7 @@
 #include "TextRenderer.h"
 #include "UiScale.h"
 #include "TitleMenuLayout.h"
-#include "MainMenuExperiment.h"
+#include "FeatureExperiments.h"
 #include "ButtonAnimation.h"
 #include "QuickLaunch.h"
 
@@ -108,28 +108,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     ModalBackdrop quitBackdrop;
     bool titleFrameReady=false;
     int closeMenuSel = 0;
-    // Freeze the assigned menu for the entire process. A network refresh
-    // writes the next startup's percentage, never switches an active screen.
-    bool useNewTitleMenu = false;
-    if(!settingsOnly && !welcomeOnly) {
-        static const bool assigned = [] {
-            const auto root=std::filesystem::u8path(GetAppSaveRootPath());
-            const int bucket=MainMenuExperiment::loadOrCreateBucket(root);
-            const int percentage=MainMenuExperiment::cachedPercentage(root);
-            SDL_Log("MAIN MENU EXPERIMENT: %s (%d%%)",MainMenuExperiment::useNewMenu(bucket,percentage)?"new":"classic",percentage);
-            // The integrated/LAN mode remains offline; no login or telemetry is used.
-            if(!AndroidRetirement::active() && !GetLocalServerPreferences().enabled && GetNetworkRuntime()) {
-                try {
-                    (void)SubmitNetworkOperation([root] {
-                        const auto response=ReadUpdateManifest(MainMenuExperiment::percentageUrl);
-                        MainMenuExperiment::cachePercentage(root,response);
-                    });
-                } catch(...) { /* keep last known percentage */ }
-            }
-            return MainMenuExperiment::useNewMenu(bucket,percentage);
-        }();
-        useNewTitleMenu=assigned;
-    }
+    const bool useNewTitleMenu = !settingsOnly && !welcomeOnly &&
+        FeatureExperiments::enabled(FeatureExperiments::mainMenu);
     int menuSel = useNewTitleMenu ? 1 : -1;
     ButtonAnimations buttonAnimations;
     Uint64 inputBlockUntilTicks = 0;

@@ -97,6 +97,6 @@ objects and their assets are removed; Git tags, branches, Actions artifacts and
 workflow history are not deleted. Links outside the known reference sources
 are not tracked, so review the preview before applying.
 
-## Main-menu A/B experiment (3.0.1+)
+## Independent feature A/B experiments (3.0.1+)
 
-The **Update stable** workflow publishes the same stable game build to all installations. The new title screen starts at 5%; the remaining 95% see the original title. Use **Update main menu experiment** to change the feature percentage without changing the release or downloading new game packages. Each edition persists its own random installation bucket; the cached percentage is used offline and an online refresh applies on the next launch. Legacy staged-release metadata remains readable for older configurations, but stable publication no longer emits a staged build. See [3.0.1 development](docs/UPDATE_3_0_1.md).
+The **Update stable** workflow publishes the same stable game build to all installations. Use **Update feature experiment** to update a numeric feature ID's rollout percentage without downloading a newer game build. ID 1 is the new title screen (5% initially); each additional ID gets a separate persisted random installation bucket, so players can receive multiple experiments simultaneously. The configuration is cached offline and an online refresh applies on the next launch. Unknown IDs do not download or execute code. Legacy staged-release metadata remains readable for older configurations, but stable publication no longer emits a staged build. See [3.0.1 development](docs/UPDATE_3_0_1.md).
