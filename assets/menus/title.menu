@@ -8,7 +8,7 @@ control editor "EDIT" menu mainedit Editor_logo
 control quicklaunch "QUICK LAUNCH" menu quicklaunch
 set quick_width 260
 set quick_height 48
-set quick_y 430
+set quick_y 521
 set settings_size 64
 set settings_margin 20
 set button_size 126
@@ -16,6 +16,6 @@ set button_gap 38
 set button_center_y 270
 set canvas_center_x 480
 set footer_y 496
-set version_label "v${client_version} | Build ${client_version_id}${edition_label}"
-set copyright_label "Copyright (c) Benno111 2024 - 2026"
+set version_label "v${client_version}"
+set copyright_label "Copyright (c) Benno111 2024 - 2027"
 control android_info "Android support information" menu androidnotice
