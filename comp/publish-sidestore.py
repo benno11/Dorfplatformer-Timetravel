@@ -16,6 +16,15 @@ STABLE_MANIFEST_URL = 'https://benno111.github.io/Dorfplatformer-API/update-mani
 CHANNELS = ('stable', 'prerelease', 'nightly')
 ANCHOR = dt.datetime(2026, 11, 10, tzinfo=dt.timezone.utc)
 
+# The operator published draft-main-572 as stable 3.0.0 instead of the
+# scheduled draft-main-569. Its real bundle build is 500. The legacy stable
+# API document identifies 572 but omits iOS. Only bridge this exact release;
+# subsequent stable releases must continue to use their normal updater pins.
+STABLE_300_RELEASE = 'draft-main-572'
+STABLE_300_COMMIT = 'dd0f292cfbf137ac4f56787b5c9a3c407def3622'
+STABLE_300_VERSION = '3.0.0'
+STABLE_300_BUILD = 500
+
 def gh(*args):
     return subprocess.check_output(['gh', *args], text=True)
 
@@ -157,6 +166,10 @@ def verify_updater_asset(ipa, release, manifest, commit):
     _, url = updater_package(manifest)
     if release.get('draft') or commit != manifest.get('commit'):
         raise ValueError('Updater package release is private or points to a different commit')
+    if manifest.get('require_stable_release') and (
+            release.get('draft') is not False or release.get('prerelease') is not False
+            or not release.get('published_at')):
+        raise ValueError('Selected stable release is not publicly published as stable')
     asset = next((a for a in release['assets'] if a['name'] == ipa.name), None)
     if not asset or asset.get('browser_download_url', '').lower() != url.lower():
         raise ValueError('Updater package is missing from its release')
@@ -225,6 +238,31 @@ def stable_rollout_ready(plan, now, stable=None):
     return True
 
 
+def selected_stable_300(stable):
+    # The public stable API must still select the exact operator-approved
+    # release. Never infer a different release from the latest workflow.
+    base = f'https://github.com/{REPO}/releases'
+    installer = f'{base}/download/{STABLE_300_RELEASE}/platformer-x64-windows-installer.exe'
+    ipa_url = f'{base}/download/{STABLE_300_RELEASE}/platformer-ios-device.ipa'
+    metadata = stable.get('channels', {}).get('stable', {})
+    if (stable.get('channel') != 'stable' or stable.get('version') != STABLE_300_VERSION
+            or str(stable.get('version_id')) not in (str(STABLE_300_BUILD), '572')
+            or str(stable.get('installer_url', '')).lower() != installer.lower()
+            or metadata.get('source_release_url', f'{base}/tag/{STABLE_300_RELEASE}').lower()
+                != f'{base}/tag/{STABLE_300_RELEASE}'.lower()):
+        return None
+    ios = stable.get('installer_urls', {}).get('ios', {}).get('arm64')
+    if ios and ios.lower() != ipa_url.lower():
+        raise ValueError('Stable API points to a different iOS package')
+    # publish_updater verifies the release commit, public stable status,
+    # asset SHA-256, size and the IPA bundle's exact version/build.
+    return dict(channel='stable', target='ios-arm64', edition='full',
+                source_release=STABLE_300_RELEASE, commit=STABLE_300_COMMIT,
+                version=STABLE_300_VERSION, version_id=STABLE_300_BUILD,
+                built_at='2026-12-21T06:07:21Z', require_stable_release=True,
+                installer_urls={'ios': {'arm64': ipa_url}})
+
+
 def read_updater_manifest(channel):
     if channel not in CHANNELS:
         raise ValueError('Unknown updater channel')
@@ -235,6 +273,9 @@ def read_updater_manifest(channel):
         if not stable_rollout_ready(plan, now):
             return None
         stable = read_stable_manifest()
+        selected = selected_stable_300(stable)
+        if selected is not None:
+            return selected
         if not stable_rollout_ready(plan, now, stable):
             return None
         if stable.get('channel', 'stable') != 'stable':
@@ -282,6 +323,8 @@ def publish_updater(module, output, channel):
         # under a build number that could have been reused by another run.
         source = module.generate(ipa, url, manifest['built_at'], output, channel)
         version = source['apps'][0]['versions'][0]
+        if manifest.get('require_stable_release') and version['version'] != manifest['version']:
+            raise ValueError('Selected stable IPA contains a different app version')
         if check_updater_build(manifest, source_tag, version['buildVersion'], channel):
             print(f"::warning::{channel} updater reports release/workflow number {manifest['version_id']}; "
                   f"the exact published IPA contains build {version['buildVersion']}. Using its real bundle version.")

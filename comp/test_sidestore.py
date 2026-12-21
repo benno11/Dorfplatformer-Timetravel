@@ -249,6 +249,53 @@ class StableUpdaterSelection(unittest.TestCase):
         return dict(channel='stable', version_id=498, installer_urls={'ios': {'arm64':
             f'https://github.com/{publisher.REPO}/releases/download/draft-main-498/platformer-ios-device.ipa'}})
 
+    def test_operator_selected_300_uses_verified_real_build_not_release_number(self):
+        from unittest.mock import patch
+        tag = publisher.STABLE_300_RELEASE
+        base = f'https://github.com/{publisher.REPO}/releases'
+        stable = dict(channel='stable', version='3.0.0', version_id=572,
+                      installer_url=f'{base}/download/{tag}/platformer-x64-windows-installer.exe',
+                      installer_urls={'windows': {'x64': f'{base}/download/{tag}/platformer-x64-windows-installer.exe'}})
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=None), \
+                patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+                patch.object(publisher, 'read_platform_manifest') as platform:
+            manifest = publisher.read_updater_manifest('stable')
+            self.assertEqual(publisher.updater_package(manifest)[0], tag)
+            self.assertEqual(manifest['commit'], publisher.STABLE_300_COMMIT)
+            self.assertEqual(manifest['version_id'], 500)
+            self.assertTrue(manifest['require_stable_release'])
+            platform.assert_not_called()
+        stable['version_id'] = 500
+        self.assertEqual(publisher.selected_stable_300(stable)['version_id'], 500)
+        for bad in ({**stable, 'channel': 'nightly'}, {**stable, 'version': '3.0.1'},
+                    {**stable, 'version_id': 501},
+                    {**stable, 'installer_url': stable['installer_url'].replace(tag, 'draft-main-569')},
+                    {**stable, 'channels': {'stable': {'source_release_url': f'{base}/tag/draft-main-569'}}}):
+            self.assertIsNone(publisher.selected_stable_300(bad))
+        with self.assertRaises(ValueError):
+            publisher.selected_stable_300({**stable, 'installer_urls': {'ios': {'arm64': 'wrong'}}})
+
+    def test_operator_selected_stable_requires_public_stable_release(self):
+        import hashlib
+        base = f'https://github.com/{publisher.REPO}/releases'
+        tag = publisher.STABLE_300_RELEASE
+        stable = dict(channel='stable', version='3.0.0', version_id=572,
+                      installer_url=f'{base}/download/{tag}/platformer-x64-windows-installer.exe')
+        manifest = publisher.selected_stable_300(stable)
+        data = b'ipa'
+        asset = dict(name='platformer-ios-device.ipa', size=len(data),
+                     digest='sha256:' + hashlib.sha256(data).hexdigest(),
+                     browser_download_url=manifest['installer_urls']['ios']['arm64'])
+        release = dict(draft=False, prerelease=False, published_at='2026-12-21T06:07:21Z', assets=[asset])
+        with tempfile.TemporaryDirectory() as directory:
+            ipa = Path(directory) / asset['name']
+            ipa.write_bytes(data)
+            publisher.verify_updater_asset(ipa, release, manifest, publisher.STABLE_300_COMMIT)
+            for bad in ({**release, 'draft': True}, {**release, 'prerelease': True},
+                        {**release, 'published_at': None}):
+                with self.assertRaises(ValueError):
+                    publisher.verify_updater_asset(ipa, bad, manifest, publisher.STABLE_300_COMMIT)
+
     def test_scheduled_stable_is_empty_until_release_is_live(self):
         import datetime as dt
         plan = dict(publish_at='2026-12-21T05:00:00Z', version_id=500,
