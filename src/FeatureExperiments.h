@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -15,9 +16,15 @@ namespace FeatureExperiments {
 using FeatureId=std::uint32_t;
 // Never reuse a released ID for a different feature.
 inline constexpr FeatureId mainMenu=1;
+inline constexpr FeatureId slimLoading=2;
+inline constexpr FeatureId slimStartup=3;
+inline constexpr FeatureId slimGameOver=4;
 struct FeatureDefinition { FeatureId id; const char* name; };
 // Only features implemented in this binary are named/available in the UI.
-inline constexpr FeatureDefinition registeredFeatures[]={{mainMenu,"New main menu"}};
+inline constexpr FeatureDefinition registeredFeatures[]={
+    {mainMenu,"New main menu"}, {slimLoading,"Slim loading screen"},
+    {slimStartup,"Slim startup screen"}, {slimGameOver,"Slim game over popup"}
+};
 inline bool isRegistered(FeatureId id) {
     for(const auto& feature:registeredFeatures) if(feature.id==id) return true;
     return false;
@@ -29,11 +36,24 @@ inline constexpr std::size_t maxConfigBytes=65536;
 inline constexpr std::size_t maxFeatures=256;
 inline constexpr const char* configUrl=
     "https://benno111.github.io/Dorfplatformer-API/feature-experiments.json";
-using Configuration=std::map<FeatureId,int>;
+using Configuration=std::map<FeatureId,double>;
 inline bool validId(FeatureId id) { return id>0 && id<=maxFeatureId; }
-inline bool selected(int bucket,int percentage) {
-    return bucket>=0 && bucket<bucketCount && percentage>=0 && percentage<=100 &&
-        bucket<percentage*(bucketCount/100);
+inline bool validPercentage(double percentage) {
+    return std::isfinite(percentage) && percentage>=0 && percentage<=100 &&
+        std::abs(percentage*100-std::round(percentage*100))<1e-7;
+}
+inline bool selected(int bucket,double percentage) {
+    return bucket>=0 && bucket<bucketCount && validPercentage(percentage) &&
+        bucket<std::lround(percentage*(bucketCount/100));
+}
+inline std::string percentageLabel(double percentage) {
+    const auto bp=std::lround(percentage*100);
+    auto label=std::to_string(bp/100);
+    if(bp%100) {
+        label+="."+std::to_string(100+bp%100).substr(1);
+        if(label.back()=='0') label.pop_back();
+    }
+    return label;
 }
 
 // Validate the whole response before replacing a last-known-good configuration.
@@ -49,11 +69,11 @@ inline std::optional<Configuration> parseConfig(const std::string& body) {
         Configuration config;
         for(const auto& item:json["features"]) {
             if(!item.is_object() || !item.contains("id") || !item["id"].is_number_integer() ||
-                !item.contains("percentage") || !item["percentage"].is_number_integer()) return std::nullopt;
+                !item.contains("percentage") || !item["percentage"].is_number()) return std::nullopt;
             const auto& id=item["id"];
             const auto& percent=item["percentage"];
-            if(id<1 || id>maxFeatureId || percent<0 || percent>100) return std::nullopt;
-            if(!config.emplace(id.get<FeatureId>(),percent.get<int>()).second) return std::nullopt;
+            if(id<1 || id>maxFeatureId || !validPercentage(percent.get<double>())) return std::nullopt;
+            if(!config.emplace(id.get<FeatureId>(),percent.get<double>()).second) return std::nullopt;
         }
         return config;
     } catch(...) { return std::nullopt; }
@@ -61,7 +81,7 @@ inline std::optional<Configuration> parseConfig(const std::string& body) {
 inline std::string serializeConfig(const Configuration& config) {
     nlohmann::json entries=nlohmann::json::array();
     for(const auto& [id,percentage]:config)
-        entries.push_back({{"id",id},{"percentage",percentage}});
+        entries.push_back({{"id",id},{"percentage",percentage==std::floor(percentage)?nlohmann::json(int(percentage)):nlohmann::json(percentage)}});
     return nlohmann::json({{"schema",1},{"features",entries}}).dump(2)+"\n";
 }
 inline std::optional<std::string> readFile(const std::filesystem::path& path,std::size_t limit) {
@@ -164,11 +184,12 @@ template<class URBG> int drawBucket(URBG& random) {
     return std::uniform_int_distribution<int>(0,bucketCount-1)(random);
 }
 inline Configuration cachedConfig(const std::filesystem::path& root) {
-    if(root.empty()) return {{mainMenu,5}};
+    if(root.empty()) return {{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7}};
     if(auto data=readFile(configPath(root),maxConfigBytes))
         if(auto config=parseConfig(*data)) return *config;
     // Keep this installation's previous percentage until the first new snapshot.
-    return {{mainMenu,readNumber(root/"main-menu-ab-percentage.txt",100).value_or(5)}};
+    return {{mainMenu,readNumber(root/"main-menu-ab-percentage.txt",100).value_or(5)},
+        {slimLoading,7},{slimStartup,7},{slimGameOver,7}};
 }
 inline bool cacheConfig(const std::filesystem::path& root,const std::string& response) {
     if(root.empty()) return false;
@@ -203,23 +224,84 @@ inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id,con
     return writeFile(file,std::to_string(bucket)+"\n")?bucket:invalidBucket;
 }
 
+// Overrides are installation-local, independent of server percentages and rerolls.
+// All controls take effect on the next launch so already-open screens cannot switch.
+enum class Override { Automatic=0, ForceOn=1, ForceOff=2 };
+inline const char* overrideLabel(Override value) {
+    switch(value) {
+        case Override::ForceOn: return "FORCE ON";
+        case Override::ForceOff: return "FORCE OFF";
+        default: return "AUTOMATIC";
+    }
+}
+inline std::filesystem::path preferencesPath(const std::filesystem::path& root) {
+    return root/"feature-experiments"/"preferences.json";
+}
+struct Preferences {
+    bool disabled=false;
+    std::map<FeatureId,Override> overrides;
+    Override mode(FeatureId id) const {
+        const auto it=overrides.find(id);
+        return it==overrides.end()?Override::Automatic:it->second;
+    }
+};
+inline Preferences loadPreferences(const std::filesystem::path& root) {
+    if(root.empty()) return {true,{}};
+    std::error_code ec;
+    if(!std::filesystem::exists(preferencesPath(root),ec)) return {bool(ec),{}};
+    const auto data=readFile(preferencesPath(root),maxConfigBytes);
+    if(!data) return {true,{}};
+    try {
+        const auto json=nlohmann::json::parse(*data);
+        if(!json.is_object() || json.value("schema",0)!=1 ||
+            !json.contains("disabled") || !json["disabled"].is_boolean() ||
+            !json.contains("overrides") || !json["overrides"].is_array() ||
+            json["overrides"].size()>maxFeatures) return {true,{}};
+        Preferences result;
+        result.disabled=json["disabled"].get<bool>();
+        for(const auto& item:json["overrides"]) {
+            if(!item.is_object() || !item.contains("id") || !item["id"].is_number_integer() ||
+                item["id"]<1 || item["id"]>maxFeatureId ||
+                !item.contains("mode") || !item["mode"].is_number_integer() ||
+                item["mode"]<0 || item["mode"]>2) return {true,{}};
+            if(!result.overrides.emplace(item["id"].get<FeatureId>(),static_cast<Override>(item["mode"].get<int>())).second)
+                return {true,{}};
+        }
+        return result;
+    } catch(...) { return {true,{}}; }
+}
+inline bool savePreferences(const std::filesystem::path& root,const Preferences& prefs) {
+    if(root.empty() || prefs.overrides.size()>maxFeatures) return false;
+    nlohmann::json entries=nlohmann::json::array();
+    for(const auto& [id,mode]:prefs.overrides) {
+        if(!validId(id) || int(mode)<0 || int(mode)>2) return false;
+        entries.push_back({{"id",id},{"mode",int(mode)}});
+    }
+    return writeFile(preferencesPath(root),nlohmann::json({{"schema",1},{"disabled",prefs.disabled},{"overrides",entries}}).dump(2)+"\n");
+}
+
 // Immutable percentage snapshot for a game session; cached random buckets are
 // independent, so selecting one feature never excludes another.
 class Session {
     const std::filesystem::path root;
     const Configuration config;
+    const Preferences prefs;
     const std::optional<std::string> generation;
     std::mutex mutex;
     std::map<FeatureId,bool> decisions;
 public:
-    explicit Session(std::filesystem::path saveRoot):root(std::move(saveRoot)),config(cachedConfig(root)),generation(currentGeneration(root)) {}
+    explicit Session(std::filesystem::path saveRoot):root(std::move(saveRoot)),config(cachedConfig(root)),prefs(loadPreferences(root)),generation(currentGeneration(root)) {}
     const Configuration& configuration() const { return config; }
-    int percentage(FeatureId id) const {
+    const Preferences& preferences() const { return prefs; }
+    double percentage(FeatureId id) const {
         const auto it=config.find(id);
         return it==config.end()?0:it->second;
     }
     bool enabled(FeatureId id) {
-        if(!validId(id) || !generation) return false;
+        if(!validId(id) || prefs.disabled) return false;
+        const auto mode=prefs.mode(id);
+        if(mode!=Override::Automatic && isRegistered(id)) return mode==Override::ForceOn;
+        if(!generation) return false;
         const auto percent=config.find(id);
         if(percent==config.end() || percent->second==0) return false;
         std::lock_guard<std::mutex> lock(mutex);
@@ -234,7 +316,8 @@ struct FeatureStatus {
     FeatureId id=0;
     std::string name;
     bool available=false, currentEnabled=false, nextEnabled=false;
-    int currentPercentage=0, nextPercentage=0;
+    double currentPercentage=0, nextPercentage=0;
+    Override currentOverride=Override::Automatic, nextOverride=Override::Automatic;
 };
 
 // Preview the *persisted* next generation rather than drawing a transient
@@ -254,6 +337,8 @@ inline std::vector<FeatureStatus> collectStatus(Session& current,const std::file
         status.name=name?name:"Not in this build";
         status.currentPercentage=current.percentage(id);
         status.nextPercentage=next.percentage(id);
+        status.currentOverride=current.preferences().mode(id);
+        status.nextOverride=next.preferences().mode(id);
         if(status.available) {
             status.currentEnabled=current.enabled(id);
             status.nextEnabled=next.enabled(id);
@@ -263,8 +348,15 @@ inline std::vector<FeatureStatus> collectStatus(Session& current,const std::file
     return result;
 }
 
+// Begin a fresh session on every game launch (including in-process mobile restarts).
+void beginSession();
+bool enabledCached(FeatureId id); // startup-safe: local data only
 // Game-wide entry point: use after the save root and network runtime are set up.
 bool enabled(FeatureId id);
+bool setDisabledForNextLaunch(bool disabled);
+bool cycleOverrideForNextLaunch(FeatureId id);
+bool disabledNow();
+bool disabledNextLaunch();
 // Change all feature assignments for the next launch, without changing config or saves.
 bool rerollForNextLaunch();
 std::vector<FeatureStatus> statusList();

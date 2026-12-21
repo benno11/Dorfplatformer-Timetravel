@@ -1577,6 +1577,8 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         // Capture the revision before building rows. If the background fetch
         // finishes during enumeration, the next frame rebuilds this list.
         v["feature_experiment_revision"]=std::to_string(FeatureExperiments::statusRevision());
+        v["feature_experiments_current"]=FeatureExperiments::disabledNow()?"DISABLED":"ENABLED";
+        v["feature_experiments_next"]=FeatureExperiments::disabledNextLaunch()?"DISABLED":"ENABLED";
         for(const auto& feature:FeatureExperiments::statusList()) {
             const auto state=[&](bool enabled) {
                 return feature.available?(enabled?"ENABLED":"DISABLED"):"UNAVAILABLE";
@@ -1584,8 +1586,10 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
             row("feature_experiments",{
                 {"id",std::to_string(feature.id)},{"name",feature.name},
                 {"current",state(feature.currentEnabled)},{"next",state(feature.nextEnabled)},
-                {"current_percent",std::to_string(feature.currentPercentage)},
-                {"next_percent",std::to_string(feature.nextPercentage)}
+                {"current_percent",FeatureExperiments::percentageLabel(feature.currentPercentage)},
+                {"next_percent",FeatureExperiments::percentageLabel(feature.nextPercentage)},
+                {"available",feature.available?"true":"false"},
+                {"override",FeatureExperiments::overrideLabel(feature.nextOverride)}
             });
         }
     }
@@ -2435,6 +2439,24 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if(command=="toggle_feature_experiments" || command=="override_feature_experiment") {
+        if(currentMenu!="settingsexperiments") return SlimMenuExit::Continue;
+        bool saved=false;
+        if(command=="toggle_feature_experiments") {
+            saved=FeatureExperiments::setDisabledForNextLaunch(!FeatureExperiments::disabledNextLaunch());
+        } else {
+            // Accept only canonical IDs from the registered menu rows.
+            for(const auto& feature:FeatureExperiments::registeredFeatures)
+                if(arg==std::to_string(feature.id)) {
+                    saved=FeatureExperiments::cycleOverrideForNextLaunch(feature.id);
+                    break;
+                }
+        }
+        if(saved) runtime.vars["__reload_menu"]="1";
+        else SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"A/B Experiments",
+            "The experiment settings could not be saved.",ctx.win);
+        return SlimMenuExit::Continue;
+    }
     if(command=="reroll_feature_experiments") {
         const SDL_MessageBoxButtonData buttons[] = {
             {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},

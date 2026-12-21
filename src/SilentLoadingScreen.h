@@ -2,8 +2,15 @@
 #include "TextRenderer.h"
 #include <SDL3/SDL.h>
 #include <string>
+#include <algorithm>
+#include <cmath>
 
-inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& label) {
+// Shared first-frame-safe drawing path: no gameplay textures, audio or menu loop.
+// progress < 0 is indeterminate (resume/transition); otherwise it is actual progress.
+inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& label,
+                                    bool slim=false, float progress=-1.0f,
+                                    const std::string& heading="Loading") {
+    if(!renderer) return;
     CancelNativeTextOverlay(renderer);
     Uint8 r=0, g=0, b=0, a=255; SDL_BlendMode blend{};
     SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a); SDL_GetRenderDrawBlendMode(renderer, &blend);
@@ -20,7 +27,43 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
     SDL_SetRenderViewport(renderer, nullptr); SDL_SetRenderClipRect(renderer, nullptr); SDL_SetRenderScale(renderer, 1, 1);
     int width=0, height=0; SDL_GetCurrentRenderOutputSize(renderer, &width, &height);
     SDL_SetRenderDrawColor(renderer, 20, 26, 34, 255); SDL_RenderClear(renderer);
-    DrawGameText(renderer, (width - MeasureTextWidth(2,label))/2, height/2-10, 2, label);
+    if(!slim) {
+        DrawGameText(renderer, (width - MeasureTextWidth(2,label))/2, height/2-10, 2, label);
+    } else if(width>0 && height>0) {
+        const float unit=std::max(0.5f,std::min(width/640.0f,height/360.0f));
+        const float w=std::min(width*0.88f,420.0f*unit);
+        const float h=std::min(height*0.76f,142.0f*unit);
+        const SDL_FRect panel{(width-w)/2,(height-h)/2,w,h};
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 8, 12, 19, 110);
+        SDL_FRect shadow{panel.x+3*unit,panel.y+4*unit,panel.w,panel.h};
+        SDL_RenderFillRect(renderer,&shadow);
+        SDL_SetRenderDrawColor(renderer, 43, 53, 67, 240);
+        SDL_RenderFillRect(renderer,&panel);
+        SDL_SetRenderDrawColor(renderer, 215, 227, 239, 175);
+        SDL_RenderRect(renderer,&panel);
+        auto centered=[&](const std::string& text,int scale,float y) {
+            while(scale>1 && MeasureTextWidth(scale,text)>w-16*unit) --scale;
+            DrawGameText(renderer,(width-MeasureTextWidth(scale,text))/2,int(y),scale,text);
+        };
+        centered(heading,std::max(1,int(3*unit)),panel.y+14*unit);
+        centered(label,std::max(1,int(2*unit)),panel.y+48*unit);
+        const SDL_FRect track{panel.x+w*.10f,panel.y+h*.75f,w*.80f,std::max(2.0f,5*unit)};
+        SDL_SetRenderDrawColor(renderer, 15, 23, 33, 255);
+        SDL_RenderFillRect(renderer,&track);
+        SDL_FRect fill=track;
+        if(std::isfinite(progress) && progress>=0) {
+            fill.w*=std::clamp(progress,0.0f,1.0f);
+            centered(std::to_string(int(std::clamp(progress,0.0f,1.0f)*100))+"%",
+                     std::max(1,int(unit)),panel.y+82*unit);
+        } else {
+            fill.w*=0.25f;
+            const float phase=float(SDL_GetTicks()%1600)/1600.0f;
+            fill.x+=(track.w-fill.w)*(phase<.5f?phase*2:(1-phase)*2);
+        }
+        SDL_SetRenderDrawColor(renderer, 165, 211, 245, 255);
+        if(fill.w>0) SDL_RenderFillRect(renderer,&fill);
+    }
     SDL_RenderPresent(renderer);
     SDL_SetRenderLogicalPresentation(renderer, logicalW, logicalH, presentation);
     SDL_SetRenderScale(renderer, sx, sy);

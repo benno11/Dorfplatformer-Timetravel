@@ -37,5 +37,23 @@ int main() {
     auto* output=SDL_RenderReadPixels(renderer,nullptr); assert(output);
     assert(SDL_ReadSurfacePixel(output,0,0,&r,&g,&b,&a));assert(r==20&&g==26&&b==34);
     assert(SDL_ReadSurfacePixel(output,160,90,&r,&g,&b,&a));assert(r==255&&g==255&&b==255);
+    SDL_DestroySurface(output);
+    // The experimental progress screen uses the same silent presentation path.
+    SDL_SetRenderTarget(renderer,target);
+    SDL_SetRenderScale(renderer,2,2);
+    SDL_SetRenderViewport(renderer,&viewport); SDL_SetRenderClipRect(renderer,&clip);
+    SDL_SetRenderDrawColor(renderer,1,2,3,4);
+    DrawSilentLoadingScreen(renderer,"Preparing game...",true,.7f,"Startup");
+    assert(readyFrames==1);
+    assert(SDL_GetRenderTarget(renderer)==target);
+    SDL_GetRenderScale(renderer,&sx,&sy); assert(sx==2&&sy==2);
+    SDL_GetRenderViewport(renderer,&restored);
+    assert(restored.x==viewport.x&&restored.y==viewport.y&&restored.w==viewport.w&&restored.h==viewport.h);
+    SDL_GetRenderClipRect(renderer,&restored);
+    assert(restored.x==clip.x&&restored.y==clip.y&&restored.w==clip.w&&restored.h==clip.h);
+    SDL_GetRenderDrawColor(renderer,&r,&g,&b,&a); assert(r==1&&g==2&&b==3&&a==4);
+    SDL_SetRenderTarget(renderer,nullptr);
+    output=SDL_RenderReadPixels(renderer,nullptr); assert(output);
+    assert(SDL_ReadSurfacePixel(output,0,0,&r,&g,&b,&a)); assert(r==20&&g==26&&b==34);
     SDL_DestroySurface(output);SDL_DestroyTexture(target);SDL_DestroyRenderer(renderer);SDL_DestroySurface(surface);SDL_Quit();
 }

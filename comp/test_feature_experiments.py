@@ -20,8 +20,13 @@ class FeatureConfigurationTests(unittest.TestCase):
         self.assertEqual(module.checked_features(module.update_config(both,2,100)),{1:5,2:100})
         self.assertEqual(module.checked_features(self.initial),{1:5})
 
+    def test_fractional_existing_rollout(self):
+        initial={"schema":1,"features":[{"id":1,"percentage":6.75}]}
+        updated=module.update_config(initial,2,7)
+        self.assertEqual(module.checked_features(updated),{1:6.75,2:7})
+
     def test_reject_invalid(self):
-        for key,percent in [(0,5),(-1,5),(True,5),(2**31,5),(1,101),(1,-1),(1,True),(1,5.5)]:
+        for key,percent in [(0,5),(-1,5),(True,5),(2**31,5),(1,101),(1,-1),(1,True),(1,5.555)]:
             with self.subTest(key=key,percent=percent), self.assertRaises(ValueError):
                 module.update_config(self.initial,key,percent)
         for config in [None,{"schema":2,"features":[]},{"schema":True,"features":[]},
@@ -35,7 +40,7 @@ class FeatureConfigurationTests(unittest.TestCase):
         request=module.prepare_request(response,"17","25")
         self.assertEqual(request["sha"],"old-blob")
         self.assertEqual(module.checked_features(json.loads(base64.b64decode(request["content"]))),{1:5,17:25})
-        for key,percent in [("01","5"),("1","5.0"),("1","-1"),("1","101"),("1; echo bad","5")]:
+        for key,percent in [("01","5"),("1","5.555"),("1","-1"),("1","101"),("1; echo bad","5")]:
             with self.assertRaises(ValueError):
                 module.prepare_request(response,key,percent)
 

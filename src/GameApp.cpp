@@ -1,5 +1,7 @@
 #include "FrameRateCaps.h"
 #include "SilentLoadingScreen.h"
+#include "FeatureExperiments.h"
+#include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
 #include "MenuScriptTemplate.h"
@@ -679,66 +681,14 @@ int RunGameApp(int argc, char** argv) {
 
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
+    FeatureExperiments::beginSession();
+    const bool slimStartup=FeatureExperiments::enabledCached(FeatureExperiments::slimStartup);
+    const bool slimLoading=FeatureExperiments::enabledCached(FeatureExperiments::slimLoading);
     float startupProgress01 = 0.05f;
     bool startupLoadingVisible = true;
     auto renderStartupLoading = [&]() {
-        // disable unfinished loading screen rendering for now, because it is not fully implemented and can cause crashes on some platforms
-        /* -----------------------------
-        if (!startupLoadingVisible || !win || !ren) return;
-
-        int screenW = startupWindowW;
-        int screenH = startupWindowH;
-        SDL_GetWindowSize(win, &screenW, &screenH);
-        if (screenW <= 0 || screenH <= 0) return;
-
-        const float scale = std::max(1.0f, std::min((float)screenW / 320.0f, (float)screenH / 180.0f));
-        const float cx = screenW * 0.5f;
-        const float cy = screenH * 0.44f;
-        const float diamondHalf = 22.0f * scale;
-        const float diamondTip = 40.0f * scale;
-        const float shadowW = 54.0f * scale;
-        const float shadowH = 4.0f * scale;
-        const float barW = 68.0f * scale;
-        const float barH = 3.0f * scale;
-        const float barX = cx - barW * 0.5f;
-        const float barY = cy + 32.0f * scale;
-        auto drawTriangle = [&](const SDL_FPoint& a, const SDL_FPoint& b, const SDL_FPoint& c,
-                                float red, float green, float blue) {
-            const SDL_FColor color{red, green, blue, 1.0f};
-            SDL_Vertex verts[3] = {
-                {a, color, SDL_FPoint{0.0f, 0.0f}},
-                {b, color, SDL_FPoint{0.0f, 0.0f}},
-                {c, color, SDL_FPoint{0.0f, 0.0f}},
-            };
-            SDL_RenderGeometry(ren, nullptr, verts, 3, nullptr, 0);
-        };
-
-        SDL_SetRenderTarget(ren, nullptr);
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-
-        SDL_SetRenderDrawColor(ren, 28, 28, 28, 180);
-        SDL_FRect shadow{cx - shadowW * 0.5f, cy + diamondHalf + 4.0f * scale, shadowW, shadowH};
-        SDL_RenderFillRect(ren, &shadow);
-
-        const SDL_FPoint left{cx - diamondTip, cy};
-        const SDL_FPoint top{cx, cy - diamondHalf};
-        const SDL_FPoint right{cx + diamondTip, cy};
-        const SDL_FPoint bottom{cx, cy + diamondTip};
-        const SDL_FPoint center{cx, cy + 2.0f * scale};
-        drawTriangle(left, top, center, 1.0f, 0.945f, 0.0f);
-        drawTriangle(top, right, center, 1.0f, 0.2f, 0.2f);
-        drawTriangle(left, center, bottom, 0.0f, 0.702f, 0.29f);
-        drawTriangle(center, right, bottom, 0.0f, 0.471f, 1.0f);
-
-        SDL_SetRenderDrawColor(ren, 255, 255, 255, 24);
-        SDL_FRect track{barX, barY, barW, barH};
-        SDL_RenderFillRect(ren, &track);
-        SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
-        SDL_FRect fill{barX, barY, barW * std::clamp(startupProgress01, 0.0f, 1.0f), barH};
-        SDL_RenderFillRect(ren, &fill);
-        SDL_RenderPresent(ren);
-        ------------------------------ */
+        if (!slimStartup || !startupLoadingVisible || !win || !ren) return;
+        DrawSilentLoadingScreen(ren,"Preparing game...",true,startupProgress01,Edition::name);
     };
     auto setStartupProgress = [&](float progress01) {
         startupProgress01 = std::clamp(progress01, 0.0f, 1.0f);
@@ -946,6 +896,14 @@ int RunGameApp(int argc, char** argv) {
                 SDL_PushEvent(&event);
                 return false;
             }
+        }
+        if (startupLoadingVisible && slimStartup) {
+            renderStartupLoading();
+            return true;
+        }
+        if (!startupLoadingVisible && slimLoading) {
+            DrawSilentLoadingScreen(ren,"Loading game assets...",true,progress);
+            return true;
         }
         CancelNativeTextOverlay(ren);
         SDL_SetRenderTarget(ren, nullptr);
@@ -2017,7 +1975,7 @@ int RunGameApp(int argc, char** argv) {
         if (asleep) saveClientSettings();
         else if (PLATFORMER_IOS) {
             audio.setLoading(true);
-            DrawSilentLoadingScreen(ren, loadingLabel);
+            DrawSilentLoadingScreen(ren, loadingLabel, slimLoading);
         }
         audio.setSleeping(asleep);
     });
@@ -2866,7 +2824,7 @@ int RunGameApp(int argc, char** argv) {
         while (IosAppSleep::pollEvent(&event))
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_TERMINATING) running = false;
         if (!running) break;
-        DrawSilentLoadingScreen(ren, loadingLabel);
+        DrawSilentLoadingScreen(ren, loadingLabel, slimLoading);
         (void)loadPrivateData();
         if (privateLoadPending) SDL_Delay(100);
     }
@@ -2914,10 +2872,8 @@ int RunGameApp(int argc, char** argv) {
         selectedLevelPath = frontendSelectedLevelPath;
         customLevelName = frontendSelectedLevelName;
         if (selectedLevelPath.empty()) selectedLevelPath = "assets/levels/level_001.txt";
-        if (PLATFORMER_IOS) {
-            audio.setLoading(true);
-            DrawSilentLoadingScreen(ren, loadingLabel);
-        }
+        if (PLATFORMER_IOS) audio.setLoading(true);
+        if (PLATFORMER_IOS || slimLoading) DrawSilentLoadingScreen(ren, loadingLabel, slimLoading);
         if (!loadGameplayAssets()) {
             if (!assetLoadCanceled) reportStartupError("Asset Loading Error", "Could not prepare gameplay assets.", win);
             break;
@@ -5635,6 +5591,21 @@ int RunGameApp(int argc, char** argv) {
                     reloadLevel(true, true);
                     continue;
                 } else {
+                    // Preserve the established out-of-lives outcome. Only its
+                    // presentation changes; the popup cannot grant extra lives.
+                    if (FeatureExperiments::enabled(FeatureExperiments::slimGameOver) && gameTarget &&
+                        !ReadTextFile("assets/menus/gameover.menu").empty()) {
+                        ModalBackdrop gameOverBackdrop;
+                        gameOverBackdrop.capture(ren, gameTarget);
+                        SlimMenuContext gameOver{};
+                        gameOver.win=win; gameOver.ren=ren; gameOver.gameTarget=gameTarget;
+                        gameOver.baseScreenW=kBaseScreenW; gameOver.baseScreenH=kBaseScreenH;
+                        gameOver.running=&running;
+                        gameOver.uiScalePercent=&uiScalePercent;
+                        gameOver.uiEdgePadding=&uiEdgePadding;
+                        gameOver.pausedGameplayBackdrop=&gameOverBackdrop;
+                        (void)RunSlimMenu(gameOver,"gameover");
+                    }
                     returnToSelect = true;
                     levelRunning = false;
                     continue;

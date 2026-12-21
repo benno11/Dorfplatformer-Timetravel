@@ -2,12 +2,17 @@ cut 8 8
 center
 title "A/B Experiments"
 include settingssidebar
+text "All A/B tests now: ${feature_experiments_current}" wrap
+button "A/B tests on restart: ${feature_experiments_next}" toggle_feature_experiments
 button "Reroll A/B Testing IDs" reroll_feature_experiments
-text "On restart: based on the saved assignments and percentages." wrap
+text "Changes apply on restart. Disabling all tests takes priority over every override." wrap
 foreach feature_experiments
 text "ID ${row.id} - ${row.name}" wrap
 text "Current: ${row.current} (${row.current_percent}%)" wrap
 text "On restart: ${row.next} (${row.next_percent}%)" wrap
+when row.available
+button "Override: ${row.override}" override_feature_experiment "${row.id}"
+endwhen
 endfor
 snap center bottom
 button "Back" menu settingsgeneral

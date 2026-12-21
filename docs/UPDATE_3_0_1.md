@@ -10,14 +10,16 @@
 
 ## Independent feature experiments
 
-The backend publishes one versioned JSON snapshot at `https://benno111.github.io/Dorfplatformer-API/feature-experiments.json`. IDs are positive integers (1–2147483647); never reuse a shipped ID for an unrelated feature. Each entry has a percentage from 0 to 100. For example, an additional hypothetical feature with ID 2 could be added independently:
+The backend publishes one versioned JSON snapshot at `https://benno111.github.io/Dorfplatformer-API/feature-experiments.json`. IDs are positive integers (1–2147483647); never reuse a shipped ID for an unrelated feature. Each entry has a percentage from 0 to 100 (up to two decimal places). The three Slim UI screens roll out independently at 7% each:
 
 ```json
 {
   "schema": 1,
   "features": [
     {"id": 1, "percentage": 5},
-    {"id": 2, "percentage": 20}
+    {"id": 2, "percentage": 7},
+    {"id": 3, "percentage": 7},
+    {"id": 4, "percentage": 7}
   ]
 }
 ```
@@ -26,7 +28,19 @@ Every feature obtains its own independent uniformly random installation bucket (
 
 To implement a new experiment, reserve a unique ID in `src/FeatureExperiments.h`, guard the shipped implementation with `FeatureExperiments::enabled(id)` after game initialization, and use **Update feature experiment** in GitHub Actions to set that ID's percentage. The backend can add feature entries without changing the app build; an entry cannot activate code that is not present in the client. A 0% entry or an absent ID in a valid snapshot disables the feature. Updating one entry preserves all other entries.
 
-The game reads a last-known-good snapshot from `feature-experiments/config.json` and refreshes it asynchronously in public-server mode; changes take effect after a successful refresh and restart. Without a valid snapshot, only feature 1 defaults to 5% (or the previously cached menu percentage). Offline/integrated/LAN and retired Android retain their last valid configuration. The backend workflow also mirrors ID 1 to the older preview-build percentage endpoint. No release metadata is changed: the **Update stable** workflow publishes the same build to everyone, and the 3.0.0 scheduled publication and minimum build 500 remain unchanged.
+The game reads a last-known-good snapshot from `feature-experiments/config.json` and refreshes it asynchronously in public-server mode; changes take effect after a successful refresh and restart. Without a valid snapshot, feature 1 defaults to 5% (or the previously cached menu percentage), and features 2–4 each default to 7%. Offline/integrated/LAN and retired Android retain their last valid configuration. The backend workflow also mirrors ID 1 to the older preview-build percentage endpoint. No release metadata is changed: the **Update stable** workflow publishes the same build to everyone, and the 3.0.0 scheduled publication and minimum build 500 remain unchanged.
+
+## Slim UI experiments and overrides
+
+| ID | Screen | Initial rollout |
+| --- | --- | ---: |
+| 2 | Loading (asset loading and gameplay transitions) | 7% |
+| 3 | Startup (renderer-ready initialization progress) | 7% |
+| 4 | Game Over (campaign lives exhausted) | 7% |
+
+The startup and loading variants use a lightweight Slim-style progress panel, including before gameplay assets exist. The game-over dialog uses the Slim menu renderer and blurred gameplay backdrop; continuing preserves the original return-to-selection behavior. The original screens and flow remain for the control groups. Hardmode's automatic restart and ordinary deaths with lives remaining are unchanged.
+
+In **Settings → General Settings → A/B Experiments**, cycle each registered feature's override between Automatic, Force On and Force Off. The global A/B switch supersedes every override, including feature 1. Changes are saved separately from the server configuration, activate on restart, and do not reroll buckets. The page shows the current and next-launch states. Overrides are retained when the global switch is disabled so that re-enabling restores them. Unknown IDs are informational only.
 
 ## Verification
 

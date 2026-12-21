@@ -3,35 +3,67 @@
 #include "AndroidRetirement.h"
 #include "NetworkTransport.h"
 #include <atomic>
+#include <memory>
 
 namespace FeatureExperiments {
 namespace {
 std::atomic<unsigned> revision{0};
-const std::filesystem::path& experimentSaveRoot() {
-    static const auto root=std::filesystem::u8path(GetAppSaveRootPath());
-    return root;
+std::filesystem::path experimentSaveRoot() {
+    return std::filesystem::u8path(GetAppSaveRootPath());
 }
+std::unique_ptr<Session> session;
+bool refreshStarted=false;
 Session& experimentSession() {
-    static Session session(experimentSaveRoot());
-    return session;
+    if(!session) session=std::make_unique<Session>(experimentSaveRoot());
+    return *session;
 }
 void startConfigRefresh() {
-    static const bool refreshStarted=[] {
-        // The offline integrated/LAN mode stays offline; use the last valid
-        // snapshot (or compiled defaults) without logging in or sending buckets.
-        if(!AndroidRetirement::active() && !GetLocalServerPreferences().enabled && GetNetworkRuntime()) {
-            try {
-                (void)SubmitNetworkOperation([saveRoot=experimentSaveRoot()] {
-                    const auto response=ReadUpdateManifest(configUrl);
-                    if(cacheConfig(saveRoot,response)) revision.fetch_add(1,std::memory_order_release);
-                });
-            } catch(...) { /* keep last known configuration */ }
-        }
-        return true;
-    }();
-    (void)refreshStarted;
+    if(refreshStarted) return;
+    refreshStarted=true;
+    // The offline integrated/LAN mode stays offline; use the last valid
+    // snapshot (or compiled defaults) without logging in or sending buckets.
+    if(!AndroidRetirement::active() && !GetLocalServerPreferences().enabled && GetNetworkRuntime()) {
+        try {
+            (void)SubmitNetworkOperation([saveRoot=experimentSaveRoot()] {
+                const auto response=ReadUpdateManifest(configUrl);
+                if(cacheConfig(saveRoot,response)) revision.fetch_add(1,std::memory_order_release);
+            });
+        } catch(...) { /* keep last known configuration */ }
+    }
 }
 }
+void beginSession() {
+    session.reset();
+    refreshStarted=false;
+    (void)experimentSession();
+    revision.fetch_add(1,std::memory_order_release);
+}
+bool enabledCached(FeatureId id) {
+    return isRegistered(id) && experimentSession().enabled(id);
+}
+bool setDisabledForNextLaunch(bool disabled) {
+    (void)experimentSession();
+    const auto root=experimentSaveRoot();
+    auto prefs=loadPreferences(root);
+    prefs.disabled=disabled;
+    if(!savePreferences(root,prefs)) return false;
+    revision.fetch_add(1,std::memory_order_release);
+    return true;
+}
+bool cycleOverrideForNextLaunch(FeatureId id) {
+    if(!isRegistered(id)) return false;
+    (void)experimentSession();
+    const auto root=experimentSaveRoot();
+    auto prefs=loadPreferences(root);
+    const auto next=static_cast<Override>((int(prefs.mode(id))+1)%3);
+    if(next==Override::Automatic) prefs.overrides.erase(id);
+    else prefs.overrides[id]=next;
+    if(!savePreferences(root,prefs)) return false;
+    revision.fetch_add(1,std::memory_order_release);
+    return true;
+}
+bool disabledNow() { return experimentSession().preferences().disabled; }
+bool disabledNextLaunch() { return loadPreferences(experimentSaveRoot()).disabled; }
 bool enabled(FeatureId id) {
     if(!isRegistered(id)) return false;
     auto& session=experimentSession();

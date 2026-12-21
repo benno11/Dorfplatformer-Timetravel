@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       feature_id:
-        description: Numeric feature ID (1 is the new main menu)
+        description: Feature ID (1 main menu, 2 loading, 3 startup, 4 game over)
         type: string
         default: '1'
         required: true
       percentage:
-        description: Percentage of installations using this feature (0-100)
+        description: Percentage of installations using this feature (0-100, up to 2 decimals)
         type: string
         default: '5'
         required: true
@@ -50,7 +50,8 @@ jobs:
           if [ "$FEATURE_ID" = 1 ]; then
             legacy='repos/Benno111/Dorfplatformer-API/contents/main-menu-experiment-percentage.txt'
             sha="$(gh api "$legacy" --jq .sha)"
-            content="$(printf '%s\n' "$FEATURE_PERCENTAGE" | base64 -w0)"
+            legacy_percentage="$(jq -nr --arg p "$FEATURE_PERCENTAGE" '$p | tonumber | round')"
+            content="$(printf '%s\n' "$legacy_percentage" | base64 -w0)"
             gh api --method PUT "$legacy" -f sha="$sha" -f content="$content" \
               -f message="Mirror main-menu experiment to ${FEATURE_PERCENTAGE}% for legacy previews" >/dev/null
           fi

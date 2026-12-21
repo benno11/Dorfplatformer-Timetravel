@@ -1,0 +1,8 @@
+# Experimental game-over dialog; the original return-to-selection path runs after dismissal.
+dialog 640 300
+cut 8 8
+center
+title "Game Over"
+text "You ran out of lives." wrap
+snap center bottom
+button "Return to Menu" back

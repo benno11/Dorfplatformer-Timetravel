@@ -11,12 +11,15 @@ static void require(bool ok) {
 }
 int main() {
     using namespace FeatureExperiments;
-    for(int percent:{0,5,20,50,100}) {
+    for(int percent:{0,5,7,20,50,100}) {
         int count=0;
         for(int bucket=0;bucket<bucketCount;++bucket) count+=selected(bucket,percent);
         require(count==percent*100);
     }
     require(selected(499,5) && !selected(500,5));
+    require(selected(699,7) && !selected(700,7));
+    require(selected(674,6.75) && !selected(675,6.75));
+    require(percentageLabel(7)=="7" && percentageLabel(6.75)=="6.75");
     require(!selected(invalidBucket,100) && !selected(-1,100));
     require(!selected(0,-1) && !selected(0,101));
 
@@ -49,7 +52,7 @@ int main() {
         R"({"schema":1,"features":[{"id":2147483648,"percentage":5}]})",
         R"({"schema":1,"features":[{"id":18446744073709551615,"percentage":5}]})",
         R"({"schema":1,"features":[{"id":1.5,"percentage":5}]})",
-        R"({"schema":1,"features":[{"id":1,"percentage":5.5}]})",
+        R"({"schema":1,"features":[{"id":1,"percentage":5.555}]})",
         R"({"schema":1,"features":[{"id":1,"percentage":101}]})",
         R"({"schema":1,"features":[{"id":1,"percentage":-1}]})",
         R"({"schema":1,"features":[{"id":1,"percentage":true}]})"})
@@ -61,10 +64,10 @@ int main() {
 
     const auto root=std::filesystem::temp_directory_path()/("feature-experiments-test-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
-    require(cachedConfig(root)==Configuration{{mainMenu,5}});
+    require(cachedConfig(root)==Configuration{{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7}});
     require(writeFile(root/"main-menu-ab-bucket.txt","451\n"));
     require(writeFile(root/"main-menu-ab-percentage.txt","15\n"));
-    require(cachedConfig(root)==Configuration{{mainMenu,15}});
+    require(cachedConfig(root)==Configuration{{mainMenu,15},{slimLoading,7},{slimStartup,7},{slimGameOver,7}});
     require(loadOrCreateBucket(root,mainMenu)==451);
     require(readNumber(bucketPath(root,mainMenu),9999)==451);
     require(writeFile(bucketPath(root,2),"1500\n"));
@@ -139,28 +142,28 @@ int main() {
     require(!invalidGeneration.enabled(37));
     require(reroll(root) && currentGeneration(root) && validGeneration(*currentGeneration(root)));
     require(!reroll({}));
-    require(isRegistered(mainMenu) && !isRegistered(2));
+    require(isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && !isRegistered(17));
     // The preview reserves the next launch's actual random bucket; listing
     // it repeatedly does not reroll. Unknown server IDs are only informational.
     const auto listRoot=root/"list-preview";
-    require(cacheConfig(listRoot,serializeConfig({{1,5},{2,100}})));
+    require(cacheConfig(listRoot,serializeConfig({{1,5},{17,100}})));
     require(writeFile(bucketPath(listRoot,1),"499\n"));
     Session listCurrent(listRoot);
     auto rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==2 && rows[0].id==mainMenu && rows[0].available &&
+    require(rows.size()==5 && rows[0].id==mainMenu && rows[0].available &&
         rows[0].name=="New main menu" && rows[0].currentEnabled && rows[0].nextEnabled);
-    require(rows[1].id==2 && !rows[1].available && !rows[1].currentEnabled &&
-        !rows[1].nextEnabled && rows[1].nextPercentage==100);
-    require(!std::filesystem::exists(bucketPath(listRoot,2)));
+    require(rows[4].id==17 && !rows[4].available && !rows[4].currentEnabled &&
+        !rows[4].nextEnabled && rows[4].nextPercentage==100);
+    require(!std::filesystem::exists(bucketPath(listRoot,17)));
     require(reroll(listRoot));
     const auto listGeneration=currentGeneration(listRoot);
     require(listGeneration && validGeneration(*listGeneration));
-    require(cacheConfig(listRoot,serializeConfig({{1,5},{3,20}})));
+    require(cacheConfig(listRoot,serializeConfig({{1,5},{18,20}})));
     rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==3 && rows[0].currentEnabled && rows[0].nextPercentage==5);
-    require(rows[1].id==2 && rows[1].currentPercentage==100 && rows[1].nextPercentage==0 &&
-        !rows[1].available);
-    require(rows[2].id==3 && !rows[2].available && rows[2].nextPercentage==20);
+    require(rows.size()==6 && rows[0].currentEnabled && rows[0].nextPercentage==5);
+    require(rows[4].id==17 && rows[4].currentPercentage==100 && rows[4].nextPercentage==0 &&
+        !rows[4].available);
+    require(rows[5].id==18 && !rows[5].available && rows[5].nextPercentage==20);
     const auto previewBucket=readNumber(bucketPath(listRoot,1,*listGeneration),9999);
     require(previewBucket && rows[0].nextEnabled==selected(*previewBucket,5));
     const auto repeat=collectStatus(listCurrent,listRoot);
@@ -173,6 +176,36 @@ int main() {
     require(disabledPreview[0].available && disabledPreview[0].currentEnabled &&
         !disabledPreview[0].nextEnabled && disabledPreview[0].nextPercentage==0);
 
+    // Explicit overrides work independently, and global disable takes priority.
+    const auto overrideRoot=root/"override-test";
+    require(cacheConfig(overrideRoot,serializeConfig({{1,6.75},{2,0},{3,100},{4,7}})));
+    require(cachedConfig(overrideRoot).at(1)==6.75);
+    require(writeFile(bucketPath(overrideRoot,slimStartup),"0\n"));
+    require(writeFile(bucketPath(overrideRoot,slimGameOver),"699\n"));
+    Session beforeOverrides(overrideRoot);
+    require(!beforeOverrides.enabled(slimLoading) && beforeOverrides.enabled(slimStartup) && beforeOverrides.enabled(slimGameOver));
+    Preferences prefs;
+    prefs.overrides={{slimLoading,Override::ForceOn},{slimStartup,Override::ForceOff}};
+    require(savePreferences(overrideRoot,prefs));
+    Session forced(overrideRoot);
+    require(forced.enabled(slimLoading) && !forced.enabled(slimStartup) && forced.enabled(slimGameOver));
+    require(!beforeOverrides.enabled(slimLoading) && beforeOverrides.enabled(slimStartup));
+    auto preview=collectStatus(beforeOverrides,overrideRoot);
+    require(preview[1].nextEnabled && preview[1].nextOverride==Override::ForceOn && !preview[2].nextEnabled);
+    prefs.disabled=true;
+    require(savePreferences(overrideRoot,prefs));
+    Session allOff(overrideRoot);
+    for(const auto& feature:registeredFeatures) require(!allOff.enabled(feature.id));
+    require(reroll(overrideRoot));
+    require(loadPreferences(overrideRoot).mode(slimLoading)==Override::ForceOn);
+    prefs.disabled=false;
+    require(savePreferences(overrideRoot,prefs));
+    Session reenabled(overrideRoot);
+    require(reenabled.enabled(slimLoading) && !reenabled.enabled(slimStartup));
+    require(writeFile(preferencesPath(overrideRoot),"corrupt"));
+    Session corruptPreferences(overrideRoot);
+    require(!corruptPreferences.enabled(slimLoading));
+
     // Check the installed MenuScript expands the status rows and exposes the
     // reroll action, including in Lite and stable builds.
     std::ifstream menuFile("assets/menus/settingsexperiments.menu");
@@ -180,17 +213,21 @@ int main() {
     const std::string menuSource((std::istreambuf_iterator<char>(menuFile)),std::istreambuf_iterator<char>());
     MenuScript::Tables data;
     data["feature_experiments"].push_back({{"id","1"},{"name","New main menu"},
-        {"current","ENABLED"},{"next","DISABLED"},{"current_percent","5"},{"next_percent","0"}});
+        {"current","ENABLED"},{"next","DISABLED"},{"current_percent","5"},{"next_percent","0"},{"available","true"},{"override","AUTOMATIC"}});
     const auto expanded=MenuScript::expand(MenuScript::parse(menuSource),data,[](const std::string&){return false;});
-    bool foundCurrent=false,foundNext=false,foundReroll=false;
+    bool foundCurrent=false,foundNext=false,foundReroll=false,foundOverride=false,foundToggle=false;
     for(const auto& line:expanded) {
         if(line.parts.size()>=2 && line.parts[0]=="text") {
             foundCurrent|=line.parts[1]=="Current: ENABLED (5%)";
             foundNext|=line.parts[1]=="On restart: DISABLED (0%)";
         }
-        if(line.parts.size()>=3 && line.parts[0]=="button") foundReroll|=line.parts[2]=="reroll_feature_experiments";
+        if(line.parts.size()>=3 && line.parts[0]=="button") {
+            foundReroll|=line.parts[2]=="reroll_feature_experiments";
+            foundToggle|=line.parts[2]=="toggle_feature_experiments";
+            foundOverride|=line.parts.size()==4 && line.parts[2]=="override_feature_experiment" && line.parts[3]=="1";
+        }
     }
-    require(foundCurrent && foundNext && foundReroll);
+    require(foundCurrent && foundNext && foundReroll && foundOverride && foundToggle);
     require(Edition::menuAllowed("settingsexperiments") &&
         Edition::commandAllowed("reroll_feature_experiments",""));
     require(ExperimentPolicy::menuAllowed("3.0.1","settingsexperiments") &&
