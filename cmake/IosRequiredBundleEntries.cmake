@@ -31,6 +31,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/editornew.menu"
   "assets/menus/editorresize.menu"
   "assets/menus/gamelog.menu"
+  "assets/menus/gameover.menu"
   "assets/menus/hardmode.menu"
   "assets/menus/hardmodepractice.menu"
   "assets/menus/leveldetail.menu"
