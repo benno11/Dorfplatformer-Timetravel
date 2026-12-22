@@ -76,6 +76,8 @@ jobs:
           python3 -m unittest discover -s comp -p test_feature_experiments.py
           g++ -std=c++17 -pthread -Isrc -Ithird_party tests/FeatureExperimentsTest.cpp -o /tmp/feature_experiments_test
           /tmp/feature_experiments_test
+          g++ -std=c++17 -Isrc -Ideps/android/include tests/UnifiedMenuStyleTest.cpp -o /tmp/unified_menu_style_test
+          /tmp/unified_menu_style_test
           g++ -std=c++17 -Isrc tests/LocalServerSettingsTest.cpp -o /tmp/local_server_settings_test
           /tmp/local_server_settings_test
           cc -c third_party/monocypher/monocypher.c -o /tmp/integrated_server_crypto.o

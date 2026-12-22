@@ -25,6 +25,12 @@ class FeatureConfigurationTests(unittest.TestCase):
         updated=module.update_config(initial,2,7)
         self.assertEqual(module.checked_features(updated),{1:6.75,2:7})
 
+    def test_unified_menu_rollout_preserves_other_features(self):
+        initial={"schema":1,"features":[{"id":1,"percentage":6.75},
+                 {"id":2,"percentage":7},{"id":3,"percentage":7},{"id":4,"percentage":7}]}
+        updated=module.update_config(initial,5,3)
+        self.assertEqual(module.checked_features(updated),{1:6.75,2:7,3:7,4:7,5:3})
+
     def test_reject_invalid(self):
         for key,percent in [(0,5),(-1,5),(True,5),(2**31,5),(1,101),(1,-1),(1,True),(1,5.555)]:
             with self.subTest(key=key,percent=percent), self.assertRaises(ValueError):

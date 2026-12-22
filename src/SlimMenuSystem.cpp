@@ -12,6 +12,7 @@
 #include "BuildInfo.h"
 #include "ExperimentPolicy.h"
 #include "FeatureExperiments.h"
+#include "UnifiedMenuStyle.h"
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
@@ -1868,6 +1869,7 @@ bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* n
 // Preserve the existing window art but let the blurred originating scene show
 // through the whole panel, while keeping the menu art readable.
 void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& panel) {
+    if(UnifiedMenu::enabled()){UnifiedMenu::panel(ren,panel);return;}
     constexpr Uint8 panelOpacity = 224; // About 88% opaque; keep the frosted scene subtle.
     bool textured = false;
     if (runtime.menuTexture) {
@@ -1941,6 +1943,13 @@ void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focus
     const bool enabled = !menuNetworkBusy(runtime);
     const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, exitRect, focused,
         ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, enabled);
+    if(UnifiedMenu::enabled()) {
+        UnifiedMenu::button(ctx.ren,animatedRect,focused,true,255,!enabled);
+        const int size=std::max(1,std::min(animatedRect.w,animatedRect.h)-12);
+        UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Close,SDL_Rect{animatedRect.x+(animatedRect.w-size)/2,
+            animatedRect.y+(animatedRect.h-size)/2,size,size},enabled?UnifiedMenu::danger:UnifiedMenu::muted);
+        return;
+    }
     if (runtime.menuTexture) {
         Uint8 red = 255, green = 255, blue = 255;
         SDL_GetTextureColorMod(runtime.menuTexture, &red, &green, &blue);
@@ -2009,7 +2018,8 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         const bool focused = i == runtime.difficultyFocus;
         const auto rect = runtime.buttonAnimations.drawRect(10000 + i, layout.buttons[i], focused,
             ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, !runtime.difficultySaving);
-        drawFrostedMenuButton(runtime, ctx.ren, rect,
+        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,rect,chosen||focused,i==11,255,runtime.difficultySaving);
+        else drawFrostedMenuButton(runtime, ctx.ren, rect,
             chosen ? SDL_Color{65,135,170,255} : SDL_Color{48,73,98,255});
         if (i <= 9) {
             const int size = std::max(1, std::min(rect.w - 8, rect.h - 8));
@@ -2024,6 +2034,10 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
             }
         }
         const std::string text = i == 0 ? runtime.difficultyMenu.control("unrated").label : (i == 10 ? runtime.difficultyMenu.control("apply").label : (i == 11 ? runtime.difficultyMenu.control("cancel").label : std::to_string(i)));
+        if(UnifiedMenu::enabled() && (i==10||i==11)) {
+            UnifiedMenu::label(ctx.ren,rect,i==10?UnifiedMenu::Icon::Check:UnifiedMenu::Icon::Close,text,2,255,false,runtime.difficultySaving);
+            continue;
+        }
         const int scale = MeasureTextWidth(2, text) < rect.w - 12 ? 2 : 1;
         DrawGameText(ctx.ren, rect.x + (rect.w - MeasureTextWidth(scale, text)) / 2,
             rect.y + (rect.h - scale * 10) / 2, scale, text);
@@ -2092,7 +2106,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     // lightweight cache serves every scrolling/animated button at 10 Hz.
     const Uint64 now = SDL_GetTicks();
     const bool sheetMoving=menu.sheetPercent&&(runtime.sheetClosingAt || (runtime.sheetOpenedAt && now-runtime.sheetOpenedAt<QuickLaunch::slideMilliseconds));
-    if (!sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
+    if (!UnifiedMenu::enabled() && !sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
         !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale)) {
         runtime.buttonBackdropAttempted = true;
         runtime.lastButtonBackdropTicks = now;
@@ -2114,6 +2128,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     const int titleWidth = std::min(panel.w - 40 - previewSpace, (int)(ctx.baseScreenW / layout.scale) - 224);
     while (titleScale > 1 && MeasureTextWidth(titleScale, title) > titleWidth) --titleScale;
     DrawGameText(ctx.ren, panel.x + (panel.w - previewSpace - MeasureTextWidth(titleScale, title)) / 2, panel.y + 22, titleScale, title);
+    if(UnifiedMenu::enabled() && panel.w>56 && panel.h>75) {
+        const SDL_FRect underline{float(panel.x+18),float(panel.y+64),float(panel.w-36-previewSpace),2};
+        UnifiedMenu::rounded(ctx.ren,underline,1.f,UnifiedMenu::borderColor);
+    }
     if (characterPreview) {
         const Uint64 ticks = SDL_GetTicksNS();
         const float time = (float)(ticks / 1000000000.0);
@@ -2185,11 +2203,14 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             if (item.command == "updater_progress") {
                 DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(2, label)) / 2, r.y, 2, label);
                 const SDL_Rect track{r.x, r.y + 28, r.w, 12};
-                SDL_SetRenderDrawColor(ctx.ren, 35, 48, 62, 255);
-                SDL_RenderFillRect(ctx.ren, &track);
-                const SDL_Rect fill{track.x, track.y, track.w * runtime.updater.percent / 100, track.h};
-                SDL_SetRenderDrawColor(ctx.ren, 110, 200, 245, 255);
-                SDL_RenderFillRect(ctx.ren, &fill);
+                if(UnifiedMenu::enabled()) UnifiedMenu::sliderTrack(ctx.ren,UnifiedMenu::rect(track),runtime.updater.percent/100.f);
+                else {
+                    SDL_SetRenderDrawColor(ctx.ren, 35, 48, 62, 255);
+                    SDL_RenderFillRect(ctx.ren, &track);
+                    const SDL_Rect fill{track.x, track.y, track.w * runtime.updater.percent / 100, track.h};
+                    SDL_SetRenderDrawColor(ctx.ren, 110, 200, 245, 255);
+                    SDL_RenderFillRect(ctx.ren, &fill);
+                }
                 continue;
             }
             if (item.command == "difficulty_badge") {
@@ -2214,10 +2235,16 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const int value = volume ? std::clamp(*volume, 0, 128) : 0;
             const std::string sliderLabel = label + ": " + std::to_string((int)std::lround(value * 100.0f / 128.0f)) + "%";
             const int textScale = MeasureTextWidth(2, sliderLabel) <= r.w - 16 ? 2 : 1;
-            DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(textScale, sliderLabel)) / 2, r.y + 8, textScale, sliderLabel);
+            if(UnifiedMenu::enabled()) {
+                UnifiedMenu::button(ctx.ren,r,isSelected);
+                UnifiedMenu::label(ctx.ren,SDL_Rect{r.x+4,r.y+4,r.w-8,std::max(1,r.h-36)},
+                    UnifiedMenu::forAction(item.command,item.arg),sliderLabel,textScale);
+            } else DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(textScale, sliderLabel)) / 2, r.y + 8, textScale, sliderLabel);
             const SDL_Rect track = audioSliderTrack(r);
-            SDL_SetRenderDrawColor(ctx.ren, 24, 35, 48, 255);
-            if (!drawSliderTexture(ctx.ren, runtime.sliderTextures[0], track)) SDL_RenderFillRect(ctx.ren, &track);
+            if(!UnifiedMenu::enabled()) {
+                SDL_SetRenderDrawColor(ctx.ren, 24, 35, 48, 255);
+                if (!drawSliderTexture(ctx.ren, runtime.sliderTextures[0], track)) SDL_RenderFillRect(ctx.ren, &track);
+            }
             auto& motion=runtime.sliderMotion[menu.name+":"+item.command+":"+std::to_string(index)];
             const auto now=SDL_GetTicksNS();
             const float target=value/128.0f;
@@ -2231,7 +2258,8 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const float filled=track.w*motion.value;
             const SDL_FRect fill{(float)track.x,(float)track.y,filled,(float)track.h};
             SDL_SetRenderDrawColor(ctx.ren, 110, 200, 245, 255);
-            if (filled > 0 && !DrawSliderTextureF(ctx.ren, runtime.sliderTextures[1], fill)) SDL_RenderFillRect(ctx.ren, &fill);
+            if(UnifiedMenu::enabled()) UnifiedMenu::sliderTrack(ctx.ren,UnifiedMenu::rect(track),motion.value);
+            else if (filled > 0 && !DrawSliderTextureF(ctx.ren, runtime.sliderTextures[1], fill)) SDL_RenderFillRect(ctx.ren, &fill);
             const int rounded=(int)std::lround(filled);
             const SDL_Rect baseThumb{track.x + rounded - 10, track.y - 8, 20, 28};
             const SDL_Rect thumb = runtime.buttonAnimations.drawRect((int)index, baseThumb, isSelected, ctx.win,
@@ -2239,18 +2267,33 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             SDL_SetRenderDrawColor(ctx.ren, isSelected ? 255 : 210, isSelected ? 255 : 230, 255, 255);
             if (runtime.sliderTextures[2]) SDL_SetTextureColorMod(runtime.sliderTextures[2], isSelected ? 255 : 210, isSelected ? 255 : 210, isSelected ? 255 : 210);
             const SDL_FRect smoothThumb{thumb.x+filled-rounded,(float)thumb.y,(float)thumb.w,(float)thumb.h};
-            if (!DrawSliderTextureF(ctx.ren, runtime.sliderTextures[2], smoothThumb)) SDL_RenderFillRect(ctx.ren, &smoothThumb);
+            if(UnifiedMenu::enabled()) UnifiedMenu::sliderThumb(ctx.ren,smoothThumb,isSelected);
+            else if (!DrawSliderTextureF(ctx.ren, runtime.sliderTextures[2], smoothThumb)) SDL_RenderFillRect(ctx.ren, &smoothThumb);
+            continue;
+        }
+        if(UnifiedMenu::enabled() && item.command!="mod_toggle") {
+            auto glyph=UnifiedMenu::forAction(item.command,item.arg,label);
+            if (item.command=="toggle") {
+                const auto value=boolSettingValue(normalizeVarName(expandVars(item.arg,runtime,ctx)),ctx);
+                if(value=="ON") glyph=UnifiedMenu::Icon::ToggleOn;
+            } else if(item.command=="toggle_feature_experiments") {
+                if(runtime.vars["feature_experiments_next"]=="ENABLED")glyph=UnifiedMenu::Icon::ToggleOn;
+            }
+            const bool disabled=item.command=="updater"&&!runtime.updater.canAct();
+            UnifiedMenu::button(ctx.ren,r,isSelected,UnifiedMenu::destructive(glyph),255,disabled);
+            UnifiedMenu::label(ctx.ren,r,glyph,label,2,255,item.labelHorizontal==SlimMenuLayout::Align::Start,disabled);
             continue;
         }
         if (runtime.menuTexture) {
             const Uint8 brightness = isSelected ? 255 : 205;
             SDL_SetTextureColorMod(runtime.menuTexture, brightness, brightness, brightness);
         }
-        drawFrostedMenuButton(runtime, ctx.ren, r,
+        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,r,isSelected);
+        else drawFrostedMenuButton(runtime, ctx.ren, r,
             isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, sheetMoving?nullptr:&runtime.buttonBackdrop);
         if (runtime.menuTexture) SDL_SetTextureColorMod(runtime.menuTexture, 255, 255, 255);
         SDL_SetRenderDrawColor(ctx.ren, isSelected ? 220 : 160, isSelected ? 232 : 184, isSelected ? 242 : 204, 255);
-        SDL_RenderRect(ctx.ren, &r);
+        if(!UnifiedMenu::enabled()) SDL_RenderRect(ctx.ren, &r);
         const int iconSize = std::max(12, std::min(36, r.h - 6));
         const SDL_Rect icon{r.x + r.w - iconSize - 8, r.y + (r.h - iconSize) / 2, iconSize, iconSize};
         bool hasIcon = false;
@@ -2303,10 +2346,15 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     if (layout.maxScroll > 0) {
         const SDL_Rect track = menuScrollTrack(layout);
         const SDL_Rect thumb = menuScrollThumb(layout, runtime.scrollY);
-        SDL_SetRenderDrawColor(ctx.ren, 45, 45, 45, 255);
-        SDL_RenderFillRect(ctx.ren, &track);
-        SDL_SetRenderDrawColor(ctx.ren, 220, 220, 220, 255);
-        SDL_RenderFillRect(ctx.ren, &thumb);
+        if(UnifiedMenu::enabled()) {
+            UnifiedMenu::rounded(ctx.ren,UnifiedMenu::rect(track),3,UnifiedMenu::trackColor);
+            UnifiedMenu::rounded(ctx.ren,UnifiedMenu::rect(thumb),3,UnifiedMenu::accent);
+        } else {
+            SDL_SetRenderDrawColor(ctx.ren, 45, 45, 45, 255);
+            SDL_RenderFillRect(ctx.ren, &track);
+            SDL_SetRenderDrawColor(ctx.ren, 220, 220, 220, 255);
+            SDL_RenderFillRect(ctx.ren, &thumb);
+        }
     }
     SDL_SetRenderClipRect(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);

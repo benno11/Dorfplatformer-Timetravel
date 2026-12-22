@@ -1,4 +1,5 @@
 #pragma once
+#include "UnifiedMenuStyle.h"
 #include "GameSupport.h"
 #include "UiScale.h"
 #include "SliderTexture.h"
@@ -102,7 +103,10 @@ public:
             SDL_SetRenderDrawColor(renderer,0,0,0,alpha);
             // Pixel-art music note and speaker icons.
             const int x=row.x+8,y=row.y+row.h/2-8;
-            if(auto* icon=icons_.audio(i)) {
+            if(UnifiedMenu::enabled()) {
+                UnifiedMenu::icon(renderer,i==0?UnifiedMenu::Icon::Music:UnifiedMenu::Icon::Speaker,
+                    SDL_Rect{row.x+4,row.y+row.h/2-16,32,32},UnifiedMenu::faded(UnifiedMenu::accent,alpha));
+            } else if(auto* icon=icons_.audio(i)) {
                 SDL_SetTextureAlphaMod(icon,alpha);
                 const SDL_Rect dst{row.x+4,row.y+row.h/2-16,32,32};
                 SDL_RenderCopy(renderer,icon,nullptr,&dst);
@@ -116,13 +120,18 @@ public:
                 SDL_RenderLine(renderer,x+13,y+16,x+6,y+10);
                 SDL_RenderLine(renderer,x+18,y-2,x+22,y+5);SDL_RenderLine(renderer,x+22,y+5,x+18,y+12);
             }
-            sprite(0,SDL_FRect{(float)track.x,(float)track.y,(float)track.w,(float)track.h});
             const float fill=track.w*displayed_[i];
-            sprite(1,SDL_FRect{(float)track.x,(float)track.y,fill,(float)track.h});
+            if(UnifiedMenu::enabled()) UnifiedMenu::sliderTrack(renderer,SDL_FRect{(float)track.x,(float)track.y,(float)track.w,(float)track.h},displayed_[i],alpha);
+            else {
+                sprite(0,SDL_FRect{(float)track.x,(float)track.y,(float)track.w,(float)track.h});
+                sprite(1,SDL_FRect{(float)track.x,(float)track.y,fill,(float)track.h});
+            }
             const int rounded=(int)std::lround(fill);
             const SDL_Rect thumb{track.x+rounded-8,track.y-9,16,26};
             const auto animated=animations.drawRect(4+i,thumb,selected==4+i,window,width,height);
-            sprite(2,SDL_FRect{animated.x+fill-rounded,(float)animated.y,(float)animated.w,(float)animated.h});
+            const SDL_FRect thumbDraw{animated.x+fill-rounded,(float)animated.y,(float)animated.w,(float)animated.h};
+            if(UnifiedMenu::enabled()) UnifiedMenu::sliderThumb(renderer,thumbDraw,selected==4+i,alpha);
+            else sprite(2,thumbDraw);
         }
     }
 };

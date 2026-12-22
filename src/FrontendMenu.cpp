@@ -36,6 +36,7 @@
 #include "UiScale.h"
 #include "TitleMenuLayout.h"
 #include "FeatureExperiments.h"
+#include "UnifiedMenuStyle.h"
 #include "ButtonAnimation.h"
 #include "QuickLaunch.h"
 
@@ -905,6 +906,11 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             for (int i = 0; i < menubuttoncount; ++i)
                 menuBtns[i] = buttonAnimations.drawRect(i, menuBtns[i], i == menuSel, ctx.win,
                     ctx.baseScreenW, ctx.baseScreenH);
+            if(UnifiedMenu::enabled()) {
+                constexpr UnifiedMenu::Icon glyphs[]{UnifiedMenu::Icon::Settings,UnifiedMenu::Icon::Play,UnifiedMenu::Icon::Edit};
+                for(int i=0;i<menubuttoncount;++i)
+                    UnifiedMenu::tile(ctx.ren,menuBtns[i],glyphs[i],mainMenuLabelForIndex(i),i==menuSel);
+            } else {
             if (btnSpriteTex && btnSprite) {
                 for (int i = 0; i < menubuttoncount; ++i) {
                     if (btnSpriteIsGeneric) renderOpaqueCenterLoopedFrame(btnSpriteTex, *btnSprite, menuBtns[i]);
@@ -964,6 +970,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     DrawGameText(ctx.ren, menuBtns[i].x + (menuBtns[i].w - tw) / 2, ty, labelScale, label);
                 }
             }
+            }
             const MenuScript::Row versionFields{
                 {"client_version", ctx.versionString.empty() ? "dev" : ctx.versionString},
                 {"client_version_id", ctx.versionIdString.empty() ? "dev" : ctx.versionIdString},
@@ -976,6 +983,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 const auto handle=titleLayoutNow.quickLaunch;
                 SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
                     menuSel==titleLayoutNow.count,ctx.win,ctx.baseScreenW,ctx.baseScreenH);
+                if(UnifiedMenu::enabled()) {
+                    UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count);
+                    UnifiedMenu::label(ctx.ren,quickRect,UnifiedMenu::Icon::Up,titleMenu.control("quicklaunch").label);
+                } else {
                 SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
                 SDL_SetRenderDrawColor(ctx.ren,26,38,50,menuSel==titleLayoutNow.count?242:213);
                 SDL_RenderFillRect(ctx.ren,&quickRect);
@@ -991,6 +1002,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 DrawGameText(ctx.ren,quickRect.x+(quickRect.w-MeasureTextWidth(quickScale,quickLabel))/2,
                     quickRect.y+std::max(1,int(quickRect.h*.52f))-quickScale*3,quickScale,quickLabel);
                 SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
+                }
             }
             const int edgePad = std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
             int footerScale = std::max(1, (int)std::lround(1.25f * titleLayoutNow.canvas));
@@ -1027,7 +1039,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Texture* popupWindowTex = nullptr;
                 const Frame* popupWindow = getMenuFrame("window", popupWindowTex);
                 if (!popupWindow) popupWindow = getMenuFrame("window.png", popupWindowTex);
-                if (popupWindow && popupWindowTex) {
+                if(UnifiedMenu::enabled())UnifiedMenu::panel(ctx.ren,modal);
+                else if (popupWindow && popupWindowTex) {
                     SDL_SetTextureBlendMode(popupWindowTex, SDL_BLENDMODE_BLEND);
                     SDL_SetTextureAlphaMod(popupWindowTex, kQuitWindowAlpha);
                     renderFrame(ctx.ren, popupWindowTex, *popupWindow, modal);
@@ -1045,6 +1058,12 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     ctx.win, ctx.baseScreenW, ctx.baseScreenH);
                 SDL_Rect closeBtn = buttonAnimations.drawRect(11, quitCloseBtnRect(modal), closeMenuSel == 1,
                     ctx.win, ctx.baseScreenW, ctx.baseScreenH);
+                if(UnifiedMenu::enabled()) {
+                    UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0);
+                    UnifiedMenu::label(ctx.ren,resumeBtn,UnifiedMenu::Icon::Back,quitMenu.control("resume").label);
+                    UnifiedMenu::button(ctx.ren,closeBtn,closeMenuSel==1,true);
+                    UnifiedMenu::label(ctx.ren,closeBtn,UnifiedMenu::Icon::Close,quitMenu.control("close").label);
+                } else {
                 SDL_Texture* popupBtnTex = nullptr;
                 const Frame* popupBtnFrame = getMenuFrame("button_genreaic", popupBtnTex);
                 if (!popupBtnFrame) popupBtnFrame = getMenuFrame("button_genreaic.png", popupBtnTex);
@@ -1071,12 +1090,17 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 const int labelLineH = std::max(10, (int)std::lround(16.0f * uiButtonScale()));
                 DrawGameText(ctx.ren, resumeBtn.x + (resumeBtn.w - MeasureTextWidth(2, quitMenu.control("resume").label)) / 2, resumeBtn.y + (resumeBtn.h - labelLineH) / 2, 2, quitMenu.control("resume").label);
                 DrawGameText(ctx.ren, closeBtn.x + (closeBtn.w - MeasureTextWidth(2, quitMenu.control("close").label)) / 2, closeBtn.y + (closeBtn.h - labelLineH) / 2, 2, quitMenu.control("close").label);
+                }
             }
         }
 #if defined(__ANDROID__)
         if(!closeMenuOpen) {
             auto info=buttonAnimations.drawRect(20,androidInfoRect(),false,ctx.win,
                 ctx.baseScreenW,ctx.baseScreenH,1.0f);
+            if(UnifiedMenu::enabled()) {
+                UnifiedMenu::button(ctx.ren,info);
+                UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Info,SDL_Rect{info.x+5,info.y+5,info.w-10,info.h-10});
+            } else {
             SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ctx.ren,26,38,50,220);
             const SDL_FRect background{(float)info.x,(float)info.y,(float)info.w,(float)info.h};
@@ -1091,6 +1115,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             SDL_FRect stem{dot.x,cy-info.h*0.07f,dot.w,info.h*0.3f};
             SDL_RenderFillRect(ctx.ren,&dot);SDL_RenderFillRect(ctx.ren,&stem);
             SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
+            }
         }
 #endif
         if (defaultShowFpsCounter) {

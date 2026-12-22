@@ -1,4 +1,5 @@
 #pragma once
+#include "UnifiedMenuStyle.h"
 #include "GameSupport.h"
 #include "TextRenderer.h"
 #include "TouchPausePolicy.h"
@@ -42,6 +43,11 @@ inline void draw(SDL_Renderer* renderer, const SDL_Rect& button, const std::stri
                  const ModalBackdrop* backdrop = nullptr) {
     const SDL_FRect rect{float(button.x), float(button.y), float(button.w), float(button.h)};
     TouchControlStyle::draw(renderer, rect, backdrop);
+    if(UnifiedMenu::enabled()) {
+        const int size=std::max(1,std::min(button.w,button.h)-16);
+        UnifiedMenu::icon(renderer,UnifiedMenu::Icon::Pause,SDL_Rect{button.x+(button.w-size)/2,button.y+(button.h-size)/2,size,size});
+        return;
+    }
     if(icon) {
         const int size=std::max(1,(int)(std::min(button.w,button.h)*0.8f));
         const SDL_Rect dst{button.x+(button.w-size)/2,button.y+(button.h-size)/2,size,size};

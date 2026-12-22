@@ -1,3 +1,4 @@
+#include "UnifiedMenuStyle.h"
 #include "EditorCanvas.h"
 #include "ResizeHoldRepeat.h"
 #include "ModalBackdrop.h"
@@ -534,13 +535,21 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
 
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
+        if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,panel);
+        else {
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         SDL_RenderFillRect(ren, &panel);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
         SDL_RenderDrawRect(ren, &panel);
+        }
         DrawGameText(ren, panel.x + 20, panel.y + 20, 3, menuScript.title);
 
         auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& text) {
+            if (UnifiedMenu::enabled()) {
+                UnifiedMenu::button(ren,r,selected);
+                UnifiedMenu::label(ren,r,r.x==rowName.x&&r.y==rowName.y?UnifiedMenu::Icon::Edit:UnifiedMenu::Icon::Grid,text,2,255,true);
+                return;
+            }
             SDL_SetRenderDrawColor(ren, selected ? 68 : 50, selected ? 98 : 72, selected ? 158 : 108, 255);
             SDL_RenderFillRect(ren, &r);
             SDL_SetRenderDrawColor(ren, 220, 225, 235, 255);
@@ -548,6 +557,11 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
             DrawGameText(ren, r.x + 10, r.y + 10, 2, text);
         };
         auto drawAdjustButton = [&](const SDL_Rect& r, const char* label) {
+            if (UnifiedMenu::enabled()) {
+                UnifiedMenu::button(ren,r);
+                UnifiedMenu::label(ren,r,*label=='+'?UnifiedMenu::Icon::Plus:UnifiedMenu::Icon::Minus,label);
+                return;
+            }
             SDL_SetRenderDrawColor(ren, 44, 60, 92, 255);
             SDL_RenderFillRect(ren, &r);
             SDL_SetRenderDrawColor(ren, 220, 225, 235, 255);
@@ -562,6 +576,12 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         drawAdjustButton(rowHMinus, "-");
         drawAdjustButton(rowHPlus, "+");
 
+        if (UnifiedMenu::enabled()) {
+            UnifiedMenu::button(ren,createBtn,selectedRow==3);
+            UnifiedMenu::label(ren,createBtn,UnifiedMenu::Icon::Plus,menuScript.control("create").label);
+            UnifiedMenu::button(ren,cancelBtn,selectedRow==4,true);
+            UnifiedMenu::label(ren,cancelBtn,UnifiedMenu::Icon::Close,menuScript.control("cancel").label);
+        } else {
         SDL_SetRenderDrawColor(ren, selectedRow == 3 ? 70 : 55, selectedRow == 3 ? 110 : 85, selectedRow == 3 ? 90 : 65, 255);
         SDL_RenderFillRect(ren, &createBtn);
         SDL_SetRenderDrawColor(ren, 205, 235, 210, 255);
@@ -573,6 +593,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         SDL_SetRenderDrawColor(ren, 235, 205, 210, 255);
         SDL_RenderDrawRect(ren, &cancelBtn);
         DrawGameText(ren, cancelBtn.x + 38, cancelBtn.y + 12, 2, menuScript.control("cancel").label);
+        }
         DrawGameText(ren, panel.x + 20, panel.y + panel.h - 24, 2, menuScript.text("instructions"));
 
         AudioSystem::pumpEventSfx();
@@ -595,6 +616,11 @@ public:
     }
     ~EditorSkin() { if (texture) SDL_DestroyTexture(texture); }
     void draw(SDL_Renderer* ren, const SDL_Rect& rect, bool active = false, bool panel = false) {
+        if (UnifiedMenu::enabled()) {
+            if (panel) UnifiedMenu::panel(ren,rect);
+            else UnifiedMenu::button(ren,rect,active);
+            return;
+        }
         auto frame = frames.find(panel ? "window" : "button_genreaic");
         if (!texture || frame == frames.end()) { SDL_RenderFillRect(ren, &rect); return; }
         const auto& f = frame->second;
@@ -697,13 +723,21 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
             SDL_SetRenderDrawColor(ren, selected == row ? 65 : 39, selected == row ? 96 : 59, selected == row ? 130 : 82, 255);
             skin.draw(ren, rows[row], selected == row);
             SDL_SetRenderDrawColor(ren, selected == row ? 230 : 130, 205, 235, 255);
-            SDL_RenderRect(ren, &rows[row]);
+            if (!UnifiedMenu::enabled()) SDL_RenderRect(ren, &rows[row]);
             const std::string label = row < 3 ? std::string(names[row]) + ": " + (values[row] ? std::to_string(values[row]) : menuScript.text("auto")) :
                 (row == 3 ? std::string(menuScript.text("bounce")) + (draft.bouncyTile12 ? "ON" : "OFF") : (row == 4 ? menuScript.control("apply").label : menuScript.control("cancel").label));
-            DrawGameText(ren, rows[row].x + (rows[row].w - MeasureTextWidth(2, label)) / 2, rows[row].y + 14, 2, label);
+            if (UnifiedMenu::enabled() && row>=3) UnifiedMenu::label(ren,rows[row],
+                row==3?(draft.bouncyTile12?UnifiedMenu::Icon::ToggleOn:UnifiedMenu::Icon::ToggleOff):
+                    row==4?UnifiedMenu::Icon::Check:UnifiedMenu::Icon::Close,label);
+            else DrawGameText(ren, rows[row].x + (rows[row].w - MeasureTextWidth(2, label)) / 2, rows[row].y + 14, 2, label);
             if (row < 3) {
-                DrawGameText(ren, rows[row].x + 20, rows[row].y + 14, 2, "-");
-                DrawGameText(ren, rows[row].x + rows[row].w - 32, rows[row].y + 14, 2, "+");
+                if(UnifiedMenu::enabled()) {
+                    UnifiedMenu::icon(ren,UnifiedMenu::Icon::Minus,SDL_Rect{rows[row].x+12,rows[row].y+8,28,28});
+                    UnifiedMenu::icon(ren,UnifiedMenu::Icon::Plus,SDL_Rect{rows[row].x+rows[row].w-40,rows[row].y+8,28,28});
+                } else {
+                    DrawGameText(ren, rows[row].x + 20, rows[row].y + 14, 2, "-");
+                    DrawGameText(ren, rows[row].x + rows[row].w - 32, rows[row].y + 14, 2, "+");
+                }
             }
         }
         DrawGameText(ren, 80, 345, 1, menuScript.text("instructions"));
@@ -1746,56 +1780,68 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         if (!statusText.empty() && SDL_GetTicks() < statusUntil)
             DrawGameText(ren, panelX + 4, objectConfigBtn.y - 56, 1, statusText);
         skin.draw(ren, configBtn);
-        DrawGameText(ren, configBtn.x + (configBtn.w - MeasureTextWidth(2, menuScript.control("config").label)) / 2, configBtn.y + 12, 2, menuScript.control("config").label);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,configBtn,UnifiedMenu::Icon::Settings,menuScript.control("config").label);
+        else DrawGameText(ren, configBtn.x + (configBtn.w - MeasureTextWidth(2, menuScript.control("config").label)) / 2, configBtn.y + 12, 2, menuScript.control("config").label);
         skin.draw(ren, objectConfigBtn, configureObjects);
-        DrawGameText(ren, objectConfigBtn.x + (objectConfigBtn.w - MeasureTextWidth(2, menuScript.control("object_config").label)) / 2, objectConfigBtn.y + 12, 2, menuScript.control("object_config").label);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,objectConfigBtn,UnifiedMenu::Icon::Settings,menuScript.control("object_config").label);
+        else DrawGameText(ren, objectConfigBtn.x + (objectConfigBtn.w - MeasureTextWidth(2, menuScript.control("object_config").label)) / 2, objectConfigBtn.y + 12, 2, menuScript.control("object_config").label);
         skin.draw(ren, brushDownBtn);
         skin.draw(ren, brushUpBtn);
         const std::string brushLabel = "BRUSH " + std::to_string(brushSize) + "x" + std::to_string(brushSize);
-        DrawGameText(ren, brushDownBtn.x + 8, brushDownBtn.y + 14, 2, "-");
-        DrawGameText(ren, brushUpBtn.x + brushUpBtn.w - 20, brushUpBtn.y + 14, 2, "+");
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,brushDownBtn,UnifiedMenu::Icon::Minus,"-");
+        else DrawGameText(ren, brushDownBtn.x + 8, brushDownBtn.y + 14, 2, "-");
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,brushUpBtn,UnifiedMenu::Icon::Plus,"+");
+        else DrawGameText(ren, brushUpBtn.x + brushUpBtn.w - 20, brushUpBtn.y + 14, 2, "+");
         DrawGameText(ren, panelX + (sideW - MeasureTextWidth(2, brushLabel)) / 2, brushDownBtn.y + 14, 2, brushLabel);
         skin.draw(ren, layerDownBtn);
         skin.draw(ren, layerUpBtn);
         const std::string layerLabel = "LAYER " + std::to_string(activeLayer);
-        DrawGameText(ren, layerDownBtn.x + 8, layerDownBtn.y + 14, 2, "-");
-        DrawGameText(ren, layerUpBtn.x + layerUpBtn.w - 20, layerUpBtn.y + 14, 2, "+");
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,layerDownBtn,UnifiedMenu::Icon::Minus,"-");
+        else DrawGameText(ren, layerDownBtn.x + 8, layerDownBtn.y + 14, 2, "-");
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,layerUpBtn,UnifiedMenu::Icon::Plus,"+");
+        else DrawGameText(ren, layerUpBtn.x + layerUpBtn.w - 20, layerUpBtn.y + 14, 2, "+");
         DrawGameText(ren, panelX + (sideW - MeasureTextWidth(2, layerLabel)) / 2, layerDownBtn.y + 14, 2, layerLabel);
 
         SDL_SetRenderDrawColor(ren, objectMode ? 50 : 90, objectMode ? 70 : 110, objectMode ? 90 : 170, 255);
         skin.draw(ren, tileModeBtn, !objectMode);
         SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        SDL_RenderDrawRect(ren, &tileModeBtn);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &tileModeBtn);
         const char* tileModeLabel = controlW < 105 ? menuScript.text("tile_short").c_str() : menuScript.text("tiles").c_str();
-        DrawGameText(ren, tileModeBtn.x + std::max(4, (tileModeBtn.w - MeasureTextWidth(2, tileModeLabel)) / 2), tileModeBtn.y + 13, 2, tileModeLabel);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,tileModeBtn,UnifiedMenu::Icon::Grid,tileModeLabel);
+        else DrawGameText(ren, tileModeBtn.x + std::max(4, (tileModeBtn.w - MeasureTextWidth(2, tileModeLabel)) / 2), tileModeBtn.y + 13, 2, tileModeLabel);
         SDL_SetRenderDrawColor(ren, objectMode ? 90 : 50, objectMode ? 110 : 70, objectMode ? 170 : 90, 255);
         skin.draw(ren, objectModeBtn, objectMode);
         SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        SDL_RenderDrawRect(ren, &objectModeBtn);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &objectModeBtn);
         const char* objectModeLabel = controlW < 120 ? menuScript.text("object_short").c_str() : menuScript.text("objects").c_str();
-        DrawGameText(ren, objectModeBtn.x + std::max(4, (objectModeBtn.w - MeasureTextWidth(2, objectModeLabel)) / 2), objectModeBtn.y + 13, 2, objectModeLabel);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,objectModeBtn,UnifiedMenu::Icon::Layers,objectModeLabel);
+        else DrawGameText(ren, objectModeBtn.x + std::max(4, (objectModeBtn.w - MeasureTextWidth(2, objectModeLabel)) / 2), objectModeBtn.y + 13, 2, objectModeLabel);
 
         SDL_SetRenderDrawColor(ren, touchPanMode ? 90 : 50, touchPanMode ? 120 : 70, touchPanMode ? 170 : 90, 255);
         skin.draw(ren, panModeBtn, touchPanMode);
         SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        SDL_RenderDrawRect(ren, &panModeBtn);
-        DrawGameText(ren, panModeBtn.x + std::max(4, (panModeBtn.w - MeasureTextWidth(2, menuScript.control("pan").label)) / 2), panModeBtn.y + 13, 2, menuScript.control("pan").label);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &panModeBtn);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,panModeBtn,UnifiedMenu::Icon::Move,menuScript.control("pan").label);
+        else DrawGameText(ren, panModeBtn.x + std::max(4, (panModeBtn.w - MeasureTextWidth(2, menuScript.control("pan").label)) / 2), panModeBtn.y + 13, 2, menuScript.control("pan").label);
         SDL_SetRenderDrawColor(ren, touchEraseMode ? 150 : 50, touchEraseMode ? 75 : 70, touchEraseMode ? 75 : 90, 255);
         skin.draw(ren, eraseModeBtn, touchEraseMode);
         SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        SDL_RenderDrawRect(ren, &eraseModeBtn);
-        DrawGameText(ren, eraseModeBtn.x + std::max(4, (eraseModeBtn.w - MeasureTextWidth(2, menuScript.control("delete").label)) / 2), eraseModeBtn.y + 13, 2, menuScript.control("delete").label);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &eraseModeBtn);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,eraseModeBtn,UnifiedMenu::Icon::Trash,menuScript.control("delete").label);
+        else DrawGameText(ren, eraseModeBtn.x + std::max(4, (eraseModeBtn.w - MeasureTextWidth(2, menuScript.control("delete").label)) / 2), eraseModeBtn.y + 13, 2, menuScript.control("delete").label);
 
         SDL_SetRenderDrawColor(ren, 55, 65, 90, 255);
         skin.draw(ren, zoomOutBtn, false);
         SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        SDL_RenderDrawRect(ren, &zoomOutBtn);
-        DrawGameText(ren, zoomOutBtn.x + std::max(4, (zoomOutBtn.w - MeasureTextWidth(2, "-")) / 2), zoomOutBtn.y + 13, 2, "-");
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &zoomOutBtn);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,zoomOutBtn,UnifiedMenu::Icon::Minus,"-");
+        else DrawGameText(ren, zoomOutBtn.x + std::max(4, (zoomOutBtn.w - MeasureTextWidth(2, "-")) / 2), zoomOutBtn.y + 13, 2, "-");
         SDL_SetRenderDrawColor(ren, 55, 65, 90, 255);
         skin.draw(ren, zoomInBtn, false);
         SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        SDL_RenderDrawRect(ren, &zoomInBtn);
-        DrawGameText(ren, zoomInBtn.x + std::max(4, (zoomInBtn.w - MeasureTextWidth(2, "+")) / 2), zoomInBtn.y + 13, 2, "+");
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &zoomInBtn);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,zoomInBtn,UnifiedMenu::Icon::Plus,"+");
+        else DrawGameText(ren, zoomInBtn.x + std::max(4, (zoomInBtn.w - MeasureTextWidth(2, "+")) / 2), zoomInBtn.y + 13, 2, "+");
         const std::string zoomLabel = std::to_string(editorZoomPercent) + "%";
         DrawGameText(ren, panelX + std::max(4, (sideW - MeasureTextWidth(1, zoomLabel)) / 2), zoomOutBtn.y + zoomOutBtn.h - 13, 1, zoomLabel);
 
@@ -1891,7 +1937,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                 const SDL_Rect rect = editorAnimations.drawRect(i, pauseBtns[i], i == pauseSel, win, winW, winH);
                 skin.draw(ren, rect, i == pauseSel);
                 const int labelScale = pauseButtonW < 200 ? 1 : 2;
-                DrawGameText(ren, rect.x + (rect.w - MeasureTextWidth(labelScale, labels[i])) / 2,
+                if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,rect,UnifiedMenu::forAction(menuScript.control(pauseIds[i]).action,"",labels[i]),labels[i],labelScale);
+                else DrawGameText(ren, rect.x + (rect.w - MeasureTextWidth(labelScale, labels[i])) / 2,
                     rect.y + (rect.h - labelScale * 10) / 2, labelScale, labels[i]);
             }
         }
@@ -2144,24 +2191,26 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         skin.draw(ren, panel, false, true);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
-        SDL_RenderDrawRect(ren, &panel);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &panel);
         const int titleScale = MeasureTextWidth(3, title) <= panel.w - 40 ? 3 : 2;
         DrawGameText(ren, panel.x + 20, panel.y + 20, titleScale, title);
         SDL_SetRenderDrawColor(ren, 68, 98, 158, 255);
         skin.draw(ren, rowName, true);
         SDL_SetRenderDrawColor(ren, 220, 225, 235, 255);
-        SDL_RenderDrawRect(ren, &rowName);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &rowName);
         DrawGameText(ren, rowName.x + 10, rowName.y + 11, 2, fieldLabel + (password ? std::string(std::min<size_t>(name.size(), 24), '*') : name));
         SDL_SetRenderDrawColor(ren, 55, 95, 70, 255);
         skin.draw(ren, okBtn);
         SDL_SetRenderDrawColor(ren, 205, 235, 210, 255);
-        SDL_RenderDrawRect(ren, &okBtn);
-        DrawGameText(ren, okBtn.x + 48, okBtn.y + 12, 2, menuScript.control("ok").label);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &okBtn);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,okBtn,UnifiedMenu::Icon::Check,menuScript.control("ok").label);
+        else DrawGameText(ren, okBtn.x + 48, okBtn.y + 12, 2, menuScript.control("ok").label);
         SDL_SetRenderDrawColor(ren, 80, 55, 70, 255);
         skin.draw(ren, cancelBtn);
         SDL_SetRenderDrawColor(ren, 235, 205, 210, 255);
-        SDL_RenderDrawRect(ren, &cancelBtn);
-        DrawGameText(ren, cancelBtn.x + 34, cancelBtn.y + 12, 2, menuScript.control("cancel").label);
+        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &cancelBtn);
+        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,cancelBtn,UnifiedMenu::Icon::Close,menuScript.control("cancel").label);
+        else DrawGameText(ren, cancelBtn.x + 34, cancelBtn.y + 12, 2, menuScript.control("cancel").label);
         AudioSystem::pumpEventSfx();
         SDL_RenderPresent(ren); IosAppSleep::framePresented();
         SDL_Delay(16);
@@ -2348,13 +2397,16 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
         auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& label) {
             SDL_SetRenderDrawColor(ren, selected ? 68 : 50, selected ? 98 : 72, selected ? 158 : 108, 255);
             skin.draw(ren, r, selected);
-            DrawGameText(ren, r.x + 14, r.y + 14, 2, label);
+            if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,r,UnifiedMenu::Icon::Grid,label,2,255,true);
+            else DrawGameText(ren, r.x + 14, r.y + 14, 2, label);
         };
         auto drawButton = [&](int index, const std::string& label) {
             const auto& r = buttons[index];
             SDL_SetRenderDrawColor(ren, 44, 60, 92, 255);
             skin.draw(ren, r, heldButton == index);
-            DrawGameText(ren, r.x + (r.w - MeasureTextWidth(2, label)) / 2, r.y + (r.h - 20) / 2, 2, label);
+            if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,r,index<4?(index%2==0?UnifiedMenu::Icon::Minus:UnifiedMenu::Icon::Plus):
+                index==4?UnifiedMenu::Icon::Check:UnifiedMenu::Icon::Close,label);
+            else DrawGameText(ren, r.x + (r.w - MeasureTextWidth(2, label)) / 2, r.y + (r.h - 20) / 2, 2, label);
         };
         drawRow(rowW, selectedRow == 0, menuScript.text("width") + std::to_string(out.width));
         drawRow(rowH, selectedRow == 1, menuScript.text("height") + std::to_string(out.height));

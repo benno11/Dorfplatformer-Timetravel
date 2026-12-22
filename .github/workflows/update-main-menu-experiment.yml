@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       feature_id:
-        description: Feature ID (1 main menu, 2 loading, 3 startup, 4 game over)
+        description: Feature ID (1 main menu, 2 loading, 3 startup, 4 game over, 5 unified menus)
         type: string
         default: '1'
         required: true

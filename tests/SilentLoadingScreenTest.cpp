@@ -55,5 +55,37 @@ int main() {
     SDL_SetRenderTarget(renderer,nullptr);
     output=SDL_RenderReadPixels(renderer,nullptr); assert(output);
     assert(SDL_ReadSurfacePixel(output,0,0,&r,&g,&b,&a)); assert(r==20&&g==26&&b==34);
-    SDL_DestroySurface(output);SDL_DestroyTexture(target);SDL_DestroyRenderer(renderer);SDL_DestroySurface(surface);SDL_Quit();
+    SDL_DestroySurface(output);
+    // Feature 5 also skins the existing (non-Slim) loading screen. Check
+    // renderer-state preservation and visible geometry on a software target.
+    UnifiedMenu::setEnabled(true);
+    SDL_SetRenderTarget(renderer,target);
+    SDL_SetRenderScale(renderer,2,2);
+    SDL_SetRenderViewport(renderer,&viewport); SDL_SetRenderClipRect(renderer,&clip);
+    SDL_SetRenderDrawColor(renderer,1,2,3,4);
+    DrawSilentLoadingScreen(renderer,"Loading game...",false,.5f);
+    assert(SDL_GetRenderTarget(renderer)==target && readyFrames==1);
+    SDL_GetRenderScale(renderer,&sx,&sy); assert(sx==2&&sy==2);
+    SDL_GetRenderDrawColor(renderer,&r,&g,&b,&a); assert(r==1&&g==2&&b==3&&a==4);
+    SDL_SetRenderTarget(renderer,nullptr);
+    SDL_SetRenderScale(renderer,1,1);
+    SDL_SetRenderViewport(renderer,nullptr);SDL_SetRenderClipRect(renderer,nullptr);
+    SDL_SetRenderDrawColor(renderer,0,0,0,255);SDL_RenderClear(renderer);
+    int icons=static_cast<int>(UnifiedMenu::Icon::Count);
+    for(int i=0;i<icons;++i) {
+        const SDL_Rect cell{(i%10)*32,(i/10)*32,32,32};
+        UnifiedMenu::icon(renderer,static_cast<UnifiedMenu::Icon>(i),cell);
+    }
+    output=SDL_RenderReadPixels(renderer,nullptr);assert(output);
+    for(int i=0;i<icons;++i) {
+        bool visible=false;
+        for(int y=(i/10)*32;y<(i/10+1)*32;++y) for(int x=(i%10)*32;x<(i%10+1)*32;++x) {
+            assert(SDL_ReadSurfacePixel(output,x,y,&r,&g,&b,&a));
+            visible|=(r||g||b);
+        }
+        assert(visible);
+    }
+    SDL_DestroySurface(output);
+    UnifiedMenu::setEnabled(false);
+    SDL_DestroyTexture(target);SDL_DestroyRenderer(renderer);SDL_DestroySurface(surface);SDL_Quit();
 }

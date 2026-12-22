@@ -1,5 +1,6 @@
 #pragma once
 #include "TextRenderer.h"
+#include "UnifiedMenuStyle.h"
 #include <SDL3/SDL.h>
 #include <string>
 #include <algorithm>
@@ -27,7 +28,7 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
     SDL_SetRenderViewport(renderer, nullptr); SDL_SetRenderClipRect(renderer, nullptr); SDL_SetRenderScale(renderer, 1, 1);
     int width=0, height=0; SDL_GetCurrentRenderOutputSize(renderer, &width, &height);
     SDL_SetRenderDrawColor(renderer, 20, 26, 34, 255); SDL_RenderClear(renderer);
-    if(!slim) {
+    if(!slim && !UnifiedMenu::enabled()) {
         DrawGameText(renderer, (width - MeasureTextWidth(2,label))/2, height/2-10, 2, label);
     } else if(width>0 && height>0) {
         const float unit=std::max(0.5f,std::min(width/640.0f,height/360.0f));
@@ -35,6 +36,8 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
         const float h=std::min(height*0.76f,142.0f*unit);
         const SDL_FRect panel{(width-w)/2,(height-h)/2,w,h};
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        if(UnifiedMenu::enabled()) UnifiedMenu::panel(renderer,panel);
+        else {
         SDL_SetRenderDrawColor(renderer, 8, 12, 19, 110);
         SDL_FRect shadow{panel.x+3*unit,panel.y+4*unit,panel.w,panel.h};
         SDL_RenderFillRect(renderer,&shadow);
@@ -42,15 +45,20 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
         SDL_RenderFillRect(renderer,&panel);
         SDL_SetRenderDrawColor(renderer, 215, 227, 239, 175);
         SDL_RenderRect(renderer,&panel);
+        }
         auto centered=[&](const std::string& text,int scale,float y) {
             while(scale>1 && MeasureTextWidth(scale,text)>w-16*unit) --scale;
             DrawGameText(renderer,(width-MeasureTextWidth(scale,text))/2,int(y),scale,text);
         };
         centered(heading,std::max(1,int(3*unit)),panel.y+14*unit);
+        if(UnifiedMenu::enabled() && MeasureTextWidth(std::max(1,int(3*unit)),heading)+56*unit<w) {
+            UnifiedMenu::icon(renderer,UnifiedMenu::Icon::Clock,SDL_FRect{panel.x+12*unit,panel.y+12*unit,22*unit,22*unit});
+        }
         centered(label,std::max(1,int(2*unit)),panel.y+48*unit);
         const SDL_FRect track{panel.x+w*.10f,panel.y+h*.75f,w*.80f,std::max(2.0f,5*unit)};
         SDL_SetRenderDrawColor(renderer, 15, 23, 33, 255);
-        SDL_RenderFillRect(renderer,&track);
+        if(UnifiedMenu::enabled()) UnifiedMenu::sliderTrack(renderer,track,0.f);
+        else SDL_RenderFillRect(renderer,&track);
         SDL_FRect fill=track;
         if(std::isfinite(progress) && progress>=0) {
             fill.w*=std::clamp(progress,0.0f,1.0f);
@@ -62,7 +70,8 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
             fill.x+=(track.w-fill.w)*(phase<.5f?phase*2:(1-phase)*2);
         }
         SDL_SetRenderDrawColor(renderer, 165, 211, 245, 255);
-        if(fill.w>0) SDL_RenderFillRect(renderer,&fill);
+        if(UnifiedMenu::enabled()) UnifiedMenu::rounded(renderer,fill,fill.h*.5f,UnifiedMenu::accent);
+        else if(fill.w>0) SDL_RenderFillRect(renderer,&fill);
     }
     SDL_RenderPresent(renderer);
     SDL_SetRenderLogicalPresentation(renderer, logicalW, logicalH, presentation);

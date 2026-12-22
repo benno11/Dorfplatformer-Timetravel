@@ -1,6 +1,7 @@
 #include "FrameRateCaps.h"
 #include "SilentLoadingScreen.h"
 #include "FeatureExperiments.h"
+#include "UnifiedMenuStyle.h"
 #include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
@@ -682,6 +683,7 @@ int RunGameApp(int argc, char** argv) {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
     FeatureExperiments::beginSession();
+    UnifiedMenu::setEnabled(FeatureExperiments::enabledCached(FeatureExperiments::unifiedMenus));
     const bool slimStartup=FeatureExperiments::enabledCached(FeatureExperiments::slimStartup);
     const bool slimLoading=FeatureExperiments::enabledCached(FeatureExperiments::slimLoading);
     float startupProgress01 = 0.05f;
@@ -901,7 +903,7 @@ int RunGameApp(int argc, char** argv) {
             renderStartupLoading();
             return true;
         }
-        if (!startupLoadingVisible && slimLoading) {
+        if (UnifiedMenu::enabled() || (!startupLoadingVisible && slimLoading)) {
             DrawSilentLoadingScreen(ren,"Loading game assets...",true,progress);
             return true;
         }
@@ -8934,7 +8936,12 @@ int RunGameApp(int argc, char** argv) {
                 });
                 panelDst.y += pauseSlideY;
                 SDL_SetTextureAlphaMod(pauseTex, pausePanelAlpha);
-                renderFrame(ren, pauseTex, panelFrame, panelDst);
+                if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::panel(ren,panelDst,pausePanelAlpha);
+                    DrawTextColored(ren,screenW/2-MeasureTextWidth(3,pauseMenuScript.title)/2,
+                        panelDst.y+std::max(8,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
+                        UnifiedMenu::faded(UnifiedMenu::textColor,pausePanelAlpha));
+                } else renderFrame(ren, pauseTex, panelFrame, panelDst);
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
 
                 const Frame& continueFrame = pauseFrames[pauseMenuScript.control("resume").sprite];
@@ -8967,6 +8974,12 @@ int RunGameApp(int argc, char** argv) {
                 contDst = pauseButtonAnimations.drawRect(0, contDst, pauseSelection == 0, win, screenW, screenH);
                 restartDst = pauseButtonAnimations.drawRect(1, restartDst, pauseSelection == 1, win, screenW, screenH);
                 exitDst = pauseButtonAnimations.drawRect(2, exitDst, pauseSelection == 2, win, screenW, screenH);
+                if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                    SDL_SetTextureAlphaMod(pauseTex,255);
+                } else {
                 renderFrame(ren, pauseTex, continueFrame, contDst);
                 renderFrame(ren, pauseTex, restartFrame, restartDst);
                 renderFrame(ren, pauseTex, exitFrame, exitDst);
@@ -8976,13 +8989,17 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetRenderDrawColor(ren, 255, 255, 255, (Uint8)std::clamp((int)std::lround(200.0f * pauseButtonT), 0, 200));
                 SDL_Rect highlight = (pauseSelection == 0) ? contDst : (pauseSelection == 1 ? restartDst : exitDst);
                 if (pauseSelection < 3) SDL_RenderDrawRect(ren, &highlight);
+                }
             } else {
                 SDL_Rect panel = scaleRectCentered(SDL_Rect{screenW / 2 - (int)pauseMenuScript.number("fallback_width") / 2, screenH / 2 - (int)pauseMenuScript.number("fallback_height") / 2, (int)pauseMenuScript.number("fallback_width"), (int)pauseMenuScript.number("fallback_height")});
                 panel.y += pauseSlideY;
+                if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,panel,pausePanelAlpha);
+                else {
                 SDL_SetRenderDrawColor(ren, 30, 30, 38, (Uint8)std::clamp((int)std::lround(230.0f * pauseEase), 0, 230));
                 SDL_RenderFillRect(ren, &panel);
                 SDL_SetRenderDrawColor(ren, 80, 90, 110, pausePanelAlpha);
                 SDL_RenderDrawRect(ren, &panel);
+                }
 
                 SDL_SetRenderDrawColor(ren, 230, 230, 230, pausePanelAlpha);
                 DrawTextColored(ren, screenW / 2 - MeasureTextWidth(3, pauseMenuScript.title) / 2, panel.y + (int)std::lround(22.0f * uiButtonScale), 3, pauseMenuScript.title, SDL_Color{255, 255, 255, pausePanelAlpha});
@@ -9004,6 +9021,11 @@ int RunGameApp(int argc, char** argv) {
                 restartBtn = pauseButtonAnimations.drawRect(1, restartBtn, pauseSelection == 1, win, screenW, screenH);
                 quitBtn = pauseButtonAnimations.drawRect(2, quitBtn, pauseSelection == 2, win, screenW, screenH);
 
+                if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::tile(ren,resumeBtn,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartBtn,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,quitBtn,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                } else {
                 SDL_SetRenderDrawColor(ren, pauseSelection == 0 ? 70 : 45, pauseSelection == 0 ? 120 : 70, pauseSelection == 0 ? 170 : 90, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &resumeBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
@@ -9018,13 +9040,16 @@ int RunGameApp(int argc, char** argv) {
                 SDL_RenderFillRect(ren, &quitBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, quitBtn.x + (quitBtn.w - MeasureTextWidth(1, pauseMenuScript.control("quit").label)) / 2, quitBtn.y + (quitBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("quit").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
+                }
             }
 
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
             const auto settingsDraw = pauseButtonAnimations.drawRect(3, pauseBtnSettings, pauseSelection == 3, win, screenW, screenH);
             auto buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite);
             if (buttonFrame == pauseFrames.end()) buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite + ".png");
-            if (pauseTex && buttonFrame != pauseFrames.end()) {
+            if (UnifiedMenu::enabled()) {
+                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha);
+            } else if (pauseTex && buttonFrame != pauseFrames.end()) {
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
                 renderFrame(ren, pauseTex, buttonFrame->second, settingsDraw);
                 SDL_SetTextureAlphaMod(pauseTex, 255);

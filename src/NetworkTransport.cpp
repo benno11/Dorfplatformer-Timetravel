@@ -1,3 +1,4 @@
+#include "UnifiedMenuStyle.h"
 #include "IosAppSleep.h"
 #include "NetworkTransport.h"
 #include "ClientVersionNotice.h"
@@ -163,10 +164,13 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
     const SDL_FRect strip{0.0f, (float)height - 64.0f, (float)width, 64.0f};
-    SDL_RenderFillRect(ren, &strip);
+    if (UnifiedMenu::enabled()) {
+        UnifiedMenu::panel(ren,SDL_FRect{8.f,std::max(0.f,strip.y),std::max(0.f,strip.w-16.f),std::min(56.f,strip.h)});
+        UnifiedMenu::icon(ren,UnifiedMenu::Icon::Globe,SDL_Rect{20,std::max(0,height-50),28,28});
+    } else SDL_RenderFillRect(ren, &strip);
     const std::string label = cancelled.load() ? runtime.cancellingLabel :
         runtime.connectingLabel + std::string((SDL_GetTicks() / 250) % 4, '.') + runtime.cancelHint;
-    DrawGameText(ren, 20, (std::max)(0, height - 46), 2, label);
+    DrawGameText(ren, UnifiedMenu::enabled()?58:20, (std::max)(0, height - 46), 2, label);
     AudioSystem::pumpEventSfx();
     SDL_RenderPresent(ren);
 
