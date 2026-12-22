@@ -339,10 +339,10 @@ inline void label(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::stri
     }
     icon(ren,glyph,layout.glyph,ink);
     if(layout.text.w<=0||value.empty())return;
-    while(scale>1&&(MeasureTextWidth(scale,value)>layout.text.w||scale*10>r.h-4))--scale;
+    while(scale>1&&(MeasureTextWidth(scale,value)>layout.text.w||MeasureTextHeight(scale)>r.h-4))--scale;
     const auto visible=fitLabel(value,layout.text.w,scale);
     const int x=layout.text.x+(alignLeft?0:std::max(0,(layout.text.w-MeasureTextWidth(scale,visible))/2));
-    DrawTextColored(ren,x,r.y+std::max(0,(r.h-scale*10)/2),scale,visible,faded(disabled?muted:textColor,alpha));
+    DrawTextColored(ren,x,r.y+std::max(0,(r.h-MeasureTextHeight(scale))/2),scale,visible,faded(disabled?muted:textColor,alpha));
 }
 inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::string& value,bool focused=false,Uint8 alpha=255,ButtonArtwork art={}) {
     button(ren,r,focused,destructive(glyph),alpha,false,art);

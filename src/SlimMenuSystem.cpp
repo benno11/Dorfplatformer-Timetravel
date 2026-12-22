@@ -248,7 +248,7 @@ struct SlimRuntime {
     }
 };
 
-constexpr SDL_Rect kMenuExitRect{12, 12, 44, 44};
+
 
 bool menuNetworkBusy(const SlimRuntime& runtime) {
     if (runtime.difficultySaving) return true;
@@ -399,6 +399,7 @@ std::string aboutVarValue(const std::string& var, const SlimMenuContext& ctx) {
     if (var == "about_cpu_cores") return std::to_string(SDL_GetNumLogicalCPUCores());
     if (var == "about_system_ram") return std::to_string(SDL_GetSystemRAM()) + " MiB";
     if (var == "about_ui_scale" && ctx.uiScalePercent) return std::to_string(UiScale::effectivePercent(*ctx.uiScalePercent)) + "%";
+    if (var == "about_ui_menu_padding" && ctx.uiMenuPadding) return std::to_string(*ctx.uiMenuPadding) + " PX";
     if (var == "about_ui_edge_padding" && ctx.uiEdgePadding) return std::to_string(*ctx.uiEdgePadding) + " PX";
     if (var == "about_updater_status") return ctx.getUpdaterStatusText ? ctx.getUpdaterStatusText() : "not configured";
     return {};
@@ -482,6 +483,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "ios_background_audio" && ctx.iosBackgroundAudio)
         return IosBackgroundAudio::label(*ctx.iosBackgroundAudio);
     if (var == "ui_scale_percent" && ctx.uiScalePercent) return std::to_string(UiScale::effectivePercent(*ctx.uiScalePercent));
+    if (var == "ui_menu_padding" && ctx.uiMenuPadding) return std::to_string(*ctx.uiMenuPadding);
     if (var == "ui_edge_padding" && ctx.uiEdgePadding) return std::to_string(*ctx.uiEdgePadding);
     if (var == "level_list_page_size") return std::to_string(LevelListPagination::clamp(ctx.levelListPageSize ? *ctx.levelListPageSize : LevelListPagination::kDefault));
     if (var == "active_save_slot" && ctx.activeSaveSlotIndex) return std::to_string(*ctx.activeSaveSlotIndex + 1);
@@ -600,7 +602,11 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
             item.label = parts[1];
             if (parts.size() >= 3) item.command = parts[2];
             if (item.command == "wrap") {
-                const int maxWidth = std::max(1, (int)((menu.dialogWidth>0?std::min(ctx.baseScreenW,menu.dialogWidth):ctx.baseScreenW) / menu.scale) - 100);
+                const auto wrapLayout=SlimMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,
+                    menu.scale*UiScale::multiplier(ctx.uiScalePercent?*ctx.uiScalePercent:100),menu.horizontal,menu.vertical,{},
+                    menu.cutTop,menu.cutBottom,menu.dialogWidth,menu.sheetPercent?ctx.baseScreenH*menu.sheetPercent/100:menu.dialogHeight,
+                    menu.sheetTwoColumns,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0);
+                const int maxWidth=std::max(1,wrapLayout.body.w-48);
                 std::istringstream paragraphs(expandVars(item.label, runtime, ctx));
                 std::string paragraph;
                 while (std::getline(paragraphs, paragraph)) while (!paragraph.empty()) {
@@ -1822,9 +1828,9 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
                          item.type == MenuItem::Type::Slider ? 80 : (button ? (menu.sheetPercent?46:54) : 24), item.horizontal, item.vertical, item.docked, item.footerRow});
     }
     const auto panelHeight=menu.sheetPercent?ctx.baseScreenH*menu.sheetPercent/100:menu.dialogHeight;
-    auto layout=SlimMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,menu.scale,menu.horizontal,
+    auto layout=SlimMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,menu.scale*UiScale::multiplier(ctx.uiScalePercent?*ctx.uiScalePercent:100),menu.horizontal,
         menu.sheetPercent?SlimMenuLayout::Align::End:menu.vertical,items,menu.cutTop,menu.cutBottom,
-        menu.dialogWidth,panelHeight,menu.sheetTwoColumns);
+        menu.dialogWidth,panelHeight,menu.sheetTwoColumns,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0);
     if(menu.sheetPercent) {
         const auto now=SDL_GetTicks();
         const auto started=runtime.sheetClosingAt?runtime.sheetClosingAt:runtime.sheetOpenedAt;
@@ -1940,12 +1946,23 @@ SDL_Rect audioSliderTrack(const SDL_Rect& row) {
     return {row.x + inset, row.y + row.h - 24, std::max(1, row.w - 2 * inset), 12};
 }
 
+SDL_Rect menuExitRect(const SlimMenuContext& ctx) {
+    const int edge=UiScale::safePadding(ctx.baseScreenW,ctx.baseScreenH,ctx.uiEdgePadding?*ctx.uiEdgePadding:0);
+    const int size=std::clamp(int(44*UiScale::multiplier(ctx.uiScalePercent?*ctx.uiScalePercent:100)),20,
+        std::max(20,std::min(ctx.baseScreenW,ctx.baseScreenH)/8));
+    return {12+edge,12+edge,size,size};
+}
+DifficultySelector::Layout difficultyLayout(const SlimMenuContext& ctx) {
+    return DifficultySelector::build(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(ctx.uiScalePercent?*ctx.uiScalePercent:100),
+        ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0);
+}
 SDL_Rect sheetExitRect(const SlimMenuLayout::Layout& layout) {
     const int size=std::clamp(int(44*layout.scale),28,44);
     return {int((layout.panel.x+layout.panel.w)*layout.scale)-size-12,int(layout.panel.y*layout.scale)+12,size,size};
 }
 
-void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focused,const SDL_Rect& exitRect=kMenuExitRect) {
+void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focused,const SDL_Rect& exitRect) {
+    ScopedTextScale exitText(exitRect.h/44.f);
     const bool enabled = !menuNetworkBusy(runtime);
     const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, exitRect, focused,
         ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, enabled);
@@ -1964,7 +1981,7 @@ void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focus
     SDL_RenderRect(ctx.ren, &animatedRect);
     const SDL_Color color = enabled ? SDL_Color{255, 255, 255, 255} : SDL_Color{125, 130, 140, 255};
     DrawTextColored(ctx.ren, animatedRect.x + (animatedRect.w - MeasureTextWidth(2, "X")) / 2,
-        animatedRect.y + 10, 2, "X", color);
+        animatedRect.y + (animatedRect.h-MeasureTextHeight(2))/2, 2, "X", color);
 }
 
 bool drawDifficultyBadge(SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& rect,
@@ -1988,7 +2005,7 @@ bool drawDifficultyBadge(SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect
     SDL_SetTextureColorMod(runtime.difficultyTexture, 255, 255, 255);
     const int scale = rect.h >= 60 ? 3 : (rect.h >= 32 ? 2 : 1);
     DrawTextColored(ren, rect.x + (rect.w - MeasureTextWidth(scale, label)) / 2,
-        rect.y + (rect.h - scale * 10) / 2, scale, label, SDL_Color{30, 30, 30, 255});
+        rect.y + (rect.h - MeasureTextHeight(scale)) / 2, scale, label, SDL_Color{30, 30, 30, 255});
     return true;
 }
 
@@ -2004,7 +2021,8 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
     const SDL_Rect canvas{0, 0, ctx.baseScreenW, ctx.baseScreenH};
     SDL_RenderFillRect(ctx.ren, &canvas);
     SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
-    const auto layout = DifficultySelector::build(ctx.baseScreenW, ctx.baseScreenH);
+    const auto layout = difficultyLayout(ctx);
+    ScopedTextScale popupText(std::min(layout.panel.w/440.f,layout.panel.h/420.f));
     drawTranslucentMenuPanel(runtime, ctx.ren, layout.panel);
     auto centered = [&](const std::string& text, int y, int scale) {
         while (scale > 1 && MeasureTextWidth(scale, text) > layout.panel.w - 24) --scale;
@@ -2028,7 +2046,7 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
             if (drawDifficultyBadge(runtime, ctx.ren, badge, i == 0 ? "?" : std::to_string(i), chosen)) {
                 if (i == 0) {
                     const int scale = MeasureTextWidth(2, runtime.difficultyMenu.control("unrated").label) < rect.w - size - 24 ? 2 : 1;
-                    DrawGameText(ctx.ren, rect.x + size + 16, rect.y + (rect.h - scale * 10) / 2, scale, runtime.difficultyMenu.control("unrated").label);
+                    DrawGameText(ctx.ren, rect.x + size + 16, rect.y + (rect.h - MeasureTextHeight(scale)) / 2, scale, runtime.difficultyMenu.control("unrated").label);
                 }
                 continue;
             }
@@ -2040,11 +2058,11 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         }
         const int scale = MeasureTextWidth(2, text) < rect.w - 12 ? 2 : 1;
         DrawGameText(ctx.ren, rect.x + (rect.w - MeasureTextWidth(scale, text)) / 2,
-            rect.y + (rect.h - scale * 10) / 2, scale, text);
+            rect.y + (rect.h - MeasureTextHeight(scale)) / 2, scale, text);
     }
     if (runtime.difficultySaving) centered(runtime.difficultyMenu.text("saving"), layout.panel.y + layout.panel.h * 80 / 100, 1);
     else if (!runtime.difficultyStatus.empty()) centered(runtime.difficultyStatus, layout.panel.y + layout.panel.h * 80 / 100, 1);
-    renderMenuExit(runtime, ctx, false);
+    renderMenuExit(runtime, ctx, false, menuExitRect(ctx));
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     SDL_SetRenderViewport(ctx.ren, nullptr);
     SDL_SetRenderLogicalPresentation(ctx.ren, savedW, savedH, savedPresentation);
@@ -2125,9 +2143,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         ctx.showExperimentalFeatures && *ctx.showExperimentalFeatures;
     const int previewSpace = characterPreview ? 96 : 0;
     int titleScale = 4;
-    const int titleWidth = std::min(panel.w - 40 - previewSpace, (int)(ctx.baseScreenW / layout.scale) - 224);
+    const int titleWidth = std::max(1,panel.w - 40 - previewSpace);
     while (titleScale > 1 && MeasureTextWidth(titleScale, title) > titleWidth) --titleScale;
-    DrawGameText(ctx.ren, panel.x + (panel.w - previewSpace - MeasureTextWidth(titleScale, title)) / 2, panel.y + 22, titleScale, title);
+    { ScopedTextScale fitted(FitTextMultiplier(titleScale,title,titleWidth,48));
+      DrawGameText(ctx.ren, panel.x + (panel.w - previewSpace - MeasureTextWidth(titleScale, title)) / 2, panel.y + 22, titleScale, title); }
     if(UnifiedMenu::enabled() && panel.w>56 && panel.h>75) {
         const SDL_FRect underline{float(panel.x+18),float(panel.y+64),float(panel.w-36-previewSpace),2};
         UnifiedMenu::rounded(ctx.ren,underline,1.f,UnifiedMenu::borderColor);
@@ -2222,9 +2241,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
                 continue;
             }
             const auto visibleLabel=menu.sheetPercent?fitSheetLabel(label,r.w):label;
-            const int textScale = MeasureTextWidth(2, visibleLabel) <= r.w ? 2 : 1;
+            const int textScale = 2;
+            ScopedTextScale fitted(FitTextMultiplier(textScale,visibleLabel,r.w,r.h));
             DrawGameText(ctx.ren, r.x + SlimMenuLayout::offset(r.w - MeasureTextWidth(textScale, visibleLabel), item.labelHorizontal),
-                     r.y + SlimMenuLayout::offset(r.h - textScale * 10, item.labelVertical), textScale, visibleLabel);
+                     r.y + SlimMenuLayout::offset(r.h - MeasureTextHeight(textScale), item.labelVertical), textScale, visibleLabel);
             continue;
         }
         if (item.type != MenuItem::Type::Slider) r = runtime.buttonAnimations.drawRect((int)index, r, isSelected, ctx.win,
@@ -2334,10 +2354,11 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         }
         const int labelWidth = std::max(1, r.w - (hasIcon ? 2 * (iconSize + 16) : 16));
         const auto visibleLabel=menu.sheetPercent?fitSheetLabel(label,labelWidth):label;
-        const int labelScale = MeasureTextWidth(2, visibleLabel) <= labelWidth ? 2 : 1;
+        const int labelScale = 2;
+        ScopedTextScale fitted(FitTextMultiplier(labelScale,visibleLabel,labelWidth,r.h-8));
         const int textInset = hasIcon ? iconSize + 16 : 8;
         DrawGameText(ctx.ren, r.x + textInset + SlimMenuLayout::offset(labelWidth - MeasureTextWidth(labelScale, visibleLabel), item.labelHorizontal),
-                 r.y + 4 + SlimMenuLayout::offset(r.h - 8 - labelScale * 10, item.labelVertical), labelScale, visibleLabel);
+                 r.y + 4 + SlimMenuLayout::offset(r.h - 8 - MeasureTextHeight(labelScale), item.labelVertical), labelScale, visibleLabel);
         if (item.command == "updater" && !runtime.updater.canAct()) {
             SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, 130);
@@ -2362,7 +2383,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderClipRect(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     // The exit control stays in the screen corner, outside scrolling content.
-    if(!(AndroidRetirement::gateLocked(menu.name)))renderMenuExit(runtime,ctx,selected==buttonIndex,menu.sheetPercent?sheetExitRect(layout):kMenuExitRect);
+    if(!(AndroidRetirement::gateLocked(menu.name)))renderMenuExit(runtime,ctx,selected==buttonIndex,menu.sheetPercent?sheetExitRect(layout):menuExitRect(ctx));
 }
 
 void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContext& ctx, int selected,
@@ -2437,6 +2458,7 @@ bool adjustInt(const std::string& name, int delta, SlimMenuContext& ctx) {
         target = ctx.uiScalePercent;
     }
     if (var == "ui_edge_padding") target = ctx.uiEdgePadding;
+    if (var == "ui_menu_padding") target = ctx.uiMenuPadding;
     if (var == "level_list_page_size") target = ctx.levelListPageSize;
     if (var == "gameplay_fps_cap") target = ctx.gameplayFpsCap;
     if (var == "render_fps_cap") target = ctx.renderFpsCap;
@@ -2445,16 +2467,19 @@ bool adjustInt(const std::string& name, int delta, SlimMenuContext& ctx) {
         *target=FrameRateCaps::step(*target,delta);
     } else if (var == "ui_scale_percent") {
         *target = UiScale::stepPercent(*target, delta > 0 ? 1 : -1);
-        SetTextScaleMultiplier(UiScale::multiplier(*target));
+
         if (ctx.updateDynamicResolution) ctx.updateDynamicResolution();
     } else if (var == "level_list_page_size") {
         *target = LevelListPagination::step(*target, delta);
+    } else if (var == "ui_menu_padding") {
+        *target = UiScale::stepMenuPadding(*target, delta > 0 ? 1 : -1);
     } else if (var == "ui_edge_padding") {
         *target = UiScale::stepEdgePadding(*target, delta > 0 ? 1 : -1);
     } else {
         *target = std::clamp(*target + delta, 0, 128);
         if (ctx.applyAudioVolumes) ctx.applyAudioVolumes();
     }
+    UiScale::preferences = {ctx.uiScalePercent?*ctx.uiScalePercent:100,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0};
     if (ctx.saveClientSettings) ctx.saveClientSettings();
     return true;
 }
@@ -3283,6 +3308,7 @@ std::string PendingSlimMenu(const std::shared_ptr<SlimMenuSession>& session) {
 }
 
 SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
+    ScopedTextScale logicalText(1.0f);
     if (!ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) && ctx.showExperimentalFeatures)
         *ctx.showExperimentalFeatures = false;
     if (Edition::lite) {
@@ -3599,7 +3625,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 return true;
             };
             auto overExit = [&](float x, float y) {
-                return SlimMenuLayout::contains(menu.sheetPercent?sheetExitRect(layout):kMenuExitRect, x * layout.scale, y * layout.scale);
+                return SlimMenuLayout::contains(menu.sheetPercent?sheetExitRect(layout):menuExitRect(ctx), x * layout.scale, y * layout.scale);
             };
             auto hitButton = [&](float x, float y) {
                 int button = 0;
@@ -3741,9 +3767,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     if (controller) stopAccountInput(runtime);
                 }
                 if (runtime.difficultyPopupOpen) {
-                    const auto popupLayout = DifficultySelector::build(ctx.baseScreenW, ctx.baseScreenH);
+                    const auto popupLayout = difficultyLayout(ctx);
                     auto hitPopup = [&](float x, float y) {
-                        if (overExit(x, y)) return 12;
+                        if (SlimMenuLayout::contains(menuExitRect(ctx),x*layout.scale,y*layout.scale)) return 12;
                         return DifficultySelector::hit(popupLayout, x * layout.scale, y * layout.scale);
                     };
                     auto navigatePopup = [&](int dx, int dy) {

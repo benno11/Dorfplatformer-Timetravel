@@ -267,6 +267,10 @@ int RunGameApp(int argc, char** argv) {
         std::ifstream settings(path); nlohmann::json document;
         if (settings) {
             settings >> document;
+            UiScale::preferences = {
+                UiScale::savedPercent(document.value("ui_scale_percent",100),document.contains("ui_layout_version")),
+                UiScale::clampEdgePadding(document.value("ui_edge_padding",0)),
+                UiScale::clampMenuPadding(document.value("ui_menu_padding",0))};
             if (document.contains("logging") && document["logging"].is_object()) {
                 enableGameLog = enableGameLog || document["logging"].value("game_log_enabled", false);
                 saveLogcatToFile = document["logging"].value("save_logcat_to_file", false);
@@ -1664,8 +1668,9 @@ int RunGameApp(int argc, char** argv) {
     bool waterEffectsEnabled = true;
     bool androidPauseButtonEnabled = TouchPauseButton::defaultAndroidEnabled;
     KeyboardBindings keybinds{};
-    int uiScalePercent = UiScale::kMaxPercent;
+    int uiScalePercent = UiScale::kDefaultPercent;
     int uiEdgePadding = 0;
+    int uiMenuPadding = 0;
     int levelListPageSize = LevelListPagination::kDefault;
     std::array<bool, 55> extraSettings{};
     extraSettings[44] = true; // PRIVACY+ -> SEND ANONYMOUS METRICS
@@ -1825,6 +1830,7 @@ int RunGameApp(int argc, char** argv) {
         settings["ui"] = {
             {"show_optional_sidebar", showOptionalSidebar},
             {"edge_padding", uiEdgePadding},
+            {"menu_padding", uiMenuPadding},
             {"native_text_resolution", nativeTextResolutionEnabled}
         };
         settings["display"] = {
@@ -1913,7 +1919,9 @@ int RunGameApp(int argc, char** argv) {
         j["key_jump"] = (int)keybinds.jump;
         j["key_pause"] = (int)keybinds.pause;
         j["android_pause_button_enabled"] = androidPauseButtonEnabled;
+        j["ui_layout_version"] = 1;
         j["ui_scale_percent"] = uiScalePercent;
+        j["ui_menu_padding"] = uiMenuPadding;
         j["ui_edge_padding"] = uiEdgePadding;
         j["level_list_page_size"] = levelListPageSize;
         j["extra_settings"] = j["settings"]["extra_settings"];
@@ -2011,7 +2019,7 @@ int RunGameApp(int argc, char** argv) {
                     if (d.contains("level_list_page_size") && d["level_list_page_size"].is_number_integer())
                         levelListPageSize = LevelListPagination::clamp(d["level_list_page_size"].get<int>());
                     if (d.contains("ui_scale_percent") && d["ui_scale_percent"].is_number_integer()) {
-                        uiScalePercent = UiScale::clampPercent(d["ui_scale_percent"].get<int>());
+                        uiScalePercent = UiScale::savedPercent(d["ui_scale_percent"].get<int>(), j.contains("ui_layout_version"));
                     }
                 }
                 if (s.contains("ui") && s["ui"].is_object()) {
@@ -2022,6 +2030,8 @@ int RunGameApp(int argc, char** argv) {
                     if (ui.contains("edge_padding") && ui["edge_padding"].is_number_integer()) {
                         uiEdgePadding = UiScale::clampEdgePadding(ui["edge_padding"].get<int>());
                     }
+                    if (ui.contains("menu_padding") && ui["menu_padding"].is_number_integer())
+                        uiMenuPadding = UiScale::clampMenuPadding(ui["menu_padding"].get<int>());
                     if (ui.contains("native_text_resolution") && ui["native_text_resolution"].is_boolean()) {
                         nativeTextResolutionEnabled = ui["native_text_resolution"].get<bool>();
                     }
@@ -2145,10 +2155,12 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("key_slide")) keybinds.moveDown = parseScancode(j["key_slide"], keybinds.moveDown);
             else if (j.contains("key_move_down") || j.contains("key_jump")) MigrateLegacySlideBindings(keybinds);
             if (j.contains("ui_scale_percent") && j["ui_scale_percent"].is_number_integer()) {
-                uiScalePercent = UiScale::clampPercent(j["ui_scale_percent"].get<int>());
+                uiScalePercent = UiScale::savedPercent(j["ui_scale_percent"].get<int>(), j.contains("ui_layout_version"));
             }
             if (j.contains("level_list_page_size") && j["level_list_page_size"].is_number_integer())
                 levelListPageSize = LevelListPagination::clamp(j["level_list_page_size"].get<int>());
+            if (j.contains("ui_menu_padding") && j["ui_menu_padding"].is_number_integer())
+                uiMenuPadding = UiScale::clampMenuPadding(j["ui_menu_padding"].get<int>());
             if (j.contains("ui_edge_padding") && j["ui_edge_padding"].is_number_integer()) {
                 uiEdgePadding = UiScale::clampEdgePadding(j["ui_edge_padding"].get<int>());
             }
@@ -2244,6 +2256,7 @@ int RunGameApp(int argc, char** argv) {
     SetLevelServerUrl(levelServerUrl);
     SetLevelServerAuthToken(levelServerAuthToken);
     SetLevelServerAccountUsername(levelServerAccountUsername);
+    UiScale::preferences = {uiScalePercent,uiEdgePadding,uiMenuPadding};
     SetNativeTextResolutionEnabled(nativeTextResolutionEnabled);
     if (!levelServerUrl.empty()) {
         SDL_Log("Level server: %s", levelServerUrl.c_str());
@@ -2678,6 +2691,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.iosBackgroundAudio = &iosBackgroundAudio;
     frontendCtx.uiScalePercent = &uiScalePercent;
     frontendCtx.uiEdgePadding = &uiEdgePadding;
+    frontendCtx.uiMenuPadding = &uiMenuPadding;
     frontendCtx.levelListPageSize = &levelListPageSize;
     frontendCtx.levelServerUrl = &levelServerUrl;
     frontendCtx.levelServerAuthToken = &levelServerAuthToken;
@@ -4822,7 +4836,7 @@ int RunGameApp(int argc, char** argv) {
             }
             if(updateDue) lastTicksNs = nowNs;
             lastTicks = SDL_GetTicks();
-            SetTextScaleMultiplier(UiScale::multiplier(uiScalePercent));
+            SetTextScaleMultiplier(UiScale::fitScale(kBaseScreenW,kBaseScreenH,UiScale::multiplier(uiScalePercent),600,400,uiEdgePadding));
             auto isVerticalWrapEnabledAtX = [&](float) -> bool {
                 return levelWrapYEnabled();
             };
@@ -5061,7 +5075,8 @@ int RunGameApp(int argc, char** argv) {
         const float minScreenDim = std::min((float)screenW, (float)screenH);
         const float baseUiSize = std::clamp(minScreenDim * 0.16f, 110.0f, 190.0f);
         float uiSize = std::clamp(baseUiSize * 2.0f * mobileUiScale, 96.0f, minScreenDim * 0.45f);
-        float uiPad = std::clamp(uiSize * 0.22f, 20.0f, 44.0f) + (float)uiEdgePadding;
+        float uiPad = std::clamp(uiSize * 0.22f, 20.0f, 44.0f) + (float)UiScale::safePadding(screenW,screenH,uiEdgePadding);
+        uiSize=std::max(1.f,std::min(uiSize,(screenW-2*uiPad-3*34.f)/4.f));
         float uiGap = std::clamp(uiSize * 0.18f, 12.0f, 34.0f);
         SDL_FRect touchLeftBtn{uiPad, screenH - uiPad - uiSize, uiSize, uiSize};
         SDL_FRect touchRightBtn{uiPad + uiSize + uiGap, screenH - uiPad - uiSize, uiSize, uiSize};
@@ -5605,6 +5620,7 @@ int RunGameApp(int argc, char** argv) {
                         gameOver.running=&running;
                         gameOver.uiScalePercent=&uiScalePercent;
                         gameOver.uiEdgePadding=&uiEdgePadding;
+                        gameOver.uiMenuPadding=&uiMenuPadding;
                         gameOver.pausedGameplayBackdrop=&gameOverBackdrop;
                         (void)RunSlimMenu(gameOver,"gameover");
                     }
@@ -8857,10 +8873,10 @@ int RunGameApp(int argc, char** argv) {
         const int hudScale = 4;
         const int uiEdgeOffset = UiScale::clampEdgePadding(uiEdgePadding);
         const int hudLeftX = 32 + uiEdgeOffset;
-        const int hudValueX = 188 + uiEdgeOffset;
+        const int hudValueX = hudLeftX + std::max({MeasureTextWidth(hudScale,"COINS"),MeasureTextWidth(hudScale,"SCORE"),MeasureTextWidth(hudScale,"LIVES")}) + 24;
         const int hudTopY = 32 + uiEdgeOffset;
-        const int hudLineGap = 64;
-        const int hudBottomMargin = 64 + uiEdgeOffset;
+        const int hudLineGap = std::max(24,MeasureTextHeight(hudScale)+12);
+        const int hudBottomMargin = std::max(32,MeasureTextHeight(hudScale)+16) + uiEdgeOffset;
         const int hudSlideOutX = -(int)std::lround(levelCompleteUiLerp * 520.0f);
         DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY, hudScale, "COINS");
         DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY, hudScale, std::to_string(levelManager.coinCount()));
@@ -8907,7 +8923,10 @@ int RunGameApp(int argc, char** argv) {
             const Uint8 pausePanelAlpha = (Uint8)std::clamp((int)std::lround(255.0f * pauseEase), 0, 255);
             const Uint8 pauseButtonAlpha = (Uint8)std::clamp((int)std::lround(255.0f * pauseButtonT), 0, 255);
             const int pauseSlideY = -(int)std::lround((1.0f - pauseEase) * (float)screenH * 0.55f);
-            const float uiButtonScale = UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(screenW, screenH);
+            const float uiButtonScale = UiScale::fitScale(screenW, screenH,
+                UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(screenW,screenH),
+                400+2*uiMenuPadding, 360+2*uiMenuPadding, uiEdgePadding+12);
+            ScopedTextScale pauseText(uiButtonScale);
             auto scaleRectCentered = [&](const SDL_Rect& in) -> SDL_Rect {
                 return UiScale::scaleRectCentered(in, uiButtonScale);
             };
@@ -8940,11 +8959,11 @@ int RunGameApp(int argc, char** argv) {
                 panelDst.y += pauseSlideY;
                 SDL_SetTextureAlphaMod(pauseTex, pausePanelAlpha);
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::panel(ren,panelDst,pausePanelAlpha);
+                    UnifiedMenu::panel(ren,UiScale::paddedPanel(panelDst,int(uiMenuPadding*uiButtonScale)),pausePanelAlpha);
                     DrawTextColored(ren,screenW/2-MeasureTextWidth(3,pauseMenuScript.title)/2,
-                        panelDst.y+std::max(8,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
+                        panelDst.y+std::max(1,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
                         UnifiedMenu::faded(UnifiedMenu::textColor,pausePanelAlpha));
-                } else renderFrame(ren, pauseTex, panelFrame, panelDst);
+                } else renderFrame(ren, pauseTex, panelFrame, UiScale::paddedPanel(panelDst,int(uiMenuPadding*uiButtonScale)));
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
 
                 const Frame& continueFrame = pauseFrames[pauseMenuScript.control("resume").sprite];
@@ -8996,12 +9015,13 @@ int RunGameApp(int argc, char** argv) {
             } else {
                 SDL_Rect panel = scaleRectCentered(SDL_Rect{screenW / 2 - (int)pauseMenuScript.number("fallback_width") / 2, screenH / 2 - (int)pauseMenuScript.number("fallback_height") / 2, (int)pauseMenuScript.number("fallback_width"), (int)pauseMenuScript.number("fallback_height")});
                 panel.y += pauseSlideY;
-                if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,panel,pausePanelAlpha);
+                const auto outerPause=UiScale::paddedPanel(panel,int(uiMenuPadding*uiButtonScale));
+                if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,outerPause,pausePanelAlpha);
                 else {
                 SDL_SetRenderDrawColor(ren, 30, 30, 38, (Uint8)std::clamp((int)std::lround(230.0f * pauseEase), 0, 230));
-                SDL_RenderFillRect(ren, &panel);
+                SDL_RenderFillRect(ren, &outerPause);
                 SDL_SetRenderDrawColor(ren, 80, 90, 110, pausePanelAlpha);
-                SDL_RenderDrawRect(ren, &panel);
+                SDL_RenderDrawRect(ren, &outerPause);
                 }
 
                 SDL_SetRenderDrawColor(ren, 230, 230, 230, pausePanelAlpha);
@@ -9016,7 +9036,7 @@ int RunGameApp(int argc, char** argv) {
                 SDL_Rect resumeBtn{startX + buttonH + gap, buttonY, buttonW, buttonH};
                 SDL_Rect restartBtn{resumeBtn.x + buttonW + gap, buttonY, buttonW, buttonH};
                 SDL_Rect quitBtn{restartBtn.x + buttonW + gap, buttonY, buttonW, buttonH};
-                const int labelLineH = std::max(10, (int)std::lround(8.0f * uiButtonScale));
+                const int labelLineH = MeasureTextHeight(1);
                 pauseBtnContinue = resumeBtn;
                 pauseBtnRestart = restartBtn;
                 pauseBtnExit = quitBtn;
@@ -9060,7 +9080,7 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetRenderDrawColor(ren, 75, 85, 110, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &settingsDraw);
                 DrawTextColored(ren, settingsDraw.x + (settingsDraw.w - MeasureTextWidth(2, pauseMenuScript.control("settings").label)) / 2,
-                    settingsDraw.y + (settingsDraw.h - 20) / 2, 2, pauseMenuScript.control("settings").label, SDL_Color{255,255,255,pauseButtonAlpha});
+                    settingsDraw.y + (settingsDraw.h - MeasureTextHeight(2)) / 2, 2, pauseMenuScript.control("settings").label, SDL_Color{255,255,255,pauseButtonAlpha});
             }
             const int audioBottom=std::max({pauseBtnContinue.y+pauseBtnContinue.h,pauseBtnRestart.y+pauseBtnRestart.h,
                                             pauseBtnExit.y+pauseBtnExit.h,pauseBtnSettings.y+pauseBtnSettings.h});
@@ -9080,15 +9100,15 @@ int RunGameApp(int argc, char** argv) {
             const int titleScale = 6;
             int topW = MeasureTextWidth(titleScale, titleTop);
             int bottomW = MeasureTextWidth(titleScale, titleBottom);
-            const int titleTopY = centerY - 260;
-            const int titleBottomY = centerY - 220;
+            const int titleTopY = std::max(uiEdgeOffset+uiMenuPadding,centerY - 260);
+            const int titleBottomY = titleTopY + MeasureTextHeight(titleScale)+8;
             DrawGameText(ren, screenW / 2 - topW / 2 + completeSlideInXForY(titleTopY), titleTopY, titleScale, titleTop);
             DrawGameText(ren, screenW / 2 - bottomW / 2 + completeSlideInXForY(titleBottomY), titleBottomY, titleScale, titleBottom);
 
             if (Edition::scoresEnabled) {
                 const int bonusScale = 4;
-                const int bonusLineGap = 36;
-                const int bonusStartY = centerY - 100;
+                const int bonusLineGap = MeasureTextHeight(bonusScale)+8;
+                const int bonusStartY = std::max(centerY - 100,titleBottomY+MeasureTextHeight(titleScale)+16);
                 const std::string bonusLine1 = std::string("COIN BONUS: ") + std::to_string(completionTally.remainingCoins());
                 const std::string bonusLine2 = std::string("TIME BONUS: ") + std::to_string(completionTally.remainingTime());
                 const std::string bonusLine3 = std::string("TOTAL SCORE: ") + std::to_string(completionTally.totalAwarded());
@@ -9106,9 +9126,9 @@ int RunGameApp(int argc, char** argv) {
             const std::string ufpsText = std::string("UFPS: ") + formatFpsValue(updateFpsDisplayValue);
             const std::string rfpsText = std::string("RFPS: ") + formatFpsValue(renderFpsDisplayValue);
             const int fpsScale = 2;
-            const int fpsX = screenW - 10 - std::max(MeasureTextWidth(fpsScale, ufpsText), MeasureTextWidth(fpsScale, rfpsText));
-            DrawGameText(ren, fpsX, 10, fpsScale, ufpsText);
-            DrawGameText(ren, fpsX, 34, fpsScale, rfpsText);
+            const int fpsX = screenW - 10 - uiEdgeOffset - std::max(MeasureTextWidth(fpsScale, ufpsText), MeasureTextWidth(fpsScale, rfpsText));
+            DrawGameText(ren, fpsX, 10+uiEdgeOffset, fpsScale, ufpsText);
+            DrawGameText(ren, fpsX, 10+uiEdgeOffset+MeasureTextHeight(fpsScale)+4, fpsScale, rfpsText);
         }
         if (demoState.enabled) {
             DrawGameText(ren, 12, 10, 2, "DEMO");

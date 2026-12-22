@@ -54,24 +54,32 @@ struct Layout {
 };
 
 inline Layout build(int screenW, int screenH, float scale, Align horizontal, Align vertical,
-                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0, bool twoColumns = false) {
+                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0, bool twoColumns = false, int edgePadding = 0, int menuPadding = 0) {
     Layout result;
     result.scale = std::isfinite(scale) ? std::clamp(scale, 0.25f, 4.0f) : 1.0f;
-    const float s = result.scale;
-    const int availableW = std::max(1, panelWidth>0?std::min(screenW-32,panelWidth):screenW-32);
-    const int availableH = std::max(1, panelHeight>0?std::min(screenH-24,panelHeight):screenH-24);
+    const int edge = std::clamp(edgePadding,0,std::max(0,std::min(screenW,screenH)/5));
+    const int marginX=std::min(16+edge,std::max(0,(screenW-1)/2));
+    const int marginY=std::min(12+edge,std::max(0,(screenH-1)/2));
+    const int safeW=std::max(1,screenW-2*marginX), safeH=std::max(1,screenH-2*marginY);
+    const int availableW = std::max(1, panelWidth>0?std::min(safeW,panelWidth):safeW);
+    const int availableH = std::max(1, panelHeight>0?std::min(safeH,panelHeight):safeH);
+    // A scrollable body and header must remain usable at the largest preference.
+    menuPadding=std::max(0,menuPadding);
+    result.scale=std::max(.01f,std::min({result.scale,availableW/(280.f+2*menuPadding),
+        availableH/(250.f+2*menuPadding)}));
+    const float s=result.scale;
     const int physicalW = std::max(1, (int)std::lround(availableW * std::min(s, 1.0f)));
     const int physicalH = std::max(1, (int)std::lround(availableH * std::min(s, 1.0f)));
     result.panel = {
-        (int)std::lround((16 + offset(screenW - 32 - physicalW, horizontal)) / s),
-        (int)std::lround((12 + offset(screenH - 24 - physicalH, vertical)) / s),
+        (int)std::lround((marginX + offset(safeW - physicalW, horizontal)) / s),
+        (int)std::lround((marginY + offset(safeH - physicalH, vertical)) / s),
         std::max(1, (int)std::lround(physicalW / s)),
         std::max(1, (int)std::lround(physicalH / s))
     };
-    const int leftPad = std::min(20, (result.panel.w - 1) / 2);
-    const int rightPad = std::min(32, result.panel.w - leftPad - 1);
-    const int topPad = std::min(94, result.panel.h - 1);
-    const int bottomPad = std::min(20, result.panel.h - topPad - 1);
+    const int leftPad = std::min(20+menuPadding, (result.panel.w - 1) / 2);
+    const int rightPad = std::min(32+menuPadding, result.panel.w - leftPad - 1);
+    const int topPad = std::min(94+menuPadding, result.panel.h - 1);
+    const int bottomPad = std::min(20+menuPadding, result.panel.h - topPad - 1);
     result.body = {result.panel.x + leftPad, result.panel.y + topPad,
                    result.panel.w - leftPad - rightPad, result.panel.h - topPad - bottomPad};
     constexpr int gap = 12;

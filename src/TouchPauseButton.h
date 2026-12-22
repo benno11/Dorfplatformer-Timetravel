@@ -2,13 +2,14 @@
 #include "UnifiedMenuStyle.h"
 #include "GameSupport.h"
 #include "TextRenderer.h"
+#include "UiScale.h"
 #include "TouchPausePolicy.h"
 #include "TouchControlStyle.h"
 #include <algorithm>
 
 namespace TouchPauseButton {
 inline SDL_Rect layout(SDL_Window* window, int width, int height, bool left = false) {
-    const int margin = std::max(12, height / 50);
+    const int margin = std::max(12, height / 50)+UiScale::safePadding(width,height,UiScale::preferences.edge);
     int buttonW = std::min(width / 3, std::clamp(height / 6, 110, 180));
     int buttonH = std::min(height, std::clamp(height / 16, 48, 72));
     int safeLeft = 0, safeRight = 0, safeTop = 0, windowW = 0, windowH = 0;
@@ -23,6 +24,9 @@ inline SDL_Rect layout(SDL_Window* window, int width, int height, bool left = fa
             safeTop = safe.y * height / windowH;
         }
     }
+    const float scale=UiScale::multiplier(UiScale::preferences.percent);
+    buttonW=std::clamp(int(buttonW*scale),1,std::max(1,std::min(width/3,width-safeLeft-safeRight-2*margin)));
+    buttonH=std::clamp(int(buttonH*scale),1,std::max(1,std::min(height/4,height-safeTop-2*margin)));
     return {std::clamp(left ? safeLeft + margin : width - safeRight - margin - buttonW, 0, std::max(0, width - buttonW)),
         std::clamp(safeTop + margin, 0, std::max(0, height - buttonH)), buttonW, buttonH};
 }
@@ -55,9 +59,10 @@ inline void draw(SDL_Renderer* renderer, const SDL_Rect& button, const std::stri
         SDL_RenderCopy(renderer,icon,nullptr,&dst);
         return;
     }
-    int scale = std::clamp(button.h / 20, 2, 5);
+    ScopedTextScale textScale(1.f);
+    int scale = std::clamp(button.h / 20, 1, 5);
     while (scale > 1 && MeasureTextWidth(scale, label) > button.w - 12) --scale;
     DrawGameText(renderer, button.x + (button.w - MeasureTextWidth(scale, label)) / 2,
-        button.y + (button.h - scale * 10) / 2, scale, label);
+        button.y + (button.h - MeasureTextHeight(scale)) / 2, scale, label);
 }
 }

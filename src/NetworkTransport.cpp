@@ -7,6 +7,7 @@
 #include "SoundEvents.h"
 #include "AudioSystem.h"
 #include "TextRenderer.h"
+#include "UiScale.h"
 
 #include <algorithm>
 #include <memory>
@@ -163,14 +164,21 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
     }
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
-    const SDL_FRect strip{0.0f, (float)height - 64.0f, (float)width, 64.0f};
+    const auto prefs=UiScale::preferences;
+    const int edge=UiScale::safePadding(width,height,prefs.edge);
+    const float scale=UiScale::fitScale(width,height,UiScale::multiplier(prefs.percent),320+2*prefs.menu,64+2*prefs.menu,edge);
+    ScopedTextScale networkText(scale);
+    const float pad=(8+prefs.menu)*scale;
+    const SDL_FRect strip{float(edge),height-edge-(64+2*prefs.menu)*scale,float(width-2*edge),(64+2*prefs.menu)*scale};
     if (UnifiedMenu::enabled()) {
-        UnifiedMenu::panel(ren,SDL_FRect{8.f,std::max(0.f,strip.y),std::max(0.f,strip.w-16.f),std::min(56.f,strip.h)});
-        UnifiedMenu::icon(ren,UnifiedMenu::Icon::Globe,SDL_Rect{20,std::max(0,height-50),28,28});
+        UnifiedMenu::panel(ren,strip);
+        UnifiedMenu::icon(ren,UnifiedMenu::Icon::Globe,SDL_Rect{int(strip.x+pad),int(strip.y+pad),int(28*scale),int(28*scale)});
     } else SDL_RenderFillRect(ren, &strip);
     const std::string label = cancelled.load() ? runtime.cancellingLabel :
         runtime.connectingLabel + std::string((SDL_GetTicks() / 250) % 4, '.') + runtime.cancelHint;
-    DrawGameText(ren, UnifiedMenu::enabled()?58:20, (std::max)(0, height - 46), 2, label);
+    const int x=int(strip.x+pad+(UnifiedMenu::enabled()?38*scale:0));
+    ScopedTextScale fitted(FitTextMultiplier(2,label,int(strip.x+strip.w-pad-x),int(strip.h-2*pad)));
+    DrawGameText(ren,x,int(strip.y+(strip.h-MeasureTextHeight(2))/2),2,label);
     AudioSystem::pumpEventSfx();
     SDL_RenderPresent(ren);
 

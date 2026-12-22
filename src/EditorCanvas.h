@@ -1,5 +1,6 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <algorithm>
 
 // The editor lays out in drawable pixels. Keep drawing, mouse events and hover
 // previews in that same coordinate system, independently of the opening menu.
@@ -24,6 +25,12 @@ public:
         SDL_SetRenderLogicalPresentation(renderer_,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
         SDL_SetRenderScale(renderer_,1,1);
         SDL_SetRenderViewport(renderer_,nullptr); SDL_SetRenderClipRect(renderer_,nullptr);
+    }
+    SDL_Rect windowRect(const SDL_Rect& r) const {
+        float x=0,y=0,right=0,bottom=0;
+        SDL_RenderCoordinatesToWindow(renderer_,float(r.x),float(r.y),&x,&y);
+        SDL_RenderCoordinatesToWindow(renderer_,float(r.x+r.w),float(r.y+r.h),&right,&bottom);
+        return {int(x),int(y),std::max(1,int(right-x)),std::max(1,int(bottom-y))};
     }
     void mousePoint(float& x,float& y) const { SDL_RenderCoordinatesFromWindow(renderer_,x,y,&x,&y); }
     void mouseEvent(SDL_Event& event) const {

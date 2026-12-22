@@ -7,10 +7,7 @@
 
 namespace UiScale {
 
-// Temporarily disable user-selected UI scaling until MenuScript components
-// can scale their layout, rendering and input coordinates consistently.
-// Keep stored preferences and responsive screen scaling independent of this flag.
-constexpr bool kUserScalingEnabled = false;
+constexpr bool kUserScalingEnabled = true;
 constexpr int kDefaultPercent = 100;
 constexpr int kMinPercent = 50;
 constexpr int kMaxPercent = 400;
@@ -18,6 +15,24 @@ constexpr int kStepPercent = 5;
 constexpr int kEdgePaddingMin = 0;
 constexpr int kEdgePaddingMax = 96;
 constexpr int kEdgePaddingStep = 4;
+constexpr int kMenuPaddingMax = 96;
+constexpr int kMenuPaddingStep = 4;
+struct Preferences { int percent = 100, edge = 0, menu = 0; };
+inline Preferences preferences{};
+inline int clampMenuPadding(int padding) { return std::clamp(padding, 0, kMenuPaddingMax); }
+inline int stepMenuPadding(int padding, int dir) { return clampMenuPadding(padding + dir * kMenuPaddingStep); }
+inline int safePadding(int width, int height, int requested) {
+    return std::clamp(requested, 0, std::max(0, std::min(width, height) / 5));
+}
+inline float fitScale(int width, int height, float requested, float contentW, float contentH, int edge = 0) {
+    const int inset = safePadding(width,height,edge);
+    return std::max(.01f, std::min({requested, std::max(1,width-2*inset)/std::max(1.f,contentW),
+        std::max(1,height-2*inset)/std::max(1.f,contentH)}));
+}
+inline int savedPercent(int percent, bool enabledLayout) {
+    return !enabledLayout && percent == kMaxPercent ? kDefaultPercent : std::clamp(percent,kMinPercent,kMaxPercent);
+}
+
 
 inline int clampPercent(int percent) {
     return std::clamp(percent, kMinPercent, kMaxPercent);
@@ -78,6 +93,9 @@ inline float normalizedEdgePadding(int padding) {
     return (clampEdgePadding(padding) - kEdgePaddingMin) / static_cast<float>(kEdgePaddingMax - kEdgePaddingMin);
 }
 
+inline SDL_Rect paddedPanel(SDL_Rect content,int padding) {
+    return {content.x-padding,content.y-padding,content.w+2*padding,content.h+2*padding};
+}
 inline SDL_Rect scaleRectCentered(const SDL_Rect& in, float scale) {
     if (scale <= 0.0f) return in;
     const float cx = static_cast<float>(in.x) + static_cast<float>(in.w) * 0.5f;

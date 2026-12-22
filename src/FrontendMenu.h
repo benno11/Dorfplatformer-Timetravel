@@ -74,6 +74,7 @@ struct FrontendMenuContext {
     IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;
     int* uiScalePercent = nullptr;
     int* uiEdgePadding = nullptr;
+    int* uiMenuPadding = nullptr;
     int* levelListPageSize = nullptr;
     std::string* levelServerUrl = nullptr;
     std::string* levelServerAuthToken = nullptr;

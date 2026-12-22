@@ -49,6 +49,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     bool& defaultShowFpsCounter = *ctx.defaultShowFpsCounter;
     int uiEdgePaddingLocal = 0;
     int& uiEdgePadding = ctx.uiEdgePadding ? *ctx.uiEdgePadding : uiEdgePaddingLocal;
+    auto menuPadding = [&](){return ctx.uiMenuPadding?*ctx.uiMenuPadding:0;};
+    auto safeInset = [&](){return UiScale::safePadding(ctx.baseScreenW,ctx.baseScreenH,uiEdgePadding+menuPadding());};
     bool levelSelectEnabledLocal = true;
     bool& levelSelectEnabled = ctx.levelSelectEnabled ? *ctx.levelSelectEnabled : levelSelectEnabledLocal;
     if (Edition::lite || AndroidRetirement::active()) levelSelectEnabled = false;
@@ -301,13 +303,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     auto titleLayout = [&]() {
         if(!useNewTitleMenu) {
             return TitleMenuLayout::buildClassic(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
-                levelSelectEnabled && !AndroidRetirement::active(),112,44,266,480);
+                levelSelectEnabled && !AndroidRetirement::active(),112,44,266,480,safeInset());
         }
         return TitleMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
             levelSelectEnabled && !AndroidRetirement::active(),titleMenu.number("button_size"),
             titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"),
             titleMenu.number("settings_size"),titleMenu.number("settings_margin"),titleMenu.number("footer_y"),
-            titleMenu.number("quick_width"),titleMenu.number("quick_height"),titleMenu.number("quick_y"));
+            titleMenu.number("quick_width"),titleMenu.number("quick_height"),titleMenu.number("quick_y"),safeInset());
     };
     auto mainMenuBtnRect = [&](int idx) -> SDL_Rect {
         const auto layout=titleLayout();
@@ -320,31 +322,36 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 #if defined(__ANDROID__)
     auto androidInfoRect = [&]() {
         const int size=std::max(44,(int)std::lround(48*uiButtonScale()));
-        const int pad=std::max(12,uiEdgePadding);
+        const int pad=12+safeInset();
         return SDL_Rect{ctx.baseScreenW-pad-size,ctx.baseScreenH-pad-size,size,size};
     };
 #endif
+    auto quitScale = [&]() {
+        return UiScale::fitScale(ctx.baseScreenW,ctx.baseScreenH,uiButtonScale(),
+            quitMenu.number("width")+2*menuPadding(),quitMenu.number("height")+2*menuPadding(),uiEdgePadding+12);
+    };
     auto quitModalRect = [&]() -> SDL_Rect {
-        const float s = uiButtonScale();
+        const float s = quitScale();
         SDL_Rect base{ctx.baseScreenW / 2 - (int)quitMenu.number("width") / 2, ctx.baseScreenH / 2 - (int)quitMenu.number("height") / 2, (int)quitMenu.number("width"), (int)quitMenu.number("height")};
+        base.x-=menuPadding(); base.y-=menuPadding(); base.w+=2*menuPadding(); base.h+=2*menuPadding();
         return scaleRectCentered(base, s);
     };
     auto quitResumeBtnRect = [&](const SDL_Rect& modal) -> SDL_Rect {
-        const float s = uiButtonScale();
+        const float s = quitScale();
         return SDL_Rect{
-            modal.x + (int)std::lround(quitMenu.number("resume_x") * s),
-            modal.y + (int)std::lround(quitMenu.number("button_y") * s),
-            std::max(40, (int)std::lround(quitMenu.number("button_width") * s)),
-            std::max(20, (int)std::lround(quitMenu.number("button_height") * s))
+            modal.x + (int)std::lround((quitMenu.number("resume_x")+menuPadding()) * s),
+            modal.y + (int)std::lround((quitMenu.number("button_y")+menuPadding()) * s),
+            std::max(1, (int)std::lround(quitMenu.number("button_width") * s)),
+            std::max(1, (int)std::lround(quitMenu.number("button_height") * s))
         };
     };
     auto quitCloseBtnRect = [&](const SDL_Rect& modal) -> SDL_Rect {
-        const float s = uiButtonScale();
+        const float s = quitScale();
         return SDL_Rect{
-            modal.x + (int)std::lround(quitMenu.number("close_x") * s),
-            modal.y + (int)std::lround(quitMenu.number("button_y") * s),
-            std::max(40, (int)std::lround(quitMenu.number("button_width") * s)),
-            std::max(20, (int)std::lround(quitMenu.number("button_height") * s))
+            modal.x + (int)std::lround((quitMenu.number("close_x")+menuPadding()) * s),
+            modal.y + (int)std::lround((quitMenu.number("button_y")+menuPadding()) * s),
+            std::max(1, (int)std::lround(quitMenu.number("button_width") * s)),
+            std::max(1, (int)std::lround(quitMenu.number("button_height") * s))
         };
     };
     SDL_Texture* mainMenuTex = loadTextureSafe(ctx.ren, "assets/Sheets/DF_Main_menu-uhd.png", nullptr);
@@ -592,6 +599,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.iosBackgroundAudio = ctx.iosBackgroundAudio;
         slim.uiScalePercent = ctx.uiScalePercent;
         slim.uiEdgePadding = ctx.uiEdgePadding;
+        slim.uiMenuPadding = ctx.uiMenuPadding;
         slim.levelListPageSize = ctx.levelListPageSize;
         slim.activeSaveSlotIndex = ctx.activeSaveSlotIndex;
         slim.extraSettings = ctx.extraSettings;
@@ -736,7 +744,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (PLATFORMER_IOS && ctx.updateDynamicResolution) ctx.updateDynamicResolution();
         SDL_Texture* gameTarget = ctx.gameTargetRef && *ctx.gameTargetRef ? *ctx.gameTargetRef : ctx.gameTarget;
         if (!gameTarget) { SDL_Delay(1); continue; }
-        SetTextScaleMultiplier(UiScale::multiplier(uiScalePercent));
+        SetTextScaleMultiplier(1.0f);
         if (ctx.applyMenuMusicToggle) ctx.applyMenuMusicToggle();
         SDL_Event e;
         int eventsProcessed = 0;
@@ -872,6 +880,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const Frame* settingsLogo = getMenuFrame(titleMenu.control("settings").sprite.c_str(), settingsLogoTex);
             const Frame* editorLogo = getMenuFrame(titleMenu.control("editor").sprite.c_str(), editorLogoTex);
             const auto titleLayoutNow = titleLayout();
+            ScopedTextScale titleText(titleLayoutNow.canvas*titleLayoutNow.buttonScale);
             if(useNewTitleMenu) {
                 const auto& logo=titleMenu.image("logo");
                 const auto logoRect=TitleMenuLayout::logoBounds(titleLayoutNow,logo.width,logo.height,titleMenu.number("logo_y"));
@@ -894,7 +903,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     }
                 } else {
                     const std::string title = Edition::lite ? "Dorfplatformer Timetravel Lite" : "Dorfplatformer Timetravel";
-                    const int titleY=int(std::lround(menuCanvasOriginY()+84.f*menuCanvasScale()));
+                    const int titleY=int(std::lround(titleLayoutNow.originY+84.f*titleLayoutNow.canvas));
                     int titleScale=3;
                     while(titleScale>1 && MeasureTextWidth(titleScale,title)>ctx.baseScreenW-16)--titleScale;
                     DrawGameText(ctx.ren,ctx.baseScreenW/2-MeasureTextWidth(titleScale,title)/2,titleY,titleScale,title);
@@ -968,6 +977,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 for (int i = 0; i < menubuttoncount; ++i) {
                     const std::string label = mainMenuLabelForIndex(i);
                     const int labelScale = MeasureTextWidth(2,label) <= menuBtns[i].w-8 ? 2 : 1;
+                    ScopedTextScale fitted(FitTextMultiplier(labelScale,label,menuBtns[i].w-8,menuBtns[i].h/4));
                     const int tw = MeasureTextWidth(labelScale, label);
                     const int ty = menuBtns[i].y + (int)std::lround((float)menuBtns[i].h * 0.73f);
                     DrawGameText(ctx.ren, menuBtns[i].x + (menuBtns[i].w - tw) / 2, ty, labelScale, label);
@@ -1009,14 +1019,16 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
                 }
             }
-            const int edgePad = std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
-            int footerScale = std::max(1, (int)std::lround(1.25f * titleLayoutNow.canvas));
+            const int edgePad = safeInset()+std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
+            int footerScale = 1;
+            ScopedTextScale footerText(std::min(titleLayoutNow.canvas*titleLayoutNow.buttonScale, titleLayoutNow.canvas*1.6f));
             const int footerY=titleLayoutNow.footerY;
             int footerRight=ctx.baseScreenW-edgePad;
 #if defined(__ANDROID__)
             const auto infoRect=androidInfoRect();
             if(infoRect.y<=footerY+32*footerScale)footerRight=std::min(footerRight,infoRect.x-edgePad);
 #endif
+            ScopedTextScale fittedFooter(FitTextMultiplier(footerScale,versionText+"   "+copyrightText,std::max(1,footerRight-2*edgePad),std::max(1,ctx.baseScreenH-footerY-safeInset())));
             while(footerScale>1 && MeasureTextWidth(footerScale,versionText)+
                   MeasureTextWidth(footerScale,copyrightText)+2*edgePad>footerRight-edgePad)--footerScale;
             const int copyrightWidth=MeasureTextWidth(footerScale,copyrightText);
@@ -1025,7 +1037,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 DrawGameText(ctx.ren,footerRight-copyrightWidth,footerY,footerScale,copyrightText);
             } else {
                 // Very small windows: keep the two labels from overlapping.
-                const int lineHeight=std::max(12,10*footerScale);
+                const int lineHeight=MeasureTextHeight(footerScale);
                 DrawGameText(ctx.ren,edgePad,footerY-lineHeight,footerScale,versionText);
                 DrawGameText(ctx.ren,std::max(edgePad,footerRight-copyrightWidth),footerY,footerScale,copyrightText);
             }
@@ -1040,6 +1052,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Rect dim{0, 0, ctx.baseScreenW, ctx.baseScreenH};
                 SDL_RenderFillRect(ctx.ren, &dim);
 
+                ScopedTextScale quitText(quitScale());
                 SDL_Rect modal = quitModalRect();
                 SDL_Texture* popupWindowTex = nullptr;
                 const Frame* popupWindow = getMenuFrame("window", popupWindowTex);
@@ -1057,7 +1070,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     SDL_RenderDrawRect(ctx.ren, &modal);
                 }
                 BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, presentDst);
-                DrawGameText(ctx.ren, modal.x + (modal.w - MeasureTextWidth(2, quitMenu.title)) / 2, modal.y + (int)std::lround(18.0f * uiButtonScale()), 2, quitMenu.title);
+                DrawGameText(ctx.ren, modal.x + (modal.w - MeasureTextWidth(2, quitMenu.title)) / 2, modal.y + (int)std::lround((18.0f+menuPadding()) * quitScale()), 2, quitMenu.title);
 
                 SDL_Rect resumeBtn = buttonAnimations.drawRect(10, quitResumeBtnRect(modal), closeMenuSel == 0,
                     ctx.win, ctx.baseScreenW, ctx.baseScreenH);
@@ -1092,7 +1105,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_SetRenderDrawColor(ctx.ren, 190, 200, 220, 255);
                 SDL_RenderRect(ctx.ren, &resumeBtn);
                 SDL_RenderRect(ctx.ren, &closeBtn);
-                const int labelLineH = std::max(10, (int)std::lround(16.0f * uiButtonScale()));
+                const int labelLineH = MeasureTextHeight(2);
                 DrawGameText(ctx.ren, resumeBtn.x + (resumeBtn.w - MeasureTextWidth(2, quitMenu.control("resume").label)) / 2, resumeBtn.y + (resumeBtn.h - labelLineH) / 2, 2, quitMenu.control("resume").label);
                 DrawGameText(ctx.ren, closeBtn.x + (closeBtn.w - MeasureTextWidth(2, quitMenu.control("close").label)) / 2, closeBtn.y + (closeBtn.h - labelLineH) / 2, 2, quitMenu.control("close").label);
                 }
@@ -1125,14 +1138,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 #endif
         if (defaultShowFpsCounter) {
             const std::string fpsText = std::string("FPS: ") + std::to_string(menuFps);
-            const int fpsScale = std::max(2, (int)std::lround(2.0f * fpsBadgeScale()));
+            const int fpsScale = 2;
+            ScopedTextScale fpsTextScale(std::min(fpsBadgeScale(),UiScale::fitScale(ctx.baseScreenW,ctx.baseScreenH,4.f,160,40,safeInset())));
             const int fpsPadX = std::max(8, (int)std::lround(10.0f * fpsBadgeScale()));
             const int fpsPadY = std::max(5, (int)std::lround(6.0f * fpsBadgeScale()));
             const int fpsTextW = MeasureTextWidth(fpsScale, fpsText);
-            const int fpsTextH = 10 * fpsScale;
+            const int fpsTextH = MeasureTextHeight(fpsScale);
             SDL_Rect fpsBadge{
-                ctx.baseScreenW - fpsTextW - fpsPadX * 2 - std::max(8, uiEdgePadding),
-                std::max(8, uiEdgePadding),
+                ctx.baseScreenW - fpsTextW - fpsPadX * 2 - 8-safeInset(),
+                8+safeInset(),
                 fpsTextW + fpsPadX * 2,
                 fpsTextH + fpsPadY * 2
             };

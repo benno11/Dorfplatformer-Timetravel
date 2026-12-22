@@ -18,6 +18,8 @@ text "UI scale is temporarily unavailable (100%)." wrap
 endwhen
 button "UI Edge Padding + (${ui_edge_padding})" inc ui_edge_padding
 button "UI Edge Padding - (${ui_edge_padding})" dec ui_edge_padding
+button "Menu Padding + (${ui_menu_padding})" inc ui_menu_padding
+button "Menu Padding - (${ui_menu_padding})" dec ui_menu_padding
 text "Elements per level list page: ${level_list_page_size}"
 button "More Results" inc level_list_page_size
 button "Fewer Results" dec level_list_page_size

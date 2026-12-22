@@ -11,12 +11,13 @@ struct Layout {
     std::array<SDL_Rect, 12> buttons{};
 };
 
-inline Layout build(int width, int height) {
+inline Layout build(int width, int height, float scale=1.f, int edge=0, int padding=0) {
     Layout result;
-    const int w = std::max(1, std::min(440, width - 24));
-    const int h = std::max(1, std::min(420, height - 24));
+    edge=std::clamp(edge,0,std::min(width,height)/5);
+    const int w = std::max(1, std::min(int((440+2*padding)*scale), width - 24-2*edge));
+    const int h = std::max(1, std::min(int((420+2*padding)*scale), height - 24-2*edge));
     result.panel = {(width - w) / 2, (height - h) / 2, w, h};
-    const int pad = std::min(16, w / 12);
+    const int pad = std::min(int((16+padding)*scale), w / 5);
     const int gap = std::min(8, w / 24);
     const int cellW = std::max(1, (w - pad * 2 - gap * 2) / 3);
     const int cellH = std::max(1, h * 14 / 100 - gap);

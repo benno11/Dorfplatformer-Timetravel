@@ -32,12 +32,14 @@ inline Rect logoBounds(const Layout& layout,float width,float height,float cente
     return centered(cx,cy,w,h);
 }
 inline Layout buildClassic(int width,int height,float uiMultiplier,bool editor,
-                    float buttonSize,float gap,float centerY,float centerX) {
+                    float buttonSize,float gap,float centerY,float centerX,int padding=0) {
     Layout out;
     width=std::max(1,width); height=std::max(1,height);
+    const int inset=std::clamp(padding,0,std::min(width,height)/5);
+    width-=2*inset; height-=2*inset;
     out.canvas=std::min(width/960.0f,height/540.0f);
-    out.originX=(width-960*out.canvas)*.5f;
-    out.originY=(height-540*out.canvas)*.5f;
+    out.originX=inset+(width-960*out.canvas)*.5f;
+    out.originY=inset+(height-540*out.canvas)*.5f;
     out.count=editor?3:2;
     buttonSize=std::max(1.0f,buttonSize);gap=std::max(8.0f,gap);
     constexpr float sideRatio=.85f;
@@ -65,12 +67,14 @@ inline Layout buildClassic(int width,int height,float uiMultiplier,bool editor,
 inline Layout build(int width,int height,float uiMultiplier,bool editor,
                     float buttonSize,float gap,float centerY,float centerX,
                     float settingsSize=64,float settingsMargin=20,float footerY=496,
-                    float quickWidth=260,float quickHeight=48,float quickY=430) {
+                    float quickWidth=260,float quickHeight=48,float quickY=430,int padding=0) {
     Layout out;
     width=std::max(1,width); height=std::max(1,height);
+    const int inset=std::clamp(padding,0,std::min(width,height)/5);
+    width-=2*inset; height-=2*inset;
     out.canvas=std::min(width/960.0f,height/540.0f);
-    out.originX=(width-960*out.canvas)*.5f;
-    out.originY=(height-540*out.canvas)*.5f;
+    out.originX=inset+(width-960*out.canvas)*.5f;
+    out.originY=inset+(height-540*out.canvas)*.5f;
     out.count=editor?3:2;
     buttonSize=std::clamp(buttonSize,32.f,160.f);gap=std::clamp(gap,8.f,80.f);
     const float cx=out.originX+std::clamp(centerX,320.f,640.f)*out.canvas;
@@ -84,12 +88,12 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
     const float offset=editor?(size+spacing)*.5f:0;
     out.buttons[1]=centered(cx-offset,cy,size,size);
     if(editor)out.buttons[2]=centered(cx+offset,cy,size,size);
-    const float cornerSize=std::clamp(settingsSize,36.f,84.f)*out.canvas;
+    const float cornerSize=std::clamp(settingsSize*out.buttonScale,24.f,110.f)*out.canvas;
     const float margin=std::clamp(settingsMargin,8.f,40.f)*out.canvas;
-    out.buttons[0]=centered(margin+cornerSize*.5f,margin+cornerSize*.5f,cornerSize,cornerSize);
+    out.buttons[0]=centered(inset+margin+cornerSize*.5f,inset+margin+cornerSize*.5f,cornerSize,cornerSize);
     out.footerY=int(std::lround(out.originY+std::clamp(footerY,460.f,516.f)*out.canvas));
-    const float quickH=std::clamp(quickHeight,40.f,52.f)*out.canvas;
-    const float quickW=std::clamp(quickWidth,180.f,360.f)*out.canvas;
+    const float quickH=std::clamp(quickHeight*out.buttonScale,24.f,52.f)*out.canvas;
+    const float quickW=std::clamp(quickWidth*out.buttonScale,130.f,450.f)*out.canvas;
     const float quickMin=cy+size*.5f+quickH*.5f+8*out.canvas;
     const float quickMax=std::max(quickMin,out.footerY-quickH*.5f-12*out.canvas);
     out.quickLaunch=centered(out.originX+480*out.canvas,

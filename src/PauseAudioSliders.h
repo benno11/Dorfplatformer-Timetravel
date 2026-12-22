@@ -28,9 +28,10 @@ public:
     bool dragging() const {return drag_>=0;}
     SDL_Texture* pauseIcon() const {return icons_.pause();}
     void layout(int width,int height,int buttonBottom,float scale,int slideY=0) {
-        const int rowH=std::max(44,(int)std::lround(44*scale));
-        const int w=std::min(width-32,std::max(220,(int)std::lround(360*scale)));
-        const int top=std::min(buttonBottom+8,height-rowH*2-16)+slideY;
+        const int rowH=std::max(20,(int)std::lround(44*scale));
+        const int edge=UiScale::safePadding(width,height,UiScale::preferences.edge+UiScale::preferences.menu);
+        const int w=std::min(std::max(60,width-32-2*edge),std::max(80,(int)std::lround(360*scale)));
+        const int top=std::min(buttonBottom+8,height-rowH*2-16-edge)+slideY;
         for(int i=0;i<2;++i){
             rows[i]={width/2-w/2,top+i*rowH,w,rowH};
             tracks[i]={rows[i].x+40,rows[i].y+rowH/2-4,w-56,8};

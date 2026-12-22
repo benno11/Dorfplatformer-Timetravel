@@ -41,6 +41,7 @@ struct QueuedTextDraw {
     int scale = 1;
     float renderScaleX = 1.0f;
     float renderScaleY = 1.0f;
+    float textMultiplier = 1.0f;
     bool clipEnabled = false;
     SDL_Rect clipRect{};
 };
@@ -75,7 +76,7 @@ int rasterScaleKey(float rasterScale) {
 
 TTF_Font* getFont(int scale, float rasterScale = 1.0f) {
     if (!gTtfInited || gFontPath.empty()) return nullptr;
-    int pt = std::max(12, (int)std::lround((float)(scale * 8 * kFontRenderScale) * normalizedRasterScale(rasterScale)));
+    int pt = std::max(12, (int)std::lround((scale / 100.0f * 8 * kFontRenderScale) * normalizedRasterScale(rasterScale)));
     auto it = gFontCache.find(pt);
     if (it != gFontCache.end()) return it->second;
     TTF_Font* font = TTF_OpenFont(gFontPath.c_str(), pt);
@@ -86,8 +87,8 @@ TTF_Font* getFont(int scale, float rasterScale = 1.0f) {
 }
 
 int effectiveTextScale(int scale) {
-    const float m = std::clamp(gTextScaleMultiplier, 0.5f, 2.0f);
-    return std::max(1, (int)std::lround((float)std::max(1, scale) * m));
+    const float m = std::clamp(gTextScaleMultiplier, 0.05f, 4.0f);
+    return std::max(1, (int)std::lround((float)std::max(1, scale) * m * 100.0f));
 }
 
 void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX, float scaleY, int scale, const std::string& text, const SDL_Color& color, float rasterScale = 1.0f) {
@@ -99,7 +100,7 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
 
     const SDL_Color fillColor = color;
     const SDL_Color outlineColor{0, 0, 0, 255};
-    const int finalOutlinePx = std::max(1, scaled / 3);
+    const int finalOutlinePx = std::max(1, scaled / 300);
     const int outlinePx = std::max(1, (int)std::lround((float)(finalOutlinePx * kFontRenderScale) * normalizedRaster));
     auto& rendererCache = gTextCacheByRenderer[ren];
 
@@ -143,7 +144,7 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
         int shadowPadding = 0;
         const int contentTextureW = smoothed ? smoothed->w : 0;
         const int contentTextureH = smoothed ? smoothed->h : 0;
-        const int shadowRadius = std::clamp((int)std::ceil((1.1f + scaled * .20f) * normalizedRaster), 1, 24);
+        const int shadowRadius = std::clamp((int)std::ceil((1.1f + scaled * .002f) * normalizedRaster), 1, 24);
         const Uint8 shadowOpacity = (Uint8)((unsigned(fillColor.a) * 170 + 127) / 255);
         SDL_Surface* shadowed = smoothed ? AddTextBlurShadow(smoothed, shadowRadius, shadowOpacity, shadowPadding) : nullptr;
         SDL_Surface* textureSurface = shadowed ? shadowed : smoothed;
@@ -371,6 +372,7 @@ void FlushNativeTextOverlay(SDL_Renderer* ren) {
         }
         if (savedClipEnabled && !SDL_GetRectIntersection(&clip, &savedClip, &clip)) continue;
         SDL_SetRenderClipRect(ren, &clip);
+        ScopedTextScale queuedScale(draw.textMultiplier);
         DrawTextColoredImmediate(
             ren,
             (float)overlay.outputRect.x + (float)draw.x * drawScaleX,
@@ -406,6 +408,7 @@ void DrawTextColored(SDL_Renderer* ren, int x, int y, int scale, const std::stri
         float sy = 1.0f;
         SDL_GetRenderScale(ren, &sx, &sy);
         QueuedTextDraw draw{text, color, x, y, scale, sx, sy};
+        draw.textMultiplier = GetTextScaleMultiplier();
         draw.clipEnabled = SDL_RenderClipEnabled(ren);
         if (draw.clipEnabled) SDL_GetRenderClipRect(ren, &draw.clipRect);
         overlayIt->second.queue.push_back(std::move(draw));
@@ -424,9 +427,22 @@ int MeasureTextWidth(int scale, const std::string& text) {
     if (!font) return 0;
     int w = 0;
     if (!TTF_GetStringSize(font, text.c_str(), text.size(), &w, nullptr)) return 0;
-    const int finalOutlinePx = std::max(1, scaled / 3);
+    const int finalOutlinePx = std::max(1, scaled / 300);
     const int outlinePx = finalOutlinePx * kFontRenderScale;
     return (w + outlinePx * 2) / kFontRenderScale;
+}
+
+int MeasureTextHeight(int scale) {
+    const int scaled = effectiveTextScale(scale);
+    TTF_Font* font = getFont(scaled);
+    if (!font) return std::max(1, scaled / 10);
+    return (TTF_GetFontHeight(font) + 2 * std::max(1, scaled / 300) * kFontRenderScale + kFontRenderScale - 1) / kFontRenderScale;
+}
+
+float FitTextMultiplier(int scale, const std::string& text, int width, int height) {
+    return GetTextScaleMultiplier()*std::min({1.f,
+        std::max(1,width)/float(std::max(1,MeasureTextWidth(scale,text))),
+        std::max(1,height)/float(std::max(1,MeasureTextHeight(scale)))});
 }
 
 void DrawNumberCentered(SDL_Renderer* ren, int x, int y, int scale, int value) {
@@ -437,7 +453,7 @@ void DrawNumberCentered(SDL_Renderer* ren, int x, int y, int scale, int value) {
 
 void DrawDebugNumber(SDL_Renderer* ren, int x, int y, int scale, const std::string& label, int value) {
     DrawGameText(ren, x, y, scale, label);
-    std::string cacheKey = std::to_string(scale) + "|" + label;
+    std::string cacheKey = std::to_string(effectiveTextScale(scale)) + "|" + label;
     int labelW = 0;
     auto it = gDebugLabelWidthCache.find(cacheKey);
     if (it != gDebugLabelWidthCache.end()) {

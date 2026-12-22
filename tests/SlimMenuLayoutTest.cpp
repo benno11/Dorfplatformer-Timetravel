@@ -15,14 +15,29 @@ void require(bool condition, const char* message) {
 int main() {
     using namespace SlimMenuLayout;
     try {
-        // User-selected scaling stays inactive until MenuScript controls support it.
-        require(!UiScale::kUserScalingEnabled, "User-selected UI scaling must remain disabled");
+        require(UiScale::kUserScalingEnabled, "User-selected UI scaling must be active");
         for (const int savedPercent : {0, 50, 100, 200, 400, 500}) {
-            require(UiScale::effectivePercent(savedPercent) == 100, "Saved UI scale affected effective scale");
-            require(UiScale::multiplier(savedPercent) == 1.0f, "User scale changed rendered component size");
-            require(UiScale::settingsMultiplier(savedPercent) == UiScale::settingsMultiplier(100),
-                    "Saved UI scale affected settings layout");
+            require(UiScale::effectivePercent(savedPercent) == UiScale::clampPercent(savedPercent), "Saved scale must be clamped");
+            require(UiScale::multiplier(savedPercent) == UiScale::clampPercent(savedPercent)/100.f, "Scale multiplier must be fractional");
         }
+        require(UiScale::savedPercent(400,false)==100 && UiScale::savedPercent(400,true)==400, "Legacy default migration");
+        require(UiScale::stepMenuPadding(0,-1)==0 && UiScale::stepMenuPadding(96,1)==96, "Menu padding range");
+        for(auto screen:{SDL_Point{375,667},SDL_Point{640,360},SDL_Point{1920,1080},SDL_Point{3840,2160}})
+            for(int percent:{50,105,200,400}) for(int pad:{0,32,96}) {
+                const auto l=build(screen.x,screen.y,UiScale::multiplier(percent),Align::Center,Align::Center,
+                    {{300,54},{300,54},{300,54}},0,0,0,0,false,pad,pad);
+                require(l.panel.w>0 && l.panel.h>0 && l.body.w>0 && l.body.h>0,"Padded layout must remain usable");
+                require(l.panel.x*l.scale>=-1 && l.panel.y*l.scale>=-1 &&
+                    (l.panel.x+l.panel.w)*l.scale<=screen.x+2 && (l.panel.y+l.panel.h)*l.scale<=screen.y+2,
+                    "Padded menu must fit canvas");
+                for(size_t n=0;n<l.items.size();++n) {
+                    const auto scroll=reveal(l,n,0);
+                    const auto r=itemRect(l,n,scroll);
+                    const auto clip=l.clips[n];
+                    const float x=std::max(r.x,clip.x)+.5f,y=std::max(r.y,clip.y)+.5f;
+                    require(hit(l,n,x,y,scroll),"Revealed controls must be hit-testable");
+                }
+            }
         require(UiScale::clampPercent(250) == 250, "Saved user preference must remain intact");
         require(UiScale::menuScreenMultiplier(960, 540) < UiScale::menuScreenMultiplier(1920, 1080),
                 "Small canvases must use smaller menu controls");

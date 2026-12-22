@@ -71,6 +71,7 @@ struct SlimMenuContext {
     IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;
     int* uiScalePercent = nullptr;
     int* uiEdgePadding = nullptr;
+    int* uiMenuPadding = nullptr;
     int* levelListPageSize = nullptr;
     int* activeSaveSlotIndex = nullptr;
     bool* extraSettings = nullptr;
