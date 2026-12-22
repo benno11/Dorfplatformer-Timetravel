@@ -20,12 +20,15 @@ inline constexpr FeatureId slimLoading=2;
 inline constexpr FeatureId slimStartup=3;
 inline constexpr FeatureId slimGameOver=4;
 inline constexpr FeatureId unifiedMenus=5;
+inline constexpr FeatureId slimLevelIntro=6;
+inline constexpr FeatureId slimGameplayHud=7;
 struct FeatureDefinition { FeatureId id; const char* name; };
 // Only features implemented in this binary are named/available in the UI.
 inline constexpr FeatureDefinition registeredFeatures[]={
     {mainMenu,"New main menu"}, {slimLoading,"Slim loading screen"},
     {slimStartup,"Slim startup screen"}, {slimGameOver,"Slim game over popup"},
-    {unifiedMenus,"Unified menu design and icons"}
+    {unifiedMenus,"Unified menu design and icons"}, {slimLevelIntro,"Slim level intro cards"},
+    {slimGameplayHud,"Slim gameplay interface"}
 };
 inline bool isRegistered(FeatureId id) {
     for(const auto& feature:registeredFeatures) if(feature.id==id) return true;
@@ -186,12 +189,12 @@ template<class URBG> int drawBucket(URBG& random) {
     return std::uniform_int_distribution<int>(0,bucketCount-1)(random);
 }
 inline Configuration cachedConfig(const std::filesystem::path& root) {
-    if(root.empty()) return {{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3}};
+    if(root.empty()) return {{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
     if(auto data=readFile(configPath(root),maxConfigBytes))
         if(auto config=parseConfig(*data)) return *config;
     // Keep this installation's previous percentage until the first new snapshot.
     return {{mainMenu,readNumber(root/"main-menu-ab-percentage.txt",100).value_or(5)},
-        {slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3}};
+        {slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
 }
 inline bool cacheConfig(const std::filesystem::path& root,const std::string& response) {
     if(root.empty()) return false;

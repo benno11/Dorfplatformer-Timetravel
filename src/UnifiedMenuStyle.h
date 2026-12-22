@@ -147,7 +147,7 @@ inline void button(SDL_Renderer* ren,const SDL_Rect& r,bool focused=false,bool d
 enum class Icon { Play, Settings, Edit, Back, Forward, Close, Check, ToggleOn, ToggleOff,
     Refresh, Search, Save, Folder, Globe, User, Trophy, Speaker, Music, Display, Controller,
     Plus, Minus, Up, Down, Lock, Info, Warning, Trash, Copy, Layers, Grid, Puzzle, Upload, Download,
-    Clock, Filter, Heart, Server, Experiment, Pause, Move, Star, List, Count };
+    Clock, Filter, Heart, Server, Experiment, Pause, Move, Star, List, Coin, Count };
 inline bool has(std::string_view s,std::string_view term) { return s.find(term)!=std::string_view::npos; }
 inline bool prefix(std::string_view s,std::string_view p) { return s.substr(0,p.size())==p; }
 // Stable command/target mapping, not translated label text or arbitrary server data.
@@ -289,6 +289,7 @@ inline void icon(SDL_Renderer* ren,Icon kind,SDL_FRect bounds,SDL_Color ink=acce
         case Icon::Experiment: path({{.34f,.12f},{.66f,.12f}});path({{.40f,.12f},{.40f,.42f},{.17f,.81f},{.83f,.81f},{.60f,.42f},{.60f,.12f}});line(.30f,.59f,.70f,.59f);break;
         case Icon::Move: line(.15f,.5f,.85f,.5f);line(.5f,.15f,.5f,.85f);path({{.30f,.35f},{.15f,.5f},{.30f,.65f}});path({{.70f,.35f},{.85f,.5f},{.70f,.65f}});path({{.35f,.30f},{.5f,.15f},{.65f,.30f}});path({{.35f,.70f},{.5f,.85f},{.65f,.70f}});break;
         case Icon::Star: for(int i=0;i<10;++i){float a=-pi/2+i*pi/5,b=a+pi/5;float r=i%2?.18f:.39f,r2=i%2?.39f:.18f;line(.5f+r*std::cos(a),.5f+r*std::sin(a),.5f+r2*std::cos(b),.5f+r2*std::sin(b));}break;
+        case Icon::Coin: arc(.5f,.5f,.36f,0,2*pi);arc(.5f,.5f,.26f,0,2*pi);line(.5f,.35f,.5f,.65f);break;
         case Icon::List: for(int i=0;i<3;++i){float y=.25f+.25f*i;line(.15f,y,.25f,y);line(.37f,y,.86f,y);}break;
         default: break;
     }

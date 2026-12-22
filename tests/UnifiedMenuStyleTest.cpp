@@ -1,3 +1,4 @@
+#include "SlimGameplayStyle.h"
 #include "UnifiedMenuStyle.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -49,4 +50,30 @@ int main() {
     assert(fitLabel("long label",30,1)=="lo...");
     assert(fitLabel("long label",6,1).empty());
     assert(fitLabel("a\xc3\xa4xyz",30,1)=="a...");
+    // Intro preserves the original 0.78-second visibility window and enters
+    // from opposite sides, without scaling the physical card frame.
+    assert(SlimGameplay::introSeconds==.78);
+    assert(!SlimGameplay::introTextVisible(.30) && SlimGameplay::introTextVisible(.31));
+    assert(!SlimGameplay::introTextVisible(1.0));
+    for(int w:{1280,1920,2340}) for(int h:{720,1080}) for(int pad:{0,96}) {
+        const auto initial=SlimGameplay::introLayout(w,h,{100,pad,pad},0);
+        const auto settled=SlimGameplay::introLayout(w,h,{100,pad,pad},1);
+        assert(initial.title.x+initial.title.w<=0 && initial.area.x>=w);
+        for(int percent:{50,100,200,400}) {
+            const UiScale::Preferences prefs{percent,pad,pad};
+            const auto card=SlimGameplay::introLayout(w,h,prefs,1);
+            assert(card.title.x==settled.title.x && card.title.w==settled.title.w);
+            assert(card.area.y==settled.area.y && card.area.h==settled.area.h);
+            assert(card.title.x>=0 && card.area.x+card.area.w<=w && card.area.y+card.area.h<=h);
+            for(int rows:{2,3}) for(int bottom:{h,h/2}) {
+                const auto hud=SlimGameplay::hudLayout(w,h,prefs,rows,0,bottom);
+                assert(hud.stats.x>=0 && hud.stats.y>=0 && hud.stats.w>0 && hud.stats.h>0);
+                assert(hud.stats.x+hud.stats.w<=hud.air.x);
+                assert(hud.stats.y+hud.stats.h<=hud.lives.y);
+                assert(hud.lives.y+hud.lives.h<=bottom);
+                const auto leaving=SlimGameplay::hudLayout(w,h,prefs,rows,1,bottom);
+                assert(leaving.stats.x+leaving.stats.w<=0 && leaving.lives.x+leaving.lives.w<=0);
+            }
+        }
+    }
 }

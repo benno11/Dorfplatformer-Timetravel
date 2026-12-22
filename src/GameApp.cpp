@@ -2,6 +2,7 @@
 #include "SilentLoadingScreen.h"
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
+#include "SlimGameplayStyle.h"
 #include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
@@ -690,6 +691,8 @@ int RunGameApp(int argc, char** argv) {
     UnifiedMenu::setEnabled(FeatureExperiments::enabledCached(FeatureExperiments::unifiedMenus));
     const bool slimStartup=FeatureExperiments::enabledCached(FeatureExperiments::slimStartup);
     const bool slimLoading=FeatureExperiments::enabledCached(FeatureExperiments::slimLoading);
+    const bool slimLevelIntro=FeatureExperiments::enabledCached(FeatureExperiments::slimLevelIntro);
+    const bool slimGameplayHud=FeatureExperiments::enabledCached(FeatureExperiments::slimGameplayHud);
     float startupProgress01 = 0.05f;
     bool startupLoadingVisible = true;
     auto renderStartupLoading = [&]() {
@@ -2474,12 +2477,26 @@ int RunGameApp(int argc, char** argv) {
         const Frame& bgFrame = bgIt->second;
         const Frame& leftFrame = leftIt->second;
         const Frame& topFrame = topIt->second;
+        ModalBackdrop introBackdrop;
+        if(slimLevelIntro) {
+            // Use the original intro artwork as a backdrop, not a stale frame
+            // from a previous scene, and blur it only once per transition.
+            CancelNativeTextOverlay(ren);
+            SDL_SetRenderTarget(ren,gameTarget);
+            SDL_SetRenderDrawColor(ren,0,0,0,255);
+            SDL_RenderClear(ren);
+            const int artW=std::max(1,bgFrame.rotated?bgFrame.rect.h:bgFrame.rect.w);
+            const int artH=std::max(1,bgFrame.rotated?bgFrame.rect.w:bgFrame.rect.h);
+            const int width=int(std::lround(double(artW)*kBaseScreenH/artH));
+            renderFrame(ren,introCardTex,bgFrame,SDL_Rect{std::max(0,kBaseScreenW-width),0,width,kBaseScreenH});
+            introBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::SlimButtons);
+        }
         const Uint64 introStartNs = SDL_GetTicksNS();
-        const double introDurationSec = 0.78;
+        const double introDurationSec = SlimGameplay::introSeconds;
         auto lerp = [](double a, double b, double t) {
             return a + (b - a) * t;
         };
-        auto stage = [&](double t, double start, double span) { return std::clamp((t - start) / span, 0.0, 1.0); };
+        auto stage = SlimGameplay::stage;
 
         while (running) {
             SDL_Event ev;
@@ -2509,65 +2526,70 @@ int RunGameApp(int argc, char** argv) {
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
             SDL_RenderClear(ren);
 
-            auto frameW = [](const Frame& f) { return f.rotated ? f.rect.h : f.rect.w; };
-            auto frameH = [](const Frame& f) { return f.rotated ? f.rect.w : f.rect.h; };
-            const int bgSrcW = std::max(1, frameW(bgFrame));
-            const int bgSrcH = std::max(1, frameH(bgFrame));
-            const int leftSrcW = std::max(1, frameW(leftFrame));
-            const int leftSrcH = std::max(1, frameH(leftFrame));
-            const int topSrcW = std::max(1, frameW(topFrame));
-            const int topSrcH = std::max(1, frameH(topFrame));
+            if(slimLevelIntro) {
+                SlimGameplay::intro(ren,kBaseScreenW,kBaseScreenH,UiScale::preferences,t,
+                    currentFancyLevelName,currentAreaIdText,introBackdrop);
+            } else {
+                auto frameW = [](const Frame& f) { return f.rotated ? f.rect.h : f.rect.w; };
+                auto frameH = [](const Frame& f) { return f.rotated ? f.rect.w : f.rect.h; };
+                const int bgSrcW = std::max(1, frameW(bgFrame));
+                const int bgSrcH = std::max(1, frameH(bgFrame));
+                const int leftSrcW = std::max(1, frameW(leftFrame));
+                const int leftSrcH = std::max(1, frameH(leftFrame));
+                const int topSrcW = std::max(1, frameW(topFrame));
+                const int topSrcH = std::max(1, frameH(topFrame));
 
-            const int bgH = kBaseScreenH;
-            const int bgW = (int)std::lround((double)bgSrcW * ((double)bgH / (double)bgSrcH));
-            const int leftH = kBaseScreenH;
-            const int leftW = (int)std::lround((double)leftSrcW * ((double)leftH / (double)leftSrcH));
-            const int topW = kBaseScreenW;
-            const int topH = (int)std::lround((double)topSrcH * ((double)topW / (double)topSrcW));
-            const int bgTargetX = std::max(0, kBaseScreenW - bgW);
+                const int bgH = kBaseScreenH;
+                const int bgW = (int)std::lround((double)bgSrcW * ((double)bgH / (double)bgSrcH));
+                const int leftH = kBaseScreenH;
+                const int leftW = (int)std::lround((double)leftSrcW * ((double)leftH / (double)leftSrcH));
+                const int topW = kBaseScreenW;
+                const int topH = (int)std::lround((double)topSrcH * ((double)topW / (double)topSrcW));
+                const int bgTargetX = std::max(0, kBaseScreenW - bgW);
 
-            SDL_Rect bgDst{
-                (int)std::lround(lerp((double)kBaseScreenW, (double)bgTargetX, bgIn)),
-                0,
-                bgW,
-                bgH
-            };
-            SDL_Rect leftDst{
-                (int)std::lround(lerp(-(double)leftW, 0.0, leftIn)),
-                0,
-                leftW,
-                leftH
-            };
-            SDL_Rect topDst{
-                0,
-                (int)std::lround(lerp(-(double)topH, 0.0, topIn)),
-                topW,
-                topH
-            };
+                SDL_Rect bgDst{
+                    (int)std::lround(lerp((double)kBaseScreenW, (double)bgTargetX, bgIn)),
+                    0,
+                    bgW,
+                    bgH
+                };
+                SDL_Rect leftDst{
+                    (int)std::lround(lerp(-(double)leftW, 0.0, leftIn)),
+                    0,
+                    leftW,
+                    leftH
+                };
+                SDL_Rect topDst{
+                    0,
+                    (int)std::lround(lerp(-(double)topH, 0.0, topIn)),
+                    topW,
+                    topH
+                };
 
-            renderFrame(ren, introCardTex, bgFrame, bgDst);
-            renderFrame(ren, introCardTex, leftFrame, leftDst);
-            renderFrame(ren, introCardTex, topFrame, topDst);
-            if (t > 0.30 && t < 1.0) {
-                std::string title = currentFancyLevelName;
-                int titleScale = introWorldNameStyle.scale;
-                const int titleMaxWidth = std::max(40, 2 * std::min(introWorldNameStyle.x, kBaseScreenW - introWorldNameStyle.x) - 24);
-                while (titleScale > 1 && MeasureTextWidth(titleScale, title) > titleMaxWidth) --titleScale;
-                if (MeasureTextWidth(titleScale, title) > titleMaxWidth) {
-                    while (!title.empty() && MeasureTextWidth(titleScale, title + "...") > titleMaxWidth) {
-                        size_t lastChar = title.size() - 1;
-                        while (lastChar > 0 && (static_cast<unsigned char>(title[lastChar]) & 0xc0) == 0x80) --lastChar;
-                        title.erase(lastChar);
+                renderFrame(ren, introCardTex, bgFrame, bgDst);
+                renderFrame(ren, introCardTex, leftFrame, leftDst);
+                renderFrame(ren, introCardTex, topFrame, topDst);
+                if (SlimGameplay::introTextVisible(t)) {
+                    std::string title = currentFancyLevelName;
+                    int titleScale = introWorldNameStyle.scale;
+                    const int titleMaxWidth = std::max(40, 2 * std::min(introWorldNameStyle.x, kBaseScreenW - introWorldNameStyle.x) - 24);
+                    while (titleScale > 1 && MeasureTextWidth(titleScale, title) > titleMaxWidth) --titleScale;
+                    if (MeasureTextWidth(titleScale, title) > titleMaxWidth) {
+                        while (!title.empty() && MeasureTextWidth(titleScale, title + "...") > titleMaxWidth) {
+                            size_t lastChar = title.size() - 1;
+                            while (lastChar > 0 && (static_cast<unsigned char>(title[lastChar]) & 0xc0) == 0x80) --lastChar;
+                            title.erase(lastChar);
+                        }
+                        title += "...";
                     }
-                    title += "...";
+                    const int worldW = MeasureTextWidth(titleScale, title);
+                    const int worldX = introWorldNameStyle.x - worldW / 2;
+                    const int areaW = MeasureTextWidth(introAreaIdStyle.scale, currentAreaIdText);
+                    const int areaX = introAreaIdStyle.x - areaW / 2;
+                    DrawGameText(ren, worldX, introWorldNameStyle.y, titleScale, title);
+                    DrawTextColored(ren, areaX, introAreaIdStyle.y, introAreaIdStyle.scale, currentAreaIdText, SDL_Color{50, 210, 70, 255});
                 }
-                const int worldW = MeasureTextWidth(titleScale, title);
-                const int worldX = introWorldNameStyle.x - worldW / 2;
-                const int areaW = MeasureTextWidth(introAreaIdStyle.scale, currentAreaIdText);
-                const int areaX = introAreaIdStyle.x - areaW / 2;
-                DrawGameText(ren, worldX, introWorldNameStyle.y, titleScale, title);
-                DrawTextColored(ren, areaX, introAreaIdStyle.y, introAreaIdStyle.scale, currentAreaIdText, SDL_Color{50, 210, 70, 255});
-            }
+            } // Original intro artwork
             if (fadeAlpha > 0) {
                 SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
                 SDL_SetRenderDrawColor(ren, 0, 0, 0, (Uint8)std::clamp(fadeAlpha, 0, 255));
@@ -4346,7 +4368,7 @@ int RunGameApp(int argc, char** argv) {
         PauseAudioSliders pauseAudioSliders(ren);
         ModalBackdrop pauseBackdrop;
         std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> unifiedPauseAtlas(nullptr,SDL_DestroyTexture);
-        const auto unifiedPauseFrames=UnifiedMenu::enabled()?loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"):std::unordered_map<std::string,Frame>{};
+        const auto unifiedPauseFrames=(UnifiedMenu::enabled() || slimGameplayHud)?loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"):std::unordered_map<std::string,Frame>{};
         ModalBackdrop touchControlBackdrop;
         ModalBackdrop playerFlashBackdrop;
         ModalBackdrop endpointSpinBackdrop;
@@ -8867,6 +8889,12 @@ int RunGameApp(int argc, char** argv) {
         SDL_RenderTexture(ren, worldTarget, nullptr, &worldDst);
         SDL_SetTextureColorMod(worldTarget, 255, 255, 255);
 
+        // The HUD and touch controls share one reduced-resolution blur of the
+        // completed scene. Capture before any UI (including text) is painted.
+        if(slimGameplayHud) {
+            touchControlBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::TouchControls);
+        }
+
         // HUD: coin/timer/score
         int hudSeconds = levelCompleteActive ? levelCompleteSnapshotSeconds : (int)levelTimerSeconds;
         int mins = hudSeconds / 60;
@@ -8881,14 +8909,24 @@ int RunGameApp(int argc, char** argv) {
         const int hudLineGap = std::max(24,MeasureTextHeight(hudScale)+12);
         const int hudBottomMargin = std::max(32,MeasureTextHeight(hudScale)+16) + uiEdgeOffset;
         const int hudSlideOutX = -(int)std::lround(levelCompleteUiLerp * 520.0f);
-        DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY, hudScale, "COINS");
-        DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY, hudScale, std::to_string(levelManager.coinCount()));
-        DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY + hudLineGap, hudScale, "TIME");
-        DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY + hudLineGap, hudScale, timerText.str());
-        if (Edition::scoresEnabled) {
-            DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY + hudLineGap * 2, hudScale, "SCORE");
-            DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY + hudLineGap * 2, hudScale, std::to_string(scoreCount));
-        }
+        const int hudBottomLimit=hasTouchScreenDevice ? int(touchLeftBtn.y)-16 : screenH-uiEdgeOffset;
+        const auto slimHudLayout=SlimGameplay::hudLayout(screenW,screenH,UiScale::preferences,
+            Edition::scoresEnabled?3:2,levelCompleteUiLerp,hudBottomLimit);
+        if(slimGameplayHud) {
+            UnifiedMenu::ScopedSkin skin(ren,{},&touchControlBackdrop);
+            SlimGameplay::stats(ren,slimHudLayout,levelManager.coinCount(),timerText.str(),
+                Edition::scoresEnabled,std::to_string(scoreCount),livesSystemEnabled,livesCount);
+        } else {
+            DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY, hudScale, "COINS");
+            DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY, hudScale, std::to_string(levelManager.coinCount()));
+            DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY + hudLineGap, hudScale, "TIME");
+            DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY + hudLineGap, hudScale, timerText.str());
+            if (Edition::scoresEnabled) {
+                DrawGameText(ren, hudLeftX + hudSlideOutX, hudTopY + hudLineGap * 2, hudScale, "SCORE");
+                DrawGameText(ren, hudValueX + hudSlideOutX, hudTopY + hudLineGap * 2, hudScale, std::to_string(scoreCount));
+            }
+
+        } // Original counters
 
         if ((player.inWater || player.drownTimer > 0.0f) && !player.freeMove &&
             fastTravelActiveDir < 0 && !deathSequenceActive && !levelCompleteActive) {
@@ -8901,20 +8939,25 @@ int RunGameApp(int argc, char** argv) {
             const std::string airLabel = "AIR " + std::to_string((int)std::ceil(airSeconds)) + "s";
             const SDL_Color color = airSeconds <= 5 ? SDL_Color{255, 85, 75, 255} :
                 airSeconds <= 15 ? SDL_Color{255, 195, 75, 255} : SDL_Color{100, 220, 255, 255};
-            DrawTextColored(ren, (screenW - MeasureTextWidth(2, airLabel)) / 2, hudTopY, 2, airLabel, color);
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(ren, 12, 22, 36, 220);
-            SDL_Rect background{barX - 2, barY - 2, barWidth + 4, barHeight + 4};
-            SDL_RenderFillRect(ren, &background);
-            SDL_SetRenderDrawColor(ren, color.r, color.g, color.b, color.a);
-            SDL_Rect fill{barX, barY, (int)std::lround(barWidth * fraction), barHeight};
-            if (fill.w > 0) SDL_RenderFillRect(ren, &fill);
-            SDL_SetRenderDrawColor(ren, 210, 235, 255, 220);
-            SDL_RenderDrawRect(ren, &background);
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            if(slimGameplayHud) {
+                UnifiedMenu::ScopedSkin skin(ren,{},&touchControlBackdrop);
+                SlimGameplay::air(ren,slimHudLayout,airLabel,fraction,color);
+            } else {
+                DrawTextColored(ren, (screenW - MeasureTextWidth(2, airLabel)) / 2, hudTopY, 2, airLabel, color);
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 12, 22, 36, 220);
+                SDL_Rect background{barX - 2, barY - 2, barWidth + 4, barHeight + 4};
+                SDL_RenderFillRect(ren, &background);
+                SDL_SetRenderDrawColor(ren, color.r, color.g, color.b, color.a);
+                SDL_Rect fill{barX, barY, (int)std::lround(barWidth * fraction), barHeight};
+                if (fill.w > 0) SDL_RenderFillRect(ren, &fill);
+                SDL_SetRenderDrawColor(ren, 210, 235, 255, 220);
+                SDL_RenderDrawRect(ren, &background);
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            } // Original air gauge
         }
 
-        if (livesSystemEnabled) {
+        if (!slimGameplayHud && livesSystemEnabled) {
             // HUD: lives counter (bottom-left).
             DrawGameText(ren, hudLeftX + hudSlideOutX, screenH - hudBottomMargin, hudScale, "LIVES");
             DrawGameText(ren, hudValueX + hudSlideOutX, screenH - hudBottomMargin, hudScale, std::to_string(livesCount));
@@ -9135,8 +9178,20 @@ int RunGameApp(int argc, char** argv) {
             const std::string rfpsText = std::string("RFPS: ") + formatFpsValue(renderFpsDisplayValue);
             const int fpsScale = 2;
             const int fpsX = screenW - 10 - uiEdgeOffset - std::max(MeasureTextWidth(fpsScale, ufpsText), MeasureTextWidth(fpsScale, rfpsText));
-            DrawGameText(ren, fpsX, 10+uiEdgeOffset, fpsScale, ufpsText);
-            DrawGameText(ren, fpsX, 10+uiEdgeOffset+MeasureTextHeight(fpsScale)+4, fpsScale, rfpsText);
+            if(slimGameplayHud) {
+                UnifiedMenu::ScopedSkin skin(ren,{},&touchControlBackdrop);
+                const int edge=UiScale::safePadding(screenW,screenH,20+uiEdgeOffset);
+                const int width=std::max(1,std::min(slimHudLayout.stats.w,(screenW-2*edge)/3));
+                const int row=std::max(24,slimHudLayout.rowH/2);
+                const int y=showTouchPauseButton&&!paused ? std::max(edge,touchPauseButton.y+touchPauseButton.h+8):edge;
+                const SDL_Rect card{screenW-edge-width,y,width,2*row+8};
+                UnifiedMenu::panel(ren,card);
+                SlimGameplay::centered(ren,{card.x+4,card.y+4,card.w-8,row},ufpsText,2,slimHudLayout.scale);
+                SlimGameplay::centered(ren,{card.x+4,card.y+4+row,card.w-8,row},rfpsText,2,slimHudLayout.scale);
+            } else {
+                DrawGameText(ren, fpsX, 10+uiEdgeOffset, fpsScale, ufpsText);
+                DrawGameText(ren, fpsX, 10+uiEdgeOffset+MeasureTextHeight(fpsScale)+4, fpsScale, rfpsText);
+            }
         }
         if (demoState.enabled) {
             DrawGameText(ren, 12, 10, 2, "DEMO");
@@ -9290,15 +9345,23 @@ int RunGameApp(int argc, char** argv) {
         }
 
         // One lightweight snapshot of the scene before drawing any touch buttons.
-        if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
-            touchControlBackdrop.capture(ren, gameTarget, ModalBackdrop::Profile::TouchControls);
-        else touchControlBackdrop.reset();
+        if(!slimGameplayHud) {
+            if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
+                touchControlBackdrop.capture(ren, gameTarget, ModalBackdrop::Profile::TouchControls);
+            else touchControlBackdrop.reset();
+        }
+        if(slimGameplayHud && !unifiedPauseAtlas && (hasTouchScreenDevice || showTouchPauseButton))
+            unifiedPauseAtlas.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
+        const auto hudButtonArt=UnifiedMenu::artwork(unifiedPauseAtlas.get(),unifiedPauseFrames);
 
         if (!paused) {
             const bool showMobileUi = hasTouchScreenDevice;
             if (showMobileUi) {
                 auto drawTouchBtn = [&](const SDL_FRect& r, bool active) {
-                    TouchControlStyle::draw(ren, r, &touchControlBackdrop, active);
+                    if(slimGameplayHud) {
+                        UnifiedMenu::ScopedSkin skin(ren,hudButtonArt,&touchControlBackdrop);
+                        UnifiedMenu::button(ren,r,active);
+                    } else TouchControlStyle::draw(ren, r, &touchControlBackdrop, active);
                 };
                 drawTouchBtn(touchLeftBtn, touchLeft);
                 drawTouchBtn(touchRightBtn, touchRight);
@@ -9307,6 +9370,11 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetRenderDrawColor(ren, 240, 240, 240, 220);
                 int touchLabelScale = std::clamp((int)std::lround(uiSize / 44.0f), 2, 4);
                 auto drawBtnLabel = [&](const SDL_FRect& btn, const std::string& text) {
+                    if(slimGameplayHud) {
+                        const SDL_Rect box{int(btn.x)+6,int(btn.y)+6,std::max(1,int(btn.w)-12),std::max(1,int(btn.h)-12)};
+                        SlimGameplay::centered(ren,box,text,touchLabelScale,1.f);
+                        return;
+                    }
                     int tw = MeasureTextWidth(touchLabelScale, text);
                     int tx = (int)std::lround(btn.x + (btn.w - tw) * 0.5f);
                     int ty = (int)std::lround(btn.y + (btn.h * 0.5f) - (10.0f * touchLabelScale));
@@ -9445,7 +9513,7 @@ int RunGameApp(int argc, char** argv) {
 
         if (showTouchPauseButton && !paused && !deathSequenceActive && !levelCompleteActive)
             TouchPauseButton::draw(ren, touchPauseButton, pauseMenuScript.control("pause").label,
-                pauseAudioSliders.pauseIcon(), &touchControlBackdrop);
+                pauseAudioSliders.pauseIcon(), &touchControlBackdrop, slimGameplayHud, hudButtonArt);
 
         if (hasTouchScreenDevice && !paused && debugToolsEnabled()) {
             TouchControlStyle::draw(ren, touchCameraBtn, &touchControlBackdrop, debugFreeCamera.active);

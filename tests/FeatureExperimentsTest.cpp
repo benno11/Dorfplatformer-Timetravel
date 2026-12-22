@@ -65,10 +65,10 @@ int main() {
 
     const auto root=std::filesystem::temp_directory_path()/("feature-experiments-test-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
-    require(cachedConfig(root)==Configuration{{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3}});
+    require(cachedConfig(root)==Configuration{{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}});
     require(writeFile(root/"main-menu-ab-bucket.txt","451\n"));
     require(writeFile(root/"main-menu-ab-percentage.txt","15\n"));
-    require(cachedConfig(root)==Configuration{{mainMenu,15},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3}});
+    require(cachedConfig(root)==Configuration{{mainMenu,15},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}});
     require(loadOrCreateBucket(root,mainMenu)==451);
     require(readNumber(bucketPath(root,mainMenu),9999)==451);
     require(writeFile(bucketPath(root,2),"1500\n"));
@@ -143,7 +143,28 @@ int main() {
     require(!invalidGeneration.enabled(37));
     require(reroll(root) && currentGeneration(root) && validGeneration(*currentGeneration(root)));
     require(!reroll({}));
-    require(isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && isRegistered(unifiedMenus) && !isRegistered(17));
+    require(isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && isRegistered(unifiedMenus) && isRegistered(slimLevelIntro) && isRegistered(slimGameplayHud) && !isRegistered(17));
+    const auto hudRoot=root/"intro-and-hud";
+    for(int introBucket:{499,500}) for(int hudBucket:{499,500}) {
+        require(writeFile(bucketPath(hudRoot,slimLevelIntro),std::to_string(introBucket)));
+        require(writeFile(bucketPath(hudRoot,slimGameplayHud),std::to_string(hudBucket)));
+        Session cohort(hudRoot);
+        require(cohort.percentage(slimLevelIntro)==5 && cohort.percentage(slimGameplayHud)==5);
+        require(cohort.enabled(slimLevelIntro)==(introBucket==499));
+        require(cohort.enabled(slimGameplayHud)==(hudBucket==499));
+    }
+    require(cacheConfig(hudRoot,serializeConfig({{slimLevelIntro,100},{slimGameplayHud,0}})));
+    Session serverChoice(hudRoot);
+    require(serverChoice.enabled(slimLevelIntro) && !serverChoice.enabled(slimGameplayHud));
+    Preferences hudOverrides;
+    hudOverrides.overrides={{slimLevelIntro,Override::ForceOff},{slimGameplayHud,Override::ForceOn}};
+    require(savePreferences(hudRoot,hudOverrides));
+    Session forcedHud(hudRoot);
+    require(!forcedHud.enabled(slimLevelIntro) && forcedHud.enabled(slimGameplayHud));
+    hudOverrides.disabled=true;
+    require(savePreferences(hudRoot,hudOverrides));
+    Session disabledHud(hudRoot);
+    require(!disabledHud.enabled(slimLevelIntro) && !disabledHud.enabled(slimGameplayHud));
     // The preview reserves the next launch's actual random bucket; listing
     // it repeatedly does not reroll. Unknown server IDs are only informational.
     const auto listRoot=root/"list-preview";
@@ -151,21 +172,22 @@ int main() {
     require(writeFile(bucketPath(listRoot,1),"499\n"));
     Session listCurrent(listRoot);
     auto rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==6 && rows[0].id==mainMenu && rows[0].available &&
+    require(rows.size()==8 && rows[0].id==mainMenu && rows[0].available &&
         rows[0].name=="New main menu" && rows[0].currentEnabled && rows[0].nextEnabled);
     require(rows[4].id==unifiedMenus && rows[4].available && !rows[4].currentEnabled);
-    require(rows[5].id==17 && !rows[5].available && !rows[5].currentEnabled &&
-        !rows[5].nextEnabled && rows[5].nextPercentage==100);
+    require(rows[5].id==slimLevelIntro && rows[5].available && rows[6].id==slimGameplayHud && rows[6].available);
+    require(rows[7].id==17 && !rows[7].available && !rows[7].currentEnabled &&
+        !rows[7].nextEnabled && rows[7].nextPercentage==100);
     require(!std::filesystem::exists(bucketPath(listRoot,17)));
     require(reroll(listRoot));
     const auto listGeneration=currentGeneration(listRoot);
     require(listGeneration && validGeneration(*listGeneration));
     require(cacheConfig(listRoot,serializeConfig({{1,5},{18,20}})));
     rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==7 && rows[0].currentEnabled && rows[0].nextPercentage==5);
-    require(rows[5].id==17 && rows[5].currentPercentage==100 && rows[5].nextPercentage==0 &&
-        !rows[5].available);
-    require(rows[6].id==18 && !rows[6].available && rows[6].nextPercentage==20);
+    require(rows.size()==9 && rows[0].currentEnabled && rows[0].nextPercentage==5);
+    require(rows[7].id==17 && rows[7].currentPercentage==100 && rows[7].nextPercentage==0 &&
+        !rows[7].available);
+    require(rows[8].id==18 && !rows[8].available && rows[8].nextPercentage==20);
     const auto previewBucket=readNumber(bucketPath(listRoot,1,*listGeneration),9999);
     require(previewBucket && rows[0].nextEnabled==selected(*previewBucket,5));
     const auto repeat=collectStatus(listCurrent,listRoot);
