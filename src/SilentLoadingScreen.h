@@ -29,18 +29,23 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
     SDL_SetRenderViewport(renderer, nullptr); SDL_SetRenderClipRect(renderer, nullptr); SDL_SetRenderScale(renderer, 1, 1);
     int width=0, height=0; SDL_GetCurrentRenderOutputSize(renderer, &width, &height);
     SDL_SetRenderDrawColor(renderer, 20, 26, 34, 255); SDL_RenderClear(renderer);
+    ModalBackdrop loadingBlur;
+    if(UnifiedMenu::enabled() && target && loadingBlur.capture(renderer,target,ModalBackdrop::Profile::SlimButtons))
+        loadingBlur.draw(renderer);
+    UnifiedMenu::ScopedSkin loadingSkin(renderer,{},&loadingBlur);
     const auto prefs=UiScale::preferences;
     const int edge=UiScale::safePadding(width,height,prefs.edge);
     const int pad=prefs.menu;
-    const float unit=UiScale::fitScale(width,height,std::max(.5f,std::min(width/640.f,height/360.f))*UiScale::multiplier(prefs.percent),
-        420.f+2*pad,142.f+2*pad,edge+8);
+    const float base=std::max(.5f,std::min(width/640.f,height/360.f));
+    const auto fixed=UiScale::fixedWindow(width,height,420,142,base,base*UiScale::multiplier(prefs.percent),edge+8,pad);
+    const float unit=fixed.contentScale;
     ScopedTextScale loadingText(unit);
     if(!slim && !UnifiedMenu::enabled()) {
         DrawGameText(renderer, (width - MeasureTextWidth(2,label))/2, height/2-MeasureTextHeight(2)/2, 2, label);
     } else if(width>0 && height>0) {
-        const float w=(420.f+2*pad)*unit;
-        const float h=(142.f+2*pad)*unit;
-        const SDL_FRect panel{(width-w)/2,(height-h)/2,w,h};
+        const auto panel=UnifiedMenu::rect(fixed.frame);
+        const auto content=UnifiedMenu::rect(fixed.content);
+        const float w=content.w;
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
         if(UnifiedMenu::enabled()) UnifiedMenu::panel(renderer,panel);
         else {
@@ -53,15 +58,15 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
         SDL_RenderRect(renderer,&panel);
         }
         auto centered=[&](const std::string& text,int scale,float y) {
-            while(scale>1 && MeasureTextWidth(scale,text)>w-(16+2*pad)*unit) --scale;
+            while(scale>1 && MeasureTextWidth(scale,text)>w-16*unit) --scale;
             DrawGameText(renderer,(width-MeasureTextWidth(scale,text))/2,int(y),scale,text);
         };
-        centered(heading,3,panel.y+(14+pad)*unit);
+        centered(heading,3,content.y+14*unit);
         if(UnifiedMenu::enabled() && MeasureTextWidth(3,heading)+56*unit<w) {
-            UnifiedMenu::icon(renderer,UnifiedMenu::Icon::Clock,SDL_FRect{panel.x+12*unit,panel.y+12*unit,22*unit,22*unit});
+            UnifiedMenu::icon(renderer,UnifiedMenu::Icon::Clock,SDL_FRect{content.x+12*unit,content.y+12*unit,22*unit,22*unit});
         }
-        centered(label,2,panel.y+(48+pad)*unit);
-        const SDL_FRect track{panel.x+w*.10f,panel.y+(106+pad)*unit,w*.80f,std::max(2.0f,5*unit)};
+        centered(label,2,content.y+48*unit);
+        const SDL_FRect track{content.x+w*.10f,content.y+106*unit,w*.80f,std::max(2.0f,5*unit)};
         SDL_SetRenderDrawColor(renderer, 15, 23, 33, 255);
         if(UnifiedMenu::enabled()) UnifiedMenu::sliderTrack(renderer,track,0.f);
         else SDL_RenderFillRect(renderer,&track);
@@ -69,14 +74,14 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
         if(std::isfinite(progress) && progress>=0) {
             fill.w*=std::clamp(progress,0.0f,1.0f);
             centered(std::to_string(int(std::clamp(progress,0.0f,1.0f)*100))+"%",
-                     1,panel.y+(82+pad)*unit);
+                     1,content.y+82*unit);
         } else {
             fill.w*=0.25f;
             const float phase=float(SDL_GetTicks()%1600)/1600.0f;
             fill.x+=(track.w-fill.w)*(phase<.5f?phase*2:(1-phase)*2);
         }
         SDL_SetRenderDrawColor(renderer, 165, 211, 245, 255);
-        if(UnifiedMenu::enabled()) UnifiedMenu::rounded(renderer,fill,fill.h*.5f,UnifiedMenu::accent);
+        if(UnifiedMenu::enabled()) UnifiedMenu::rounded(renderer,fill,0,UnifiedMenu::accent);
         else if(fill.w>0) SDL_RenderFillRect(renderer,&fill);
     }
     SDL_RenderPresent(renderer);

@@ -120,18 +120,33 @@ public:
         valid_=success&&restored;
         return valid_;
     }
+    // For standalone dialogs whose caller is already presenting to the
+    // window, capture once on entry; never read back each UI frame.
+    bool captureCurrent(SDL_Renderer* renderer,Profile profile=Profile::Modal) {
+        if(auto* source=SDL_GetRenderTarget(renderer))return capture(renderer,source,profile);
+        auto* surface=SDL_RenderReadPixels(renderer,nullptr);
+        if(!surface)return false;
+        auto* texture=SDL_CreateTextureFromSurface(renderer,surface);
+        SDL_DestroySurface(surface);
+        if(!texture)return false;
+        const bool ok=capture(renderer,texture,profile);
+        SDL_DestroyTexture(texture);
+        return ok;
+    }
     SDL_Texture* texture() const { return valid_ ? blurred_ : nullptr; }
     int sourceWidth() const { return w_; }
     int sourceHeight() const { return h_; }
     // Sample a rectangular area of the captured scene in menu layout coordinates.
     // The target has a full viewport, and its layout scale can differ from the
     // scene's physical pixel dimensions.
-    bool drawRegion(SDL_Renderer* renderer, const SDL_FRect& bounds, Uint8 opacity=255) {
+    bool drawRegion(SDL_Renderer* renderer, const SDL_FRect& bounds, Uint8 opacity=255, bool fitOutput=false) const {
         if (!valid_ || !blurred_ || !renderer || !opacity || bounds.w<=0 || bounds.h<=0) return false;
         float sx=1, sy=1, bw=0, bh=0;
         if (!SDL_GetRenderScale(renderer,&sx,&sy) || sx<=0 || sy<=0 ||
             !SDL_GetTextureSize(blurred_,&bw,&bh)) return false;
-        const float canvasW=w_/sx, canvasH=h_/sy;
+        int outputW=w_,outputH=h_;
+        if(fitOutput && !SDL_GetCurrentRenderOutputSize(renderer,&outputW,&outputH))return false;
+        const float canvasW=outputW/sx,canvasH=outputH/sy;
         const float x=std::clamp(bounds.x,0.f,canvasW), y=std::clamp(bounds.y,0.f,canvasH);
         const float right=std::clamp(bounds.x+bounds.w,0.f,canvasW);
         const float bottom=std::clamp(bounds.y+bounds.h,0.f,canvasH);

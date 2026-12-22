@@ -52,6 +52,34 @@ int main() {
                         "Responsive menu controls must fit horizontally");
             }
         }
+        // The fixed physical frame does not move or resize when contents scale.
+        for(auto size:{SDL_Point{375,667},SDL_Point{640,360},SDL_Point{1920,1080}})
+            for(int padding:{0,32,96}) {
+                const auto ref=build(size.x,size.y,1,Align::Center,Align::Center,{},0,0,500,320,false,padding,padding);
+                for(float scale:{.5f,1.05f,2.f,4.f}) {
+                    const auto l=build(size.x,size.y,scale,Align::Center,Align::Center,{},0,0,500,320,false,padding,padding);
+                    require(l.window.x==ref.window.x && l.window.y==ref.window.y && l.window.w==ref.window.w && l.window.h==ref.window.h,
+                        "Physical window changed with content scale");
+                    const auto fixed=UiScale::fixedWindow(size.x,size.y,500,320,1.f,scale,padding,padding);
+                    const auto baseline=UiScale::fixedWindow(size.x,size.y,500,320,1.f,1.f,padding,padding);
+                    require(fixed.frame.x==baseline.frame.x && fixed.frame.y==baseline.frame.y && fixed.frame.w==baseline.frame.w && fixed.frame.h==baseline.frame.h,
+                        "Standalone modal frame changed with UI scale");
+                }
+            }
+        std::vector<Item> settingsRows;
+        for(int i=0;i<12;++i)settingsRows.push_back({220,54,Align::Start,Align::Center,false});
+        for(int i=0;i<20;++i)settingsRows.push_back({300,54});
+        const auto sidebar=build(960,540,2,Align::Center,Align::Center,settingsRows,8,8,0,0,false,12,16,true);
+        require(sidebar.columnLimits[0]>0 && sidebar.columnLimits[1]>0,"Sidebar and content must scroll independently");
+        require(sidebar.columns[0].x+sidebar.columns[0].w<=sidebar.columns[1].x,"Sidebar overlaps content");
+        const auto leftScroll=reveal(sidebar,11,ScrollPositions{});
+        require(leftScroll[0]>0 && leftScroll[1]==0,"Sidebar navigation moved main content");
+        const auto mainScroll=reveal(sidebar,settingsRows.size()-1,leftScroll);
+        require(mainScroll[0]==leftScroll[0] && mainScroll[1]>0,"Main navigation moved sidebar");
+        const auto lastSidebar=itemRect(sidebar,11,mainScroll);
+        require(hit(sidebar,11,lastSidebar.x+1,lastSidebar.y+1,mainScroll),"Last sidebar row is unreachable");
+        require(scrollColumnAt(sidebar,sidebar.tracks[0].x,sidebar.tracks[0].y)==0,"Sidebar scrollbar cannot be selected");
+        require(scrollColumnAt(sidebar,sidebar.tracks[1].x,sidebar.tracks[1].y)==1,"Main scrollbar cannot be selected");
         const std::vector<Item> anchors{
             {200, 24, Align::Start, Align::Start},
             {300, 54, Align::Center, Align::Center},

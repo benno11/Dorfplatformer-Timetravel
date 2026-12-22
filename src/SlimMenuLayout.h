@@ -41,20 +41,23 @@ struct Item {
     int footerRow = 0; // 1..3: fixed footer; 4: full-width top tab strip
 };
 
+using ScrollPositions = std::array<float,3>;
+
 struct Layout {
     float scale = 1.0f;
-    SDL_Rect panel{}, body{};
-    std::array<SDL_Rect, 3> columns{};
+    SDL_Rect panel{}, body{}, window{}; // window is in physical canvas coordinates.
+    std::array<SDL_Rect, 3> columns{}, tracks{};
+    std::array<int,3> columnLimits{}, columnContentHeights{};
     std::vector<SDL_Rect> items;
     std::vector<bool> fixed;
-    std::vector<int> scrollLimits;
+    std::vector<int> scrollLimits, itemColumns;
     std::vector<SDL_Rect> clips;
     int contentHeight = 0;
     int maxScroll = 0;
 };
 
 inline Layout build(int screenW, int screenH, float scale, Align horizontal, Align vertical,
-                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0, bool twoColumns = false, int edgePadding = 0, int menuPadding = 0) {
+                    const std::vector<Item>& items, int cutTop = 0, int cutBottom = 0, int panelWidth = 0, int panelHeight = 0, bool twoColumns = false, int edgePadding = 0, int menuPadding = 0, bool independentSides = false) {
     Layout result;
     result.scale = std::isfinite(scale) ? std::clamp(scale, 0.25f, 4.0f) : 1.0f;
     const int edge = std::clamp(edgePadding,0,std::max(0,std::min(screenW,screenH)/5));
@@ -65,16 +68,17 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     const int availableH = std::max(1, panelHeight>0?std::min(safeH,panelHeight):safeH);
     // A scrollable body and header must remain usable at the largest preference.
     menuPadding=std::max(0,menuPadding);
-    result.scale=std::max(.01f,std::min({result.scale,availableW/(280.f+2*menuPadding),
+    result.scale=std::max(.01f,std::min({result.scale,availableW/((independentSides?520.f:280.f)+2*menuPadding),
         availableH/(250.f+2*menuPadding)}));
     const float s=result.scale;
-    const int physicalW = std::max(1, (int)std::lround(availableW * std::min(s, 1.0f)));
-    const int physicalH = std::max(1, (int)std::lround(availableH * std::min(s, 1.0f)));
+    const int physicalW=availableW, physicalH=availableH;
+    // The window occupies the same physical rectangle at every UI scale.
+    result.window={marginX+offset(safeW-physicalW,horizontal),marginY+offset(safeH-physicalH,vertical),physicalW,physicalH};
     result.panel = {
-        (int)std::lround((marginX + offset(safeW - physicalW, horizontal)) / s),
-        (int)std::lround((marginY + offset(safeH - physicalH, vertical)) / s),
-        std::max(1, (int)std::lround(physicalW / s)),
-        std::max(1, (int)std::lround(physicalH / s))
+        (int)std::ceil(result.window.x/s),
+        (int)std::ceil(result.window.y/s),
+        std::max(1, (int)std::floor((result.window.x+physicalW)/s)-(int)std::ceil(result.window.x/s)),
+        std::max(1, (int)std::floor((result.window.y+physicalH)/s)-(int)std::ceil(result.window.y/s))
     };
     const int leftPad = std::min(20+menuPadding, (result.panel.w - 1) / 2);
     const int rightPad = std::min(32+menuPadding, result.panel.w - leftPad - 1);
@@ -86,8 +90,8 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     const SDL_Rect originalBody = result.body;
     std::array<int,4> footerCounts{}, footerUsed{};
     for (const auto& item : items) if (item.footerRow >= 1 && item.footerRow <= 4) ++footerCounts[item.footerRow-1];
-    const bool footer = originalBody.h>=7 && std::any_of(footerCounts.begin(), footerCounts.begin()+3, [](int count){return count>0;});
-    const bool tabs = originalBody.h>=80 && footerCounts[3]>0;
+    const bool footer = originalBody.h>=7 && originalBody.h*s>=100.f && std::any_of(footerCounts.begin(), footerCounts.begin()+3, [](int count){return count>0;});
+    const bool tabs = originalBody.h>=80 && originalBody.h*s>=60.f && footerCounts[3]>0;
     const auto fixedStrip=[&](const Item& item){return item.footerRow==4?tabs:footer;};
     const int footerGap = std::min(8,std::max(0,(originalBody.h-4)/8));
     const int footerHeight = footer ? std::min(54,std::max(1,(originalBody.h*45/100-3*footerGap)/3)) : 0;
@@ -100,12 +104,12 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     // space in another column. A center-only menu retains its full width.
     std::array<int, 9> dockHeights{}, dockWidths{}, dockCounts{};
     auto anchor = [](const Item& item) { return (int)item.vertical * 3 + (int)item.horizontal; };
-    bool hasSideZones = false;
+    const bool hasSideZones=std::any_of(items.begin(),items.end(),[&](const Item& i){return !i.footerRow && i.horizontal!=Align::Center && (i.docked||independentSides);});
     for (const auto& item : items) if (item.docked && !item.footerRow) {
         const int group = anchor(item);
         dockHeights[group] += std::max(1, item.height) + (dockCounts[group]++ ? gap : 0);
         dockWidths[group] = std::max(dockWidths[group], std::max(1, item.width));
-        hasSideZones |= item.horizontal != Align::Center;
+
     }
     std::array<SDL_Rect, 3> zones;
     for (int column = 0; column < 3; ++column) {
@@ -139,7 +143,8 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
     }
     result.body = result.columns[(int)Align::Center];
     std::array<std::array<int, 3>, 3> heights{}, counts{}, y{};
-    std::array<int, 3> contentHeights{}, scrollLimits{};
+    auto& contentHeights=result.columnContentHeights;
+    auto& scrollLimits=result.columnLimits;
     for (const auto& item : items) if ((!item.docked && !item.footerRow) || (!fixedStrip(item) && item.footerRow)) {
         const int column = (int)item.horizontal, group = (int)item.vertical;
         heights[column][group] += std::max(1, item.height) + (counts[column][group]++ ? gap : 0);
@@ -159,12 +164,22 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
         y[column] = {0, std::clamp((contentHeights[column] - heights[column][1]) / 2,
             centerMin, std::max(centerMin, centerMax)), contentHeights[column] - heights[column][2]};
     }
-    result.contentHeight = result.body.h + result.maxScroll;
+    // Reserve a small gutter only in columns that overflow. Controls are
+    // clipped to the remaining area, so a scrollbar never steals their clicks.
+    for(int col=0;col<3;++col) if(scrollLimits[col]>0) {
+        auto& view=result.columns[col];
+        const int gutter=std::min(10,std::max(0,view.w-1));
+        result.tracks[col]={view.x+view.w-gutter,view.y,gutter,view.h};
+        view.w-=gutter;
+    }
+    result.body=result.columns[(int)Align::Center];
+    result.contentHeight = result.body.h + result.columnLimits[(int)Align::Center];
     std::array<int, 9> used{};
     for (const auto& item : items) {
         const int column = (int)item.horizontal;
         const bool fixed = item.footerRow ? fixedStrip(item) : item.docked;
         result.fixed.push_back(fixed);
+        result.itemColumns.push_back(column);
         result.scrollLimits.push_back(fixed ? 0 : scrollLimits[column]);
         if (fixed && item.footerRow >= 1 && item.footerRow <= 4) {
             const int row = item.footerRow-1, n = footerCounts[row], k = footerUsed[row]++;
@@ -212,6 +227,8 @@ inline Layout build(int screenW, int screenH, float scale, Align horizontal, Ali
 
 inline Layout translated(Layout layout,int dy) {
     layout.panel.y+=dy;layout.body.y+=dy;
+    layout.window.y+=int(std::lround(dy*layout.scale));
+    for(auto& track:layout.tracks)track.y+=dy;
     for(auto& column:layout.columns)column.y+=dy;
     for(auto& item:layout.items)item.y+=dy;
     for(auto& clip:layout.clips)clip.y+=dy;
@@ -251,4 +268,36 @@ inline float reveal(const Layout& layout, size_t item, float scroll) {
     return next == effective ? std::clamp(scroll, 0.0f, (float)layout.maxScroll) :
         std::clamp(next, 0.0f, (float)layout.scrollLimits[item]);
 }
+inline ScrollPositions clamped(const Layout& l, ScrollPositions scroll) {
+    for(int i=0;i<3;++i)scroll[i]=std::clamp(scroll[i],0.f,float(l.columnLimits[i]));
+    return scroll;
+}
+inline SDL_Rect itemRect(const Layout& l,size_t item,const ScrollPositions& scroll) {
+    return itemRect(l,item,scroll[l.itemColumns[item]]);
+}
+inline bool hit(const Layout& l,size_t item,float x,float y,const ScrollPositions& scroll) {
+    return item<l.items.size() && hit(l,item,x,y,scroll[l.itemColumns[item]]);
+}
+inline ScrollPositions reveal(const Layout& l,size_t item,ScrollPositions scroll) {
+    scroll=clamped(l,scroll);
+    if(item<l.items.size()&&!l.fixed[item]) {
+        const int col=l.itemColumns[item];
+        scroll[col]=reveal(l,item,scroll[col]);
+    }
+    return clamped(l,scroll);
+}
+inline int scrollColumnAt(const Layout& l,float x,float y) {
+    // Side columns take precedence over a full-width shared center zone.
+    for(int c:{0,2,1}) if(l.columnLimits[c]>0 &&
+        (contains(l.columns[c],x,y)||contains(l.tracks[c],x,y)))return c;
+    return -1;
+}
+inline SDL_Rect scrollThumb(const Layout& l,int col,float scroll) {
+    auto thumb=l.tracks[col];
+    if(thumb.h<=0||thumb.w<=0)return thumb;
+    thumb.h=std::min(thumb.h,std::max(12,thumb.h*l.columns[col].h/std::max(1,l.columnContentHeights[col])));
+    thumb.y+=int(std::lround((l.tracks[col].h-thumb.h)*std::clamp(scroll,0.f,float(l.columnLimits[col]))/std::max(1,l.columnLimits[col])));
+    return thumb;
+}
+
 }

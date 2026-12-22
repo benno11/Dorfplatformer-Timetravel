@@ -328,6 +328,8 @@ std::string buildNamedLocalLevelPath(const std::string& name) {
 }
 
 NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
+    ModalBackdrop promptBlur;
+    if(UnifiedMenu::enabled())promptBlur.captureCurrent(ren);
     EditorCanvas canvas(ren);
     ScopedTextScale logicalText(1.f);
     const int menuPad=UiScale::preferences.menu;
@@ -339,7 +341,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
     if(UnifiedMenu::enabled()) {
         newButtonTexture.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
         if(newButtonTexture) SDL_SetTextureScaleMode(newButtonTexture.get(),SDL_SCALEMODE_NEAREST);
-        newButtonArt=UnifiedMenu::artwork(newButtonTexture.get(),loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"),"button_genreaic");
+        newButtonArt=UnifiedMenu::artwork(newButtonTexture.get(),loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"));
     }
     bool running = true;
     int selectedRow = 0; // 0 name, 1 width, 2 height, 3 create, 4 cancel
@@ -431,8 +433,9 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
     while (running) {
         int winW = 0, winH = 0;
         getWindowSizeInPixelsCompat(win, winW, winH);
-        const float scale=UiScale::fitScale(winW,winH,UiScale::multiplier(UiScale::preferences.percent),
-            menuScript.number("panel_width")+2*menuPad,menuScript.number("panel_height")+2*menuPad,UiScale::preferences.edge+12);
+        const auto fixed=UiScale::fixedWindow(winW,winH,int(menuScript.number("panel_width")),int(menuScript.number("panel_height")),
+            1.f,UiScale::multiplier(UiScale::preferences.percent),UiScale::preferences.edge+12,menuPad);
+        const float scale=fixed.contentScale;
         SDL_SetRenderScale(ren,scale,scale);
         winW=std::max(1,int(winW/scale));winH=std::max(1,int(winH/scale));
         SDL_Rect panel{winW / 2 - (int)menuScript.number("panel_width") / 2, winH / 2 - (int)menuScript.number("panel_height") / 2, (int)menuScript.number("panel_width"), (int)menuScript.number("panel_height")};
@@ -543,8 +546,9 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         SDL_SetRenderScale(ren,1,1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        SDL_SetRenderScale(ren,scale,scale);
-        const SDL_Rect outer=UiScale::paddedPanel(panel,menuPad);
+        if(UnifiedMenu::enabled())promptBlur.draw(ren);
+        UnifiedMenu::ScopedSkin promptSkin(ren,newButtonArt,&promptBlur);
+        const auto outer=fixed.frame;
         if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,outer);
         else {
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
@@ -552,6 +556,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
         SDL_RenderDrawRect(ren, &outer);
         }
+        SDL_SetRenderScale(ren,scale,scale);
         DrawGameText(ren, panel.x + 20, panel.y + 20, 3, menuScript.title);
 
         auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& text) {
@@ -625,10 +630,11 @@ public:
         if (texture) SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     }
     ~EditorSkin() { if (texture) SDL_DestroyTexture(texture); }
+    UnifiedMenu::ButtonArtwork buttonArt() const { return UnifiedMenu::artwork(texture,frames); }
     void draw(SDL_Renderer* ren, const SDL_Rect& rect, bool active = false, bool panel = false) {
         if (UnifiedMenu::enabled()) {
             if (panel) UnifiedMenu::panel(ren,rect);
-            else UnifiedMenu::button(ren,rect,active,false,255,false,UnifiedMenu::artwork(texture,frames,"button_genreaic"));
+            else UnifiedMenu::button(ren,rect,active,false,255,false,UnifiedMenu::artwork(texture,frames));
             return;
         }
         auto frame = frames.find(panel ? "window" : "button_genreaic");
@@ -649,6 +655,8 @@ public:
 };
 
 bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
+    ModalBackdrop configBlur;
+    if(UnifiedMenu::enabled())configBlur.captureCurrent(ren);
     ScopedTextScale logicalText(1.f);
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorconfig.menu"));
 
@@ -668,8 +676,8 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
     SDL_SetRenderScale(ren, 1.0f, 1.0f);
     const SDL_Rect baseRows[] = {{80, 92, 480, 52}, {80, 154, 480, 52}, {80, 216, 480, 52},
         {80, 278, 480, 52}, {80, 386, 232, 50}, {328, 386, 232, 50}};
-    const float scale=UiScale::fitScale(640,480,UiScale::multiplier(UiScale::preferences.percent),
-        544+2*UiScale::preferences.menu,448+2*UiScale::preferences.menu,UiScale::preferences.edge);
+    const auto fixed=UiScale::fixedWindow(640,480,544,448,1.f,UiScale::multiplier(UiScale::preferences.percent),UiScale::preferences.edge,UiScale::preferences.menu);
+    const float scale=fixed.contentScale;
     auto transform=[&](SDL_Rect r) {return SDL_Rect{int(320+(r.x-320)*scale),int(240+(r.y-240)*scale),std::max(1,int(r.w*scale)),std::max(1,int(r.h*scale))};};
     SDL_Rect rows[6]; for(int n=0;n<6;++n) rows[n]=transform(baseRows[n]);
     ScopedTextScale configText(scale);
@@ -731,7 +739,9 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
         }
         SDL_SetRenderDrawColor(ren, 20, 29, 42, 255);
         SDL_RenderClear(ren);
-        skin.draw(ren, transform(UiScale::paddedPanel(SDL_Rect{48,8,544,448},UiScale::preferences.menu)), false, true);
+        if(UnifiedMenu::enabled())configBlur.draw(ren);
+        UnifiedMenu::ScopedSkin configSkin(ren,skin.buttonArt(),&configBlur);
+        skin.draw(ren,fixed.frame,false,true);
         DrawGameText(ren, 320 - MeasureTextWidth(3, menuScript.title) / 2, transform({0,24,1,1}).y, 3, menuScript.title);
         const int values[] = {draft.world, draft.area, draft.time};
         const char* names[] = {menuScript.text("world").c_str(), menuScript.text("area").c_str(), menuScript.text("time").c_str()};
@@ -830,7 +840,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     const Uint64 inputBlockUntilTicks = SDL_GetTicks() + 1000;
     bool paused = false;
     ModalBackdrop editorPauseBlur;
-    ModalBackdrop editorTouchBlur;
+    ModalBackdrop editorTouchBlur,editorControlBlur;
+    Uint64 lastEditorControlBlur=0;
     const bool showTouchPauseButton = TouchPauseButton::enabled(androidPauseButtonEnabled);
     SDL_Texture* editorPauseScene = nullptr;
     int pauseSceneW=0,pauseSceneH=0;
@@ -1118,7 +1129,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         ScopedTextScale editorText(toolbarScale);
         // Keep the canvas useful on phone-sized windows while allowing larger,
         // finger-friendly controls when more room is available.
-        const int sideW = std::min(std::max(1,(winW-2*margin-2*panelPad)/2),u(std::clamp(winW / 3, 188, 280)));
+        const int sideW = std::min(std::max(1,(winW-2*margin-2*panelPad)/2),std::clamp(winW / 3,188,280));
         const int gridX = margin;
         const int gridY = margin;
         const int panelX = std::max(gridX + 16, winW - margin - panelPad - sideW);
@@ -1170,19 +1181,21 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         const int maxPaletteScroll = std::max(0, paletteCountNow - paletteViewRows);
         activePaletteScroll = std::clamp(activePaletteScroll, 0, maxPaletteScroll);
         SDL_Rect paletteViewport{panelX, paletteStartY, sideW, paletteViewRows * paletteRowH};
-        const int pauseW = std::min(u(380), std::max(1,winW - (margin+panelPad)*2));
-        const int pauseH = std::min(u(310), std::max(1,winH - (margin+panelPad)*2));
+        const auto fixedPause=UiScale::fixedWindow(winW,winH,380,310,1.f,toolbarScale,margin,panelPad);
+        const auto pauseU=[&](int size){return std::max(1,int(std::lround(size*fixedPause.contentScale)));};
+        const int pauseW=fixedPause.content.w;
+        const int pauseH=fixedPause.content.h;
         SDL_Rect pausePanel{(winW - pauseW) / 2, (winH - pauseH) / 2, pauseW, pauseH};
-        const int pauseButtonW = std::max(1,pauseW - u(32));
-        const int pauseButtonH = std::max(1,std::min(u(44),(pauseH-u(116))/4));
+        const int pauseButtonW = std::max(1,pauseW - pauseU(32));
+        const int pauseButtonH = std::max(1,std::min(pauseU(44),(pauseH-pauseU(116))/4));
         SDL_Rect pauseBtns[4];
-        for (int i = 0; i < 4; ++i) pauseBtns[i] = {pausePanel.x + u(16), pausePanel.y + u(76) + i * (pauseButtonH + u(8)), pauseButtonW, pauseButtonH};
+        for (int i = 0; i < 4; ++i) pauseBtns[i] = {pausePanel.x + pauseU(16),pausePanel.y+pauseU(76)+i*(pauseButtonH+pauseU(8)), pauseButtonW, pauseButtonH};
 
         SDL_Event e;
         while (running && IosAppSleep::pollEvent(&e)) {
             if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) {
                 generatedTerrain.reset();generatedTerrain.regenerate(ren,initialPath);
-                editorPauseBlur.reset();editorTouchBlur.reset();
+                editorPauseBlur.reset();editorTouchBlur.reset();editorControlBlur.reset();
                 if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
                 editorPauseScene = nullptr;
             }
@@ -1632,7 +1645,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
 
         // Render into a temporary texture when the pause panel or touch pause
         // control needs a backdrop. Other editor sessions draw to the window.
-        if ((paused || showTouchPauseButton) && winW>0 && winH>0) {
+        if ((paused || showTouchPauseButton || UnifiedMenu::enabled()) && winW>0 && winH>0) {
             if (!editorPauseScene || pauseSceneW!=winW || pauseSceneH!=winH) {
                 if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
                 editorPauseScene=SDL_CreateTexture(ren,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,winW,winH);
@@ -1642,7 +1655,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             if (editorPauseScene) SDL_DestroyTexture(editorPauseScene);
             editorPauseScene=nullptr; editorPauseBlur.reset(); editorTouchBlur.reset();
         }
-        const bool pauseSceneActive=(paused || showTouchPauseButton) && editorPauseScene && SDL_SetRenderTarget(ren,editorPauseScene);
+        const bool pauseSceneActive=(paused || showTouchPauseButton || UnifiedMenu::enabled()) && editorPauseScene && SDL_SetRenderTarget(ren,editorPauseScene);
         if (pauseSceneActive) {
             SDL_SetRenderLogicalPresentation(ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
             SDL_SetRenderScale(ren,1,1);
@@ -1650,7 +1663,6 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         }
         SDL_SetRenderDrawColor(ren, 18, 20, 26, 255);
         SDL_RenderClear(ren);
-        skin.draw(ren, SDL_Rect{panelX - 6, margin - 6, sideW + 12, winH - margin * 2 + 12}, false, true);
         SDL_SetRenderClipRect(ren, &gridViewport);
 
         const int drawX0 = std::max(0, viewX / cell);
@@ -1793,6 +1805,12 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         SDL_Rect border{gridX - 1, gridY - 1, gridViewW + 2, gridViewH + 2};
         SDL_RenderDrawRect(ren, &border);
 
+        if(UnifiedMenu::enabled()&&pauseSceneActive&&(!editorControlBlur.texture()||SDL_GetTicks()-lastEditorControlBlur>=100)) {
+            editorControlBlur.capture(ren,editorPauseScene,ModalBackdrop::Profile::SlimButtons);
+            lastEditorControlBlur=SDL_GetTicks();
+        }
+        UnifiedMenu::ScopedSkin editorSkin(ren,skin.buttonArt(),&editorControlBlur);
+        skin.draw(ren,SDL_Rect{panelX-6,margin-6,sideW+12,winH-margin*2+12},false,true);
         const int helpScale = 1;
         DrawGameText(ren, panelX + 4, objectConfigBtn.y - 40, helpScale,
             configureObjects ? menuScript.text("configure_hint") : (touchPanMode ? menuScript.text("pan_hint") : (touchEraseMode ? menuScript.text("delete_hint") : menuScript.text("place_hint"))));
@@ -1916,8 +1934,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             const int thumbH = std::max(16, (track.h * paletteViewRows) / std::max(1, paletteCount));
             const int thumbY = track.y + ((track.h - thumbH) * paletteScroll) / std::max(1, paletteCount - paletteViewRows);
             SDL_Rect thumb{track.x, thumbY, track.w, thumbH};
-            SDL_SetRenderDrawColor(ren, 120, 150, 210, 255);
-            SDL_RenderFillRect(ren, &thumb);
+            if(UnifiedMenu::enabled())UnifiedMenu::scrollbar(ren,track,thumb);
+            else {SDL_SetRenderDrawColor(ren,120,150,210,255);SDL_RenderFillRect(ren,&thumb);}
         }
 
 
@@ -1932,6 +1950,11 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             TouchPauseButton::draw(ren, touchPauseButton, menuScript.control("pause").label,
                 editorIcons.pause(), &editorTouchBlur);
         } else editorTouchBlur.reset();
+        if(pauseSceneActive&&!paused&&!showTouchPauseButton) {
+            canvas.prepare();
+            SDL_SetTextureBlendMode(editorPauseScene,SDL_BLENDMODE_NONE);
+            SDL_RenderTexture(ren,editorPauseScene,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
+        }
 
         if (paused) {
             if (pauseSceneActive) {
@@ -1948,10 +1971,12 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             SDL_RenderFillRect(ren, &dim);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
 
-            skin.draw(ren, UiScale::paddedPanel(pausePanel,panelPad), false, true);
-            DrawGameText(ren, pausePanel.x + (pausePanel.w - MeasureTextWidth(3, menuScript.title)) / 2, pausePanel.y + u(16), 3, menuScript.title);
+            UnifiedMenu::ScopedSkin editorPauseSkin(ren,skin.buttonArt(),&editorPauseBlur);
+            skin.draw(ren,fixedPause.frame,false,true);
+            ScopedTextScale editorPauseText(fixedPause.contentScale);
+            DrawGameText(ren, pausePanel.x + (pausePanel.w - MeasureTextWidth(3, menuScript.title)) / 2, pausePanel.y + pauseU(16), 3, menuScript.title);
             const std::string notice = SDL_GetTicks() < statusUntil ? statusText : menuScript.text("autosave");
-            DrawGameText(ren, pausePanel.x + (pausePanel.w - MeasureTextWidth(1, notice)) / 2, pausePanel.y + u(52), 1, notice);
+            DrawGameText(ren, pausePanel.x + (pausePanel.w - MeasureTextWidth(1, notice)) / 2, pausePanel.y + pauseU(52), 1, notice);
             const char* labels[4] = {menuScript.control(pauseIds[0]).label.c_str(), menuScript.control(pauseIds[1]).label.c_str(), menuScript.control(pauseIds[2]).label.c_str(), menuScript.control(pauseIds[3]).label.c_str()};
             for (int i = 0; i < 4; ++i) {
                 const SDL_Rect rect = editorAnimations.drawRect(i, pauseBtns[i], i == pauseSel, win, winW, winH);
@@ -2068,6 +2093,11 @@ namespace {
 
 std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const std::string& initialName,
     const std::string& requestedTitle, const std::string& requestedLabel, bool password, SDL_Texture* background) {
+    ModalBackdrop inputBlur;
+    if(UnifiedMenu::enabled()) {
+        if(background)inputBlur.capture(ren,background);
+        else inputBlur.captureCurrent(ren);
+    }
     EditorCanvas canvas(ren);
     ScopedTextScale logicalText(1.f);
     const int menuPad=UiScale::preferences.menu;
@@ -2106,7 +2136,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
     // Downsample the underlying menu into a small texture, then upscale
     // with linear sampling. No CPU readback or full-resolution blur passes.
     SDL_Texture* blurred = nullptr;
-    if (background) {
+    if (background && !UnifiedMenu::enabled()) {
         float width = 0, height = 0;
         if (SDL_GetTextureSize(background, &width, &height)) {
             blurred = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
@@ -2132,8 +2162,9 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         int winW = 0, winH = 0;
         getWindowSizeInPixelsCompat(win, winW, winH);
         const int physicalW=winW,physicalH=winH;
-        const float scale=UiScale::fitScale(winW,winH,UiScale::multiplier(UiScale::preferences.percent),
-            menuScript.number("panel_width")+2*menuPad,menuScript.number("panel_height")+2*menuPad,UiScale::preferences.edge+12);
+        const auto fixed=UiScale::fixedWindow(winW,winH,int(menuScript.number("panel_width")),int(menuScript.number("panel_height")),
+            1.f,UiScale::multiplier(UiScale::preferences.percent),UiScale::preferences.edge+12,menuPad);
+        const float scale=fixed.contentScale;
         SDL_SetRenderScale(ren,scale,scale);
         winW=std::max(1,int(winW/scale));winH=std::max(1,int(winH/scale));
         SDL_Rect panel{winW / 2 - (int)menuScript.number("panel_width") / 2, winH / 2 - (int)menuScript.number("panel_height") / 2, (int)menuScript.number("panel_width"), (int)menuScript.number("panel_height")};
@@ -2211,6 +2242,8 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_SetRenderScale(ren,1,1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
+        if(UnifiedMenu::enabled())inputBlur.draw(ren);
+        UnifiedMenu::ScopedSkin inputSkin(ren,skin.buttonArt(),&inputBlur);
         if (blurred) {
             SDL_RenderTexture(ren, blurred, static_cast<const SDL_FRect*>(nullptr), nullptr);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -2219,12 +2252,12 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
             SDL_RenderFillRect(ren, &dim);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
         }
-        SDL_SetRenderScale(ren,scale,scale);
-        const SDL_Rect outer=UiScale::paddedPanel(panel,menuPad);
+        const auto outer=fixed.frame;
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         skin.draw(ren, outer, false, true);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
         if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &outer);
+        SDL_SetRenderScale(ren,scale,scale);
         const int titleScale = MeasureTextWidth(3, title) <= panel.w - 40 ? 3 : 2;
         DrawGameText(ren, panel.x + 20, panel.y + 20, titleScale, title);
         SDL_SetRenderDrawColor(ren, 68, 98, 158, 255);
@@ -2258,7 +2291,9 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
 GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink, SDL_Texture* background) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorresize.menu"));
     ModalBackdrop backdrop;
-    backdrop.capture(ren, background ? background : SDL_GetRenderTarget(ren));
+    if(background)backdrop.capture(ren,background);
+    else if(UnifiedMenu::enabled())backdrop.captureCurrent(ren);
+    else backdrop.capture(ren,SDL_GetRenderTarget(ren));
     EditorCanvas canvas(ren);
     EditorSkin skin(ren);
 
@@ -2311,7 +2346,9 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
         getWindowSizeInPixelsCompat(win, winW, winH);
         // Keep a comfortable, proportional touch target size on phones and
         // HiDPI desktops; all hit testing uses the same logical coordinates.
-        const float scale = UiScale::fitScale(winW,winH,std::min(winW/float(panelW+80),winH/float(panelH+60))*UiScale::multiplier(UiScale::preferences.percent),panelW+2*menuPad,panelH+2*menuPad,UiScale::preferences.edge+12);
+        const float base=std::min(winW/float(panelW+80),winH/float(panelH+60));
+        const auto fixed=UiScale::fixedWindow(winW,winH,panelW,panelH,base,base*UiScale::multiplier(UiScale::preferences.percent),UiScale::preferences.edge+12,menuPad);
+        const float scale=fixed.contentScale;
         SDL_SetRenderScale(ren, scale, scale);
         const int uiW = (int)(winW / scale), uiH = (int)(winH / scale);
         const SDL_Rect panel{(uiW - panelW) / 2, (uiH - panelH) / 2, panelW, panelH};
@@ -2417,16 +2454,18 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
         SDL_RenderClear(ren);
         if (auto* texture = backdrop.texture()) {
             const SDL_Rect dst = computePresentRect(winW, winH, backdrop.sourceWidth(), backdrop.sourceHeight());
-            SDL_RenderTexture(ren, texture, static_cast<const SDL_Rect*>(nullptr), &dst);
+            if(UnifiedMenu::enabled())backdrop.draw(ren);
+            else SDL_RenderTexture(ren,texture,static_cast<const SDL_Rect*>(nullptr),&dst);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 92);
             const SDL_Rect dim{0, 0, winW, winH};
             SDL_RenderFillRect(ren, &dim);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
         }
-        SDL_SetRenderScale(ren, scale, scale);
-        SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
-        skin.draw(ren, UiScale::paddedPanel(panel,menuPad), false, true);
+        UnifiedMenu::ScopedSkin growSkin(ren,skin.buttonArt(),&backdrop);
+        SDL_SetRenderDrawColor(ren,30,34,44,255);
+        skin.draw(ren,fixed.frame,false,true);
+        SDL_SetRenderScale(ren,scale,scale);
         const auto title = allowShrink ? menuScript.title : menuScript.text("grow_title");
         DrawGameText(ren, panel.x + (panel.w - MeasureTextWidth(3, title)) / 2, panel.y + 20, 3, title);
         auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& label) {

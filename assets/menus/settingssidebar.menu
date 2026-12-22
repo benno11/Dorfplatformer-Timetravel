@@ -1,4 +1,5 @@
-snap left center
+center
+align left center
 button "General" menu mainsetting
 button "Display" menu settingsdisplay
 button "Audio" menu settingsaudio

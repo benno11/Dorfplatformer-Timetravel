@@ -13,6 +13,7 @@ class PauseAudioSliders {
     std::array<SDL_Texture*,3> textures_{};
     PauseUiIcons icons_;
     int drag_=-1;
+    float layoutScale_=1.f;
     SDL_FingerID finger_=0;
     bool touch_=false;
     std::array<float,2> displayed_{};
@@ -28,13 +29,16 @@ public:
     bool dragging() const {return drag_>=0;}
     SDL_Texture* pauseIcon() const {return icons_.pause();}
     void layout(int width,int height,int buttonBottom,float scale,int slideY=0) {
-        const int rowH=std::max(20,(int)std::lround(44*scale));
+        layoutScale_=std::max(.15f,scale);
+        const int rowH=std::max(20,(int)std::lround(44*layoutScale_));
         const int edge=UiScale::safePadding(width,height,UiScale::preferences.edge+UiScale::preferences.menu);
         const int w=std::min(std::max(60,width-32-2*edge),std::max(80,(int)std::lround(360*scale)));
         const int top=std::min(buttonBottom+8,height-rowH*2-16-edge)+slideY;
         for(int i=0;i<2;++i){
             rows[i]={width/2-w/2,top+i*rowH,w,rowH};
-            tracks[i]={rows[i].x+40,rows[i].y+rowH/2-4,w-56,8};
+            const int left=std::min(w/2,std::max(12,int(40*layoutScale_))),right=std::min(w/4,std::max(4,int(16*layoutScale_)));
+            const int trackH=std::max(3,int(8*layoutScale_));
+            tracks[i]={rows[i].x+left,rows[i].y+(rowH-trackH)/2,std::max(1,w-left-right),trackH};
         }
     }
     bool input(const SDL_Event& e,SDL_Window* window,int width,int height,int& music,int& sfx,int& selected,bool& changed) {
@@ -105,8 +109,10 @@ public:
             // Pixel-art music note and speaker icons.
             const int x=row.x+8,y=row.y+row.h/2-8;
             if(UnifiedMenu::enabled()) {
+                UnifiedMenu::button(renderer,row,selected==4+i,false,alpha);
+                const int size=std::max(1,std::min(int(32*layoutScale_),row.h-4));
                 UnifiedMenu::icon(renderer,i==0?UnifiedMenu::Icon::Music:UnifiedMenu::Icon::Speaker,
-                    SDL_Rect{row.x+4,row.y+row.h/2-16,32,32},UnifiedMenu::faded(UnifiedMenu::accent,alpha));
+                    SDL_Rect{row.x+std::max(1,int(4*layoutScale_)),row.y+(row.h-size)/2,size,size},UnifiedMenu::faded(UnifiedMenu::accent,alpha));
             } else if(auto* icon=icons_.audio(i)) {
                 SDL_SetTextureAlphaMod(icon,alpha);
                 const SDL_Rect dst{row.x+4,row.y+row.h/2-16,32,32};
@@ -128,7 +134,8 @@ public:
                 sprite(1,SDL_FRect{(float)track.x,(float)track.y,fill,(float)track.h});
             }
             const int rounded=(int)std::lround(fill);
-            const SDL_Rect thumb{track.x+rounded-8,track.y-9,16,26};
+            const int tw=std::max(5,int(16*layoutScale_)),th=std::max(8,int(26*layoutScale_));
+            const SDL_Rect thumb{track.x+rounded-tw/2,track.y+(track.h-th)/2,tw,th};
             const auto animated=animations.drawRect(4+i,thumb,selected==4+i,window,width,height);
             const SDL_FRect thumbDraw{animated.x+fill-rounded,(float)animated.y,(float)animated.w,(float)animated.h};
             if(UnifiedMenu::enabled()) UnifiedMenu::sliderThumb(renderer,thumbDraw,selected==4+i,alpha);

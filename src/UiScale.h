@@ -110,4 +110,23 @@ inline SDL_Rect scaleRectCentered(const SDL_Rect& in, float scale) {
     };
 }
 
+struct FixedWindow {
+    SDL_Rect frame{}, content{};
+    float contentScale=1.f;
+    float frameScale=1.f;
+};
+inline FixedWindow fixedWindow(int width,int height,int authoredW,int authoredH,
+                               float baseScale,float requested,int edge,int padding) {
+    const int outerW=authoredW+2*padding,outerH=authoredH+2*padding;
+    const float frameScale=fitScale(width,height,baseScale,outerW,outerH,edge);
+    const SDL_Rect frame=scaleRectCentered({(width-outerW)/2,(height-outerH)/2,outerW,outerH},frameScale);
+    // Keep at least the authored content inside the frame; extra space can
+    // be used by a larger scale, while a dense dialog is safely capped.
+    const int inset=int(std::lround(padding*frameScale));
+    const float contentScale=std::max(.01f,std::min({requested,
+        std::max(1,frame.w-2*inset)/float(std::max(1,authoredW)),
+        std::max(1,frame.h-2*inset)/float(std::max(1,authoredH))}));
+    const SDL_Rect content=scaleRectCentered({(width-authoredW)/2,(height-authoredH)/2,authoredW,authoredH},contentScale);
+    return {frame,content,contentScale,frameScale};
+}
 }  // namespace UiScale

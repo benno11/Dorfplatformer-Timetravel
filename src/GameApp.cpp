@@ -4345,6 +4345,8 @@ int RunGameApp(int argc, char** argv) {
 
         PauseAudioSliders pauseAudioSliders(ren);
         ModalBackdrop pauseBackdrop;
+        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> unifiedPauseAtlas(nullptr,SDL_DestroyTexture);
+        const auto unifiedPauseFrames=UnifiedMenu::enabled()?loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"):std::unordered_map<std::string,Frame>{};
         ModalBackdrop touchControlBackdrop;
         ModalBackdrop playerFlashBackdrop;
         ModalBackdrop endpointSpinBackdrop;
@@ -5133,6 +5135,7 @@ int RunGameApp(int argc, char** argv) {
             if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) {
                 generatedTerrain.reset();
                 touchControlBackdrop.reset();
+                unifiedPauseAtlas.reset();
             }
             const bool slidersInteractive=paused && !pauseMenuClosing && pauseMenuAnim>=0.98f;
             if (slidersInteractive) {
@@ -8923,9 +8926,10 @@ int RunGameApp(int argc, char** argv) {
             const Uint8 pausePanelAlpha = (Uint8)std::clamp((int)std::lround(255.0f * pauseEase), 0, 255);
             const Uint8 pauseButtonAlpha = (Uint8)std::clamp((int)std::lround(255.0f * pauseButtonT), 0, 255);
             const int pauseSlideY = -(int)std::lround((1.0f - pauseEase) * (float)screenH * 0.55f);
-            const float uiButtonScale = UiScale::fitScale(screenW, screenH,
-                UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(screenW,screenH),
-                400+2*uiMenuPadding, 360+2*uiMenuPadding, uiEdgePadding+12);
+            const float pauseBaseScale=UiScale::menuScreenMultiplier(screenW,screenH);
+            const auto pauseWindow=UiScale::fixedWindow(screenW,screenH,400,280,pauseBaseScale,
+                UiScale::multiplier(uiScalePercent)*pauseBaseScale,uiEdgePadding+12,uiMenuPadding);
+            const float uiButtonScale=pauseWindow.contentScale;
             ScopedTextScale pauseText(uiButtonScale);
             auto scaleRectCentered = [&](const SDL_Rect& in) -> SDL_Rect {
                 return UiScale::scaleRectCentered(in, uiButtonScale);
@@ -8938,9 +8942,10 @@ int RunGameApp(int argc, char** argv) {
             SDL_Rect overlay{0, 0, screenW, screenH};
             SDL_RenderFillRect(ren, &overlay);
 
-            const auto pauseButtonArt=UnifiedMenu::enabled()
-                ? UnifiedMenu::artwork(pauseTex,pauseFrames,"buttonbg",UnifiedMenu::ButtonShape::Pause)
-                : UnifiedMenu::ButtonArtwork{};
+            if(UnifiedMenu::enabled() && !unifiedPauseAtlas)
+                unifiedPauseAtlas.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
+            const auto pauseButtonArt=UnifiedMenu::artwork(unifiedPauseAtlas.get(),unifiedPauseFrames);
+            UnifiedMenu::ScopedSkin pauseSkin(ren,pauseButtonArt,&pauseBackdrop);
             bool hasPanel = pauseTex && pauseFrames.count(pauseMenuScript.text("panel_sprite")) != 0;
             bool hasContinue = pauseTex && pauseFrames.count(pauseMenuScript.control("resume").sprite) != 0;
             bool hasRestart = pauseTex && pauseFrames.count(pauseMenuScript.control("restart").sprite) != 0;
@@ -8958,12 +8963,14 @@ int RunGameApp(int argc, char** argv) {
                 });
                 panelDst.y += pauseSlideY;
                 SDL_SetTextureAlphaMod(pauseTex, pausePanelAlpha);
+                auto fixedPanel=UiScale::fixedWindow(screenW,screenH,panelWidth,panelHeight,pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
+                fixedPanel.y+=pauseSlideY;
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::panel(ren,UiScale::paddedPanel(panelDst,int(uiMenuPadding*uiButtonScale)),pausePanelAlpha);
+                    UnifiedMenu::panel(ren,fixedPanel,pausePanelAlpha);
                     DrawTextColored(ren,screenW/2-MeasureTextWidth(3,pauseMenuScript.title)/2,
                         panelDst.y+std::max(1,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
                         UnifiedMenu::faded(UnifiedMenu::textColor,pausePanelAlpha));
-                } else renderFrame(ren, pauseTex, panelFrame, UiScale::paddedPanel(panelDst,int(uiMenuPadding*uiButtonScale)));
+                } else renderFrame(ren,pauseTex,panelFrame,fixedPanel);
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
 
                 const Frame& continueFrame = pauseFrames[pauseMenuScript.control("resume").sprite];
@@ -9015,7 +9022,8 @@ int RunGameApp(int argc, char** argv) {
             } else {
                 SDL_Rect panel = scaleRectCentered(SDL_Rect{screenW / 2 - (int)pauseMenuScript.number("fallback_width") / 2, screenH / 2 - (int)pauseMenuScript.number("fallback_height") / 2, (int)pauseMenuScript.number("fallback_width"), (int)pauseMenuScript.number("fallback_height")});
                 panel.y += pauseSlideY;
-                const auto outerPause=UiScale::paddedPanel(panel,int(uiMenuPadding*uiButtonScale));
+                auto outerPause=UiScale::fixedWindow(screenW,screenH,int(pauseMenuScript.number("fallback_width")),int(pauseMenuScript.number("fallback_height")),pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
+                outerPause.y+=pauseSlideY;
                 if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,outerPause,pausePanelAlpha);
                 else {
                 SDL_SetRenderDrawColor(ren, 30, 30, 38, (Uint8)std::clamp((int)std::lround(230.0f * pauseEase), 0, 230));

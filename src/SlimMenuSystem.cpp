@@ -109,7 +109,7 @@ struct SlimMenu {
     int cutTop = 0, cutBottom = 0;
     int dialogWidth = 0, dialogHeight = 0;
     int sheetPercent = 0;
-    bool sheetTwoColumns = false;
+    bool sheetTwoColumns = false, settingsSidebar = false;
     float scale = 1.0f;
     SlimMenuLayout::Align horizontal = SlimMenuLayout::Align::Center;
     SlimMenuLayout::Align vertical = SlimMenuLayout::Align::Center;
@@ -225,7 +225,7 @@ struct SlimRuntime {
     std::unordered_map<std::string, std::string> vars;
     std::string waitingBind;
     std::vector<PendingGet> pendingGets;
-    float scrollY = 0.0f;
+    SlimMenuLayout::ScrollPositions scrollY{};
     bool difficultyPopupOpen = false, difficultySaving = false;
     SlimLevelEntry difficultyLevel;
     int difficultyChoice = 0, difficultyFocus = 0;
@@ -562,6 +562,7 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
     auto lines = MenuScript::parse(text);
     try {
         lines = MenuScript::include(lines,[&](const std::string& fragment){
+            if(fragment=="settingssidebar")menu.settingsSidebar=true;
             auto cached=runtime.scriptSources.find(fragment);
             if(cached==runtime.scriptSources.end())cached=runtime.scriptSources.emplace(fragment,ReadTextFile(menuPath(fragment))).first;
             return cached->second;
@@ -605,7 +606,7 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
                 const auto wrapLayout=SlimMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,
                     menu.scale*UiScale::multiplier(ctx.uiScalePercent?*ctx.uiScalePercent:100),menu.horizontal,menu.vertical,{},
                     menu.cutTop,menu.cutBottom,menu.dialogWidth,menu.sheetPercent?ctx.baseScreenH*menu.sheetPercent/100:menu.dialogHeight,
-                    menu.sheetTwoColumns,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0);
+                    menu.sheetTwoColumns,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0,menu.settingsSidebar);
                 const int maxWidth=std::max(1,wrapLayout.body.w-48);
                 std::istringstream paragraphs(expandVars(item.label, runtime, ctx));
                 std::string paragraph;
@@ -1785,7 +1786,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
             v["local_level_page"] = v["online_level_page"] = v["saved_level_page"] = "0";
             runtime.onlinePageCount = 1;
             runtime.onlineTotal = 0;
-            runtime.scrollY = 0.0f;
+            runtime.scrollY = {};
         }
         if(!v.count(pageVar))v[pageVar]="0";if(!v.count(filterVar))v[filterVar]="all";
         const auto filtered=filteredGeneratedLevels(prefix,runtime,ctx);
@@ -1830,7 +1831,7 @@ SlimMenuLayout::Layout layoutFor(const SlimMenu& menu, const SlimRuntime& runtim
     const auto panelHeight=menu.sheetPercent?ctx.baseScreenH*menu.sheetPercent/100:menu.dialogHeight;
     auto layout=SlimMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,menu.scale*UiScale::multiplier(ctx.uiScalePercent?*ctx.uiScalePercent:100),menu.horizontal,
         menu.sheetPercent?SlimMenuLayout::Align::End:menu.vertical,items,menu.cutTop,menu.cutBottom,
-        menu.dialogWidth,panelHeight,menu.sheetTwoColumns,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0);
+        menu.dialogWidth,panelHeight,menu.sheetTwoColumns,ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0,menu.settingsSidebar);
     if(menu.sheetPercent) {
         const auto now=SDL_GetTicks();
         const auto started=runtime.sheetClosingAt?runtime.sheetClosingAt:runtime.sheetOpenedAt;
@@ -1847,18 +1848,6 @@ size_t buttonItemIndex(const SlimMenu& menu, int button) {
         if (menu.items[i].interactive() && button-- == 0) return i;
     }
     return menu.items.size();
-}
-
-SDL_Rect menuScrollTrack(const SlimMenuLayout::Layout& layout) {
-    const int width = std::min(6, layout.body.w);
-    return {layout.body.x + layout.body.w - width, layout.body.y, width, layout.body.h};
-}
-
-SDL_Rect menuScrollThumb(const SlimMenuLayout::Layout& layout, float scroll) {
-    SDL_Rect thumb = menuScrollTrack(layout);
-    thumb.h = std::min(thumb.h, std::max(12, thumb.h * layout.body.h / std::max(1, layout.contentHeight)));
-    thumb.y += (int)std::lround((layout.body.h - thumb.h) * scroll / std::max(1, layout.maxScroll));
-    return thumb;
 }
 
 bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* name,
@@ -1957,8 +1946,8 @@ DifficultySelector::Layout difficultyLayout(const SlimMenuContext& ctx) {
         ctx.uiEdgePadding?*ctx.uiEdgePadding:0,ctx.uiMenuPadding?*ctx.uiMenuPadding:0);
 }
 SDL_Rect sheetExitRect(const SlimMenuLayout::Layout& layout) {
-    const int size=std::clamp(int(44*layout.scale),28,44);
-    return {int((layout.panel.x+layout.panel.w)*layout.scale)-size-12,int(layout.panel.y*layout.scale)+12,size,size};
+    const int size=std::clamp(int(44*layout.scale),20,88);
+    return {layout.window.x+layout.window.w-size-12,layout.window.y+12,size,size};
 }
 
 void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focused,const SDL_Rect& exitRect) {
@@ -1966,6 +1955,14 @@ void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focus
     const bool enabled = !menuNetworkBusy(runtime);
     const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, exitRect, focused,
         ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, enabled);
+    if(UnifiedMenu::enabled()) {
+        UnifiedMenu::button(ctx.ren,animatedRect,focused,true,255,!enabled,
+            UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
+        const int size=std::max(1,int(std::min(animatedRect.w,animatedRect.h)*.62f));
+        UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Close,SDL_Rect{animatedRect.x+(animatedRect.w-size)/2,animatedRect.y+(animatedRect.h-size)/2,size,size},
+            UnifiedMenu::buttonInk(UnifiedMenu::Icon::Close,!enabled));
+        return;
+    }
     if (runtime.menuTexture) {
         Uint8 red = 255, green = 255, blue = 255;
         SDL_GetTextureColorMod(runtime.menuTexture, &red, &green, &blue);
@@ -2022,21 +2019,22 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
     SDL_RenderFillRect(ctx.ren, &canvas);
     SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
     const auto layout = difficultyLayout(ctx);
-    ScopedTextScale popupText(std::min(layout.panel.w/440.f,layout.panel.h/420.f));
+    UnifiedMenu::ScopedSkin popupSkin(ctx.ren,UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames),&runtime.difficultyBackdrop);
+    ScopedTextScale popupText(layout.scale);
     drawTranslucentMenuPanel(runtime, ctx.ren, layout.panel);
     auto centered = [&](const std::string& text, int y, int scale) {
-        while (scale > 1 && MeasureTextWidth(scale, text) > layout.panel.w - 24) --scale;
-        DrawGameText(ctx.ren, layout.panel.x + (layout.panel.w - MeasureTextWidth(scale, text)) / 2, y, scale, text);
+        while (scale > 1 && MeasureTextWidth(scale, text) > layout.content.w - 24) --scale;
+        DrawGameText(ctx.ren, layout.content.x + (layout.content.w - MeasureTextWidth(scale, text)) / 2, y, scale, text);
     };
-    centered(runtime.difficultyMenu.title, layout.panel.y + 12, layout.panel.h < 300 ? 2 : 3);
-    centered(runtime.difficultyMenu.text("instructions"), layout.panel.y + layout.panel.h * 15 / 100, 1);
+    centered(runtime.difficultyMenu.title, layout.content.y + int(12*layout.scale), 3);
+    centered(runtime.difficultyMenu.text("instructions"), layout.content.y + layout.content.h * 15 / 100, 1);
     for (int i = 0; i < (int)layout.buttons.size(); ++i) {
         const bool chosen = i <= 9 && i == runtime.difficultyChoice;
         const bool focused = i == runtime.difficultyFocus;
         const auto rect = runtime.buttonAnimations.drawRect(10000 + i, layout.buttons[i], focused,
             ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, !runtime.difficultySaving);
         if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,rect,chosen||focused,i==11,255,runtime.difficultySaving,
-            UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
+            UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
         else drawFrostedMenuButton(runtime, ctx.ren, rect,
             chosen ? SDL_Color{65,135,170,255} : SDL_Color{48,73,98,255});
         if (i <= 9) {
@@ -2060,8 +2058,8 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         DrawGameText(ctx.ren, rect.x + (rect.w - MeasureTextWidth(scale, text)) / 2,
             rect.y + (rect.h - MeasureTextHeight(scale)) / 2, scale, text);
     }
-    if (runtime.difficultySaving) centered(runtime.difficultyMenu.text("saving"), layout.panel.y + layout.panel.h * 80 / 100, 1);
-    else if (!runtime.difficultyStatus.empty()) centered(runtime.difficultyStatus, layout.panel.y + layout.panel.h * 80 / 100, 1);
+    if (runtime.difficultySaving) centered(runtime.difficultyMenu.text("saving"), layout.content.y + layout.content.h * 80 / 100, 1);
+    else if (!runtime.difficultyStatus.empty()) centered(runtime.difficultyStatus, layout.content.y + layout.content.h * 80 / 100, 1);
     renderMenuExit(runtime, ctx, false, menuExitRect(ctx));
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     SDL_SetRenderViewport(ctx.ren, nullptr);
@@ -2115,16 +2113,21 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_RenderFillRect(ctx.ren, static_cast<const SDL_FRect*>(nullptr));
     SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
 
-    runtime.scrollY = std::clamp(runtime.scrollY, 0.0f, (float)layout.maxScroll);
-    SDL_SetRenderScale(ctx.ren, layout.scale, layout.scale);
-    const SDL_Rect panel = layout.panel;
-    SDL_SetRenderClipRect(ctx.ren, &panel);
-    drawTranslucentMenuPanel(runtime, ctx.ren, panel);
+    runtime.scrollY = SlimMenuLayout::clamped(layout,runtime.scrollY);
+    const SDL_Rect panel=layout.panel;
+    const ModalBackdrop* origin=parentDialog?&runtime.dialogBackdrop:
+        ctx.renderTitleBackground?&runtime.titleBackdrop:ctx.pausedGameplayBackdrop;
+    UnifiedMenu::ScopedSkin menuSkin(ctx.ren,UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames),origin);
+    // Draw the window at scale 1, then scale only the controls and text.
+    SDL_SetRenderClipRect(ctx.ren,&layout.window);
+    drawTranslucentMenuPanel(runtime,ctx.ren,layout.window);
+    SDL_SetRenderScale(ctx.ren,layout.scale,layout.scale);
+    SDL_SetRenderClipRect(ctx.ren,&panel);
     // Capture only the scene and panel, before any text or controls. One
     // lightweight cache serves every scrolling/animated button at 10 Hz.
     const Uint64 now = SDL_GetTicks();
     const bool sheetMoving=menu.sheetPercent&&(runtime.sheetClosingAt || (runtime.sheetOpenedAt && now-runtime.sheetOpenedAt<QuickLaunch::slideMilliseconds));
-    if (!UnifiedMenu::enabled() && !sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
+    if (!sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
         !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale)) {
         runtime.buttonBackdropAttempted = true;
         runtime.lastButtonBackdropTicks = now;
@@ -2133,6 +2136,8 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         runtime.buttonBackdrop.capture(ctx.ren, ctx.gameTarget, ModalBackdrop::Profile::SlimButtons);
     }
 
+    UnifiedMenu::ScopedSkin controlSkin(ctx.ren,UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames),
+        !sheetMoving&&runtime.buttonBackdrop.texture()?&runtime.buttonBackdrop:origin);
     if(menu.sheetPercent) {
         const SDL_FRect grip{panel.x+panel.w*.5f-26.f,panel.y+8.f,52.f,4.f};
         SDL_SetRenderDrawColor(ctx.ren,185,205,222,235);SDL_RenderFillRect(ctx.ren,&grip);
@@ -2257,7 +2262,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const int textScale = MeasureTextWidth(2, sliderLabel) <= r.w - 16 ? 2 : 1;
             if(UnifiedMenu::enabled()) {
                 UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false,
-                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
+                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
                 UnifiedMenu::label(ctx.ren,SDL_Rect{r.x+4,r.y+4,r.w-8,std::max(1,r.h-36)},
                     UnifiedMenu::forAction(item.command,item.arg),sliderLabel,textScale);
             } else DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(textScale, sliderLabel)) / 2, r.y + 8, textScale, sliderLabel);
@@ -2302,7 +2307,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             }
             const bool disabled=item.command=="updater"&&!runtime.updater.canAct();
             UnifiedMenu::button(ctx.ren,r,isSelected,UnifiedMenu::destructive(glyph),255,disabled,
-                UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
+                UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
             UnifiedMenu::label(ctx.ren,r,glyph,label,2,255,item.labelHorizontal==SlimMenuLayout::Align::Start,disabled);
             continue;
         }
@@ -2311,7 +2316,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             SDL_SetTextureColorMod(runtime.menuTexture, brightness, brightness, brightness);
         }
         if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false,
-                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
+                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
         else drawFrostedMenuButton(runtime, ctx.ren, r,
             isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, sheetMoving?nullptr:&runtime.buttonBackdrop);
         if (runtime.menuTexture) SDL_SetTextureColorMod(runtime.menuTexture, 255, 255, 255);
@@ -2367,12 +2372,11 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         }
     }
     SDL_SetRenderClipRect(ctx.ren, &panel);
-    if (layout.maxScroll > 0) {
-        const SDL_Rect track = menuScrollTrack(layout);
-        const SDL_Rect thumb = menuScrollThumb(layout, runtime.scrollY);
+    for(int col=0;col<3;++col) if(layout.columnLimits[col]>0 && layout.tracks[col].w>0) {
+        const SDL_Rect track=layout.tracks[col];
+        const SDL_Rect thumb=SlimMenuLayout::scrollThumb(layout,col,runtime.scrollY[col]);
         if(UnifiedMenu::enabled()) {
-            UnifiedMenu::rounded(ctx.ren,UnifiedMenu::rect(track),3,UnifiedMenu::trackColor);
-            UnifiedMenu::rounded(ctx.ren,UnifiedMenu::rect(thumb),3,UnifiedMenu::accent);
+            UnifiedMenu::scrollbar(ctx.ren,track,thumb);
         } else {
             SDL_SetRenderDrawColor(ctx.ren, 45, 45, 45, 255);
             SDL_RenderFillRect(ctx.ren, &track);
@@ -3296,7 +3300,7 @@ struct SlimMenuSession {
     std::vector<SlimLevelEntry> localLevels;
     bool localLevelsLoaded = false;
     int selected = 0;
-    float scrollY = 0.0f;
+    SlimMenuLayout::ScrollPositions scrollY{};
 };
 
 std::shared_ptr<SlimMenuSession> CreateSlimMenuSession() {
@@ -3333,6 +3337,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
     }
     std::string currentMenu = menuName;
     std::string viewedMenu;
+    bool viewedSidebar=false;
     std::string restoreCommand, restoreArgument, restoreLabel;
     bool restoreSelection = false;
     int selected = 0;
@@ -3423,10 +3428,22 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             restoreSelection = false;
         }
         if (viewedMenu != currentMenu) {
-            viewedMenu = currentMenu;
-            selected = 0;
-            runtime.scrollY = SlimMenuLayout::reveal(layoutFor(menu, runtime, ctx), buttonItemIndex(menu, selected), 0.0f);
+            const float sidebarScroll=menu.settingsSidebar&&viewedSidebar?runtime.scrollY[0]:0.f;
+            viewedMenu=currentMenu;
+            selected=0;
+            if(menu.settingsSidebar) {
+                int index=0, firstContent=-1, matching=-1;
+                for(const auto& item:menu.items)if(item.interactive()){
+                    if(firstContent<0&&item.horizontal==SlimMenuLayout::Align::Center)firstContent=index;
+                    if(item.horizontal==SlimMenuLayout::Align::Start&&item.command=="menu"&&item.arg==currentMenu)matching=index;
+                    ++index;
+                }
+                selected=matching>=0?matching:std::max(0,firstContent);
+            }
+            runtime.scrollY=SlimMenuLayout::reveal(layoutFor(menu,runtime,ctx),buttonItemIndex(menu,selected),
+                SlimMenuLayout::ScrollPositions{sidebarScroll,0.f,0.f});
         }
+        viewedSidebar=menu.settingsSidebar;
         bool draggingScrollbar = false, touchActive = false, touchDragged = false, touchCanScroll = false;
         bool quickCatalogRefreshPending=false;
         int draggingSlider = -1;
@@ -3438,6 +3455,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         SDL_FingerID popupFinger = 0;
         int popupTouchButton = -1;
         SDL_FingerID trackedFinger = 0;
+        int scrollbarColumn=-1, touchColumn=-1;
         float thumbGrab = 0.0f, touchStartX = 0.0f, touchStartY = 0.0f, touchStartScroll = 0.0f;
         presentMenuFrame(menu, runtime, ctx, selected);
         SDL_Event e;
@@ -3613,8 +3631,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             const int count = exitIndex + 1;
             selected = std::clamp(selected, 0, count - 1);
             const auto layout = layoutFor(menu, runtime, ctx);
-            runtime.scrollY = std::clamp(runtime.scrollY, 0.0f, (float)layout.maxScroll);
-            auto scrollTo = [&](float y) { runtime.scrollY = std::clamp(y, 0.0f, (float)layout.maxScroll); };
+            runtime.scrollY = SlimMenuLayout::clamped(layout,runtime.scrollY);
+            auto scrollTo = [&](int col,float y) { if(col>=0 && col<3)runtime.scrollY[col]=std::clamp(y,0.f,float(layout.columnLimits[col])); };
             auto pointer = [&](float x, float y, bool normalized, float& outX, float& outY) {
                 int winW = 0, winH = 0, gx = 0, gy = 0;
                 SDL_GetWindowSize(ctx.win, &winW, &winH);
@@ -3636,15 +3654,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 return -1;
             };
-            auto overScrollingContent = [&](float x, float y) {
-                for (size_t i = 0; i < layout.clips.size(); ++i)
-                    if (!layout.fixed[i] && SlimMenuLayout::contains(layout.clips[i], x, y)) return true;
-                return false;
-            };
+            auto overScrollingContent = [&](float x,float y) {return SlimMenuLayout::scrollColumnAt(layout,x,y)>=0;};
             auto dragScrollbar = [&](float y) {
-                const auto track = menuScrollTrack(layout);
-                const auto thumb = menuScrollThumb(layout, runtime.scrollY);
-                scrollTo((y - track.y - thumbGrab) * layout.maxScroll / std::max(1, track.h - thumb.h));
+                if(scrollbarColumn<0)return;
+                const auto track=layout.tracks[scrollbarColumn];
+                const auto thumb=SlimMenuLayout::scrollThumb(layout,scrollbarColumn,runtime.scrollY[scrollbarColumn]);
+                scrollTo(scrollbarColumn,(y-track.y-thumbGrab)*layout.columnLimits[scrollbarColumn]/std::max(1,track.h-thumb.h));
             };
             auto dragVolume = [&](float x) {
                 MenuItem* item = buttonAt(menu, draggingSlider);
@@ -3874,12 +3889,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     if (e.key.key == SDLK_HOME) selected = 0;
                     if (e.key.key == SDLK_END) selected = count - 1;
                     if (buttonCount(menu) == 0) {
-                        if (e.key.key == SDLK_UP) scrollTo(runtime.scrollY - 36);
-                        if (e.key.key == SDLK_DOWN) scrollTo(runtime.scrollY + 36);
-                        if (e.key.key == SDLK_PAGEUP) scrollTo(runtime.scrollY - layout.body.h);
-                        if (e.key.key == SDLK_PAGEDOWN) scrollTo(runtime.scrollY + layout.body.h);
-                        if (e.key.key == SDLK_HOME) scrollTo(0);
-                        if (e.key.key == SDLK_END) scrollTo((float)layout.maxScroll);
+                        if (e.key.key == SDLK_UP) scrollTo(1,runtime.scrollY[1] - 36);
+                        if (e.key.key == SDLK_DOWN) scrollTo(1,runtime.scrollY[1] + 36);
+                        if (e.key.key == SDLK_PAGEUP) scrollTo(1,runtime.scrollY[1] - layout.body.h);
+                        if (e.key.key == SDLK_PAGEDOWN) scrollTo(1,runtime.scrollY[1] + layout.body.h);
+                        if (e.key.key == SDLK_HOME) scrollTo(1,0);
+                        if (e.key.key == SDLK_END) scrollTo(1,(float)layout.columnLimits[1]);
                     } else if (selected != before || e.key.key == SDLK_HOME || e.key.key == SDLK_END ||
                                e.key.key == SDLK_UP || e.key.key == SDLK_DOWN || e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT ||
                                e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) {
@@ -3910,7 +3925,11 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 if (e.type == SDL_EVENT_MOUSE_WHEEL) {
                     const float direction = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-                    scrollTo(runtime.scrollY - e.wheel.y * direction * 48.0f / layout.scale);
+                    float x=0,y=0;
+                    if(pointer(e.wheel.mouse_x,e.wheel.mouse_y,false,x,y)) {
+                        const int col=SlimMenuLayout::scrollColumnAt(layout,x,y);
+                        if(col>=0)scrollTo(col,runtime.scrollY[col]-e.wheel.y*direction*48.f/layout.scale);
+                    }
                 }
                 float x = 0.0f, y = 0.0f;
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID &&
@@ -3922,10 +3941,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         if (currentMenu != before) goto next_menu;
                         continue;
                     }
-                    auto track = menuScrollTrack(layout);
-                    track.x -= 4; track.w += 8;
-                    if (layout.maxScroll && SlimMenuLayout::contains(track, x, y)) {
-                        const auto thumb = menuScrollThumb(layout, runtime.scrollY);
+                    scrollbarColumn=-1;
+                    for(int col:{0,2,1})if(layout.columnLimits[col]>0 && SlimMenuLayout::contains(layout.tracks[col],x,y)){
+                        scrollbarColumn=col;break;
+                    }
+                    if (scrollbarColumn>=0) {
+                        const auto thumb=SlimMenuLayout::scrollThumb(layout,scrollbarColumn,runtime.scrollY[scrollbarColumn]);
                         thumbGrab = SlimMenuLayout::contains(thumb, x, y) ? y - thumb.y : thumb.h / 2.0f;
                         draggingScrollbar = true;
                         dragScrollbar(y);
@@ -3984,11 +4005,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 if (e.type == SDL_EVENT_FINGER_DOWN && !touchActive && pointer(e.tfinger.x, e.tfinger.y, true, x, y) &&
                     (overScrollingContent(x, y) || hitButton(x, y) >= 0)) {
-                    touchCanScroll = overScrollingContent(x, y);
+                    touchColumn=SlimMenuLayout::scrollColumnAt(layout,x,y);
+                    touchCanScroll=touchColumn>=0;
                     touchActive = true;
                     touchDragged = false;
                     trackedFinger = e.tfinger.fingerID;
-                    touchStartX = x; touchStartY = y; touchStartScroll = runtime.scrollY;
+                    touchStartX = x; touchStartY = y; touchStartScroll=touchCanScroll?runtime.scrollY[touchColumn]:0.f;
                     const int hit = hitButton(x, y);
                     if (MenuItem* item = buttonAt(menu, hit); item && audioSliderValue(*item, ctx)) {
                         selected = draggingSlider = hit;
@@ -4000,7 +4022,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     pointer(e.tfinger.x, e.tfinger.y, true, x, y)) {
                     if (std::abs(y - touchStartY) > 8.0f / layout.scale || std::abs(x - touchStartX) > 8.0f / layout.scale) touchDragged = true;
                     if (draggingSlider >= 0 && sliderUsesTouch) dragVolume(x);
-                    else if (touchDragged && touchCanScroll) scrollTo(touchStartScroll + touchStartY - y);
+                    else if (touchDragged && touchCanScroll) scrollTo(touchColumn,touchStartScroll + touchStartY - y);
                 }
                 if (touchActive && (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) && e.tfinger.fingerID == trackedFinger) {
                     if (draggingSlider >= 0 && sliderUsesTouch) {
