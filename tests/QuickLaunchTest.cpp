@@ -10,13 +10,26 @@
 static void require(bool good,const char* why){if(!good)throw std::runtime_error(why);}
 int main(){
     using namespace QuickLaunch;
-    require(dailyPicks(0,100).empty(),"Empty catalog");
-    require(dailyPicks(1,100)==std::vector<std::size_t>{0},"Single level");
-    require(dailyPicks(10,2)==std::vector<std::size_t>({6,7,8}),"Daily rotation");
-    require(dailyPicks(10,3)==std::vector<std::size_t>({9,0,1}),"Wrap");
+    require(rotationPicks(0,100).empty(),"Empty catalog");
+    require(rotationPicks(1,100)==std::vector<std::size_t>{0},"Single level");
+    require(rotationPicks(10,2)==std::vector<std::size_t>({6,7,8}),"15-second rotation");
+    require(rotationPicks(10,3)==std::vector<std::size_t>({9,0,1}),"Wrap");
     std::set<std::size_t> shown;
-    for(int day=0;day<10;++day)for(const auto i:dailyPicks(10,day))shown.insert(i);
+    for(int round=0;round<10;++round)for(const auto i:rotationPicks(10,round))shown.insert(i);
     require(shown.size()==10,"Entire catalog gets exposure");
+    require(rotationPicks(2,99)==std::vector<std::size_t>({0,1}),"Keep small catalogs stable");
+    Rotation clock;
+    require(!clock.advanceIfDue(15000,10),"Do not rotate before showing recommendations");
+    clock.begin(1000,2);
+    require(!clock.advanceIfDue(15999,10),"No early rotation");
+    require(clock.advanceIfDue(16000,10)&&clock.round==3,"Rotate at 15 seconds");
+    require(!clock.advanceIfDue(31000,10,true)&&clock.round==3,"Held input freezes current recommendations");
+    require(clock.advanceIfDue(32000,10,false)&&clock.round==4,"Rotate safely after release");
+    require(!clock.advanceIfDue(46999,10),"Give the next visible set 15 full seconds");
+    require(!clock.advanceIfDue(47000,3),"No rotation when all levels already displayed");
+    clock.restartInterval(48000);
+    require(!clock.advanceIfDue(62999,10)&&clock.advanceIfDue(63000,10),"Catalog refresh resets interval");
+    require(!clock.advanceIfDue(0,10),"Guard clock reset");
     require(slideOffset(64,540,0)==476 && slideOffset(64,540,220)==0,"Slide up endpoints");
     require(slideOffset(64,540,100)<slideOffset(64,540,25),"Entry motion");
     require(slideOffset(64,540,0,true)==0 && slideOffset(64,540,220,true)==476,"Slide down endpoints");
@@ -49,5 +62,20 @@ int main(){
     require(countCommand(full,"quick_resume")==1 && countCommand(full,"quick_level")==1,"Full recommendations and saves");
     auto empty=MenuScript::expand(lines,{},[](const std::string&){return false;});
     require(countCommand(empty,"quick_resume")==0 && countCommand(empty,"quick_level")==0,"No fake saves or recommendations");
+    for(const auto* name:{"settingsabout","settingsupdater"}) {
+        std::ifstream versionFile(std::string("assets/menus/")+name+".menu");
+        require(bool(versionFile),"Version menu exists");
+        const auto versionLines=MenuScript::parse(std::string((std::istreambuf_iterator<char>(versionFile)),{}));
+        for(bool nightly:{false,true}) {
+            const auto expanded=MenuScript::expand(versionLines,{},[&](const std::string& key){return nightly&&key=="nightly_build";});
+            bool buildLabel=false,versionLabel=false;
+            for(const auto& line:expanded) {
+                if(line.parts.size()<2)continue;
+                buildLabel|=line.parts[1].find("Build ID:")!=std::string::npos;
+                versionLabel|=line.parts[1].find("Version:")==0||line.parts[1].find("Current Version:")==0;
+            }
+            require(buildLabel==nightly&&versionLabel!=nightly,"Nightly uses build ID, other channels use the version");
+        }
+    }
     std::cout<<"Quick launch tests passed\n";
 }

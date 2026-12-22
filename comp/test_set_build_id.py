@@ -82,6 +82,14 @@ class BuildIdTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(config, original)
 
+    def test_nightly_display_stamp_keeps_release_version(self):
+        for branch, expected in (("nightly", "nightly"), ("main", "stable"), ("prerelease", "prerelease")):
+            with self.subTest(branch=branch):
+                result, config, _ = self.run_stamp(version="3.0.1", branch=branch, timestamp_mode=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((config["version"], config["version_id"], config["build_channel"]),
+                                 ("3.0.1", 1797670800, expected))
+
     def test_channel_and_edition_preserved(self):
         result, config, _ = self.run_stamp(branch="prerelease", lite="ON")
         self.assertEqual(result.returncode, 0, result.stderr)

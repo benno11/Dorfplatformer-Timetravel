@@ -207,6 +207,7 @@ struct SlimRuntime {
     bool difficultyAssetLoaded = false;
     std::unordered_map<std::string, std::string> scriptSources;
     std::vector<SlimLevelEntry> localLevels, onlineLevels, quickHighlights;
+    QuickLaunch::Rotation quickRotation;
     std::string sheetOwner;
     Uint64 sheetOpenedAt=0,sheetClosingAt=0;
     bool localLevelsLoaded = false, onlineLevelsLoaded = false;
@@ -1568,6 +1569,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     auto flag = [&](const std::string& key, bool value) { v[key] = value ? "true" : "false"; };
     auto row = [&](const std::string& table, MenuScript::Row fields) { runtime.menuRows[table].push_back(std::move(fields)); };
     flag("android", SDL_GetPlatform() == std::string("Android"));
+    flag("nightly_build", PLATFORMER_BUILD_NIGHTLY != 0);
     flag("mods_available", ctx.mods != nullptr);
     v["mods_platform"] = NativeMods::Loader::platform();
     v["client_version"] = fallbackText(ctx.versionString,"dev");
@@ -1690,6 +1692,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
             {"name",CharacterCreator::partNames[i]},{"texture",CharacterCreator::textureNames[a.textures[i]]}});
     }
     if(name=="quicklaunch") {
+        if(runtime.sheetOwner!="quicklaunch")runtime.quickRotation={};
         const int active=std::clamp(slot,0,kSaveSlotCount-1);
         bool hasSaves=false;
         for(int offset=0;offset<kSaveSlotCount;++offset) {
@@ -1713,10 +1716,13 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
         if(online) {
             (void)cachedSlimLevels(true,runtime,ctx);
             if(runtime.onlineCatalog) {
-                const auto days=std::chrono::duration_cast<std::chrono::hours>(
-                    std::chrono::system_clock::now().time_since_epoch()).count()/24;
                 const auto& catalog=runtime.onlineCatalog->levels;
-                for(const auto index:QuickLaunch::dailyPicks(catalog.size(),static_cast<std::uint64_t>(std::max<std::int64_t>(0,days)))) {
+                if(!catalog.empty()&&!runtime.quickRotation.started) {
+                    const auto epoch=std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    runtime.quickRotation.begin(SDL_GetTicks(),static_cast<std::uint64_t>(std::max<std::int64_t>(0,epoch))/QuickLaunch::rotationMilliseconds);
+                }
+                for(const auto index:QuickLaunch::rotationPicks(catalog.size(),runtime.quickRotation.round)) {
                     const auto& level=catalog[index];
                     const auto label=QuickLaunch::label(level.displayName.empty()?level.label:level.displayName,48)+
                         difficultySuffix(level.difficulty)+(level.owner.empty()?"":" by "+QuickLaunch::label(level.owner,24));
@@ -3396,6 +3402,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             runtime.scrollY = SlimMenuLayout::reveal(layoutFor(menu, runtime, ctx), buttonItemIndex(menu, selected), 0.0f);
         }
         bool draggingScrollbar = false, touchActive = false, touchDragged = false, touchCanScroll = false;
+        bool quickCatalogRefreshPending=false;
         int draggingSlider = -1;
         bool sliderUsesTouch = false;
         bool exitTouchActive = false;
@@ -3531,7 +3538,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 }
                 if (currentMenu == "leveldetail") reloadOnline = true;
             }
-            if (reloadOnline && (currentMenu == "onlinelevels" || currentMenu=="quicklaunch" ||
+            if(reloadOnline && currentMenu=="quicklaunch")quickCatalogRefreshPending=true;
+            if (reloadOnline && (currentMenu == "onlinelevels" ||
                 (currentMenu == "leveldetail" && runtime.vars["detail_source"] == "online"))) {
                 if (const MenuItem* focused = buttonAt(menu, selected)) {
                     restoreCommand = focused->command;
@@ -4023,6 +4031,29 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         }
                     }
                 }
+            }
+            // Drain input against the displayed recommendation snapshot first.
+            // A timer/catalog change must never remap a row while a finger is
+            // held down or an existing click/scroll gesture is still active.
+            if(currentMenu=="quicklaunch" && !runtime.sheetClosingAt) {
+                const bool interacting=touchActive||sheetDrag||exitTouchActive||draggingScrollbar||draggingSlider>=0||
+                    (SDL_GetMouseState(nullptr,nullptr)&SDL_BUTTON_LMASK)!=0;
+                const auto now=SDL_GetTicks();
+                if(quickCatalogRefreshPending&&!interacting) {
+                    // Loading or refreshing the catalog can insert/remove rows.
+                    // Restore the existing non-recommendation focus by action.
+                    if(const MenuItem* focused=buttonAt(menu,selected)) {
+                        restoreCommand=focused->command;
+                        restoreArgument=focused->arg;
+                        restoreLabel=focused->label;
+                        restoreSelection=true;
+                    }
+                    runtime.quickRotation.restartInterval(now);
+                    goto next_menu;
+                }
+                if(quickOnlineEnabled(ctx)&&runtime.onlineCatalog&&
+                    runtime.quickRotation.advanceIfDue(now,runtime.onlineCatalog->levels.size(),interacting))
+                    goto next_menu;
             }
             presentMenuFrame(menu, runtime, ctx, selected, &layout);
             FrameRateCaps::wait(frameStartNs,ctx.renderFpsCap ? *ctx.renderFpsCap : 60);

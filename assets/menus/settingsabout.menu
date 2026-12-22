@@ -4,6 +4,10 @@ center
 title "About"
 include settingssidebar
 button "Game: ${about_game_name}" copy "${about_game_name}"
+when nightly_build
+button "Build ID: ${about_version_id}" copy "${about_version_id}"
+otherwise
 button "Version: ${about_version}" copy "${about_version}"
+endwhen
 button "Sandbox Version: ${about_sandbox_version}" copy "${about_sandbox_version}"
 button "Advanced" menu settingsaboutadvanced

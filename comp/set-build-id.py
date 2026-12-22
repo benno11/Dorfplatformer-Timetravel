@@ -59,6 +59,7 @@ def main() -> int:
     if timestamp_mode:
         data["build_timestamp"] = dt.datetime.fromtimestamp(build_id, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     branch = os.environ.get("GITHUB_REF_NAME", "")
+    data["build_channel"] = branch if branch in ("nightly", "prerelease") else "stable"
     if branch in ("nightly", "prerelease"):
         data["update_channel"] = branch
     data["update_edition"] = "lite" if os.environ.get("PLATFORMER_LITE_EDITION") in ("ON", "1", "true") else "full"

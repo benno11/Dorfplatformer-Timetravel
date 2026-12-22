@@ -10,16 +10,33 @@
 namespace QuickLaunch {
 inline constexpr std::uint64_t slideMilliseconds=220;
 
+inline constexpr std::uint64_t rotationMilliseconds=15000;
+inline constexpr std::size_t recommendationCount=3;
+
 // Rotate across the complete, ID-sorted public catalog, not just the first
-// search page or the most downloaded levels. The same UTC day is repeatable.
-inline std::vector<std::size_t> dailyPicks(std::size_t count,std::uint64_t day,std::size_t limit=3) {
+// search page or the most downloaded levels. Wrap at the end of the catalog.
+inline std::vector<std::size_t> rotationPicks(std::size_t count,std::uint64_t round,std::size_t limit=recommendationCount) {
     std::vector<std::size_t> picks;
     if(!count || !limit)return picks;
     limit=std::min(limit,count);
-    const auto start=static_cast<std::size_t>((day%count)*limit%count);
+    const auto start=static_cast<std::size_t>((round%count)*limit%count);
     for(std::size_t i=0;i<limit;++i)picks.push_back((start+i)%count);
     return picks;
 }
+// A newly shown set gets a full 15 seconds. Use a monotonic clock for the
+// interval, and a wall-clock seed only to vary the first set across openings.
+struct Rotation {
+    std::uint64_t round=0, shownAt=0;
+    bool started=false;
+    void begin(std::uint64_t now,std::uint64_t seed) {
+        round=seed;shownAt=now;started=true;
+    }
+    void restartInterval(std::uint64_t now) {if(started)shownAt=now;}
+    bool advanceIfDue(std::uint64_t now,std::size_t count,bool interacting=false) {
+        if(!started||interacting||count<=recommendationCount||now<shownAt||now-shownAt<rotationMilliseconds)return false;
+        ++round;shownAt=now;return true;
+    }
+};
 inline int slideOffset(int settledY,int hiddenY,std::uint64_t elapsed,bool closing=false) {
     const double t=std::clamp(double(elapsed)/slideMilliseconds,0.0,1.0);
     const double fraction=closing?t*t:(1.0-t)*(1.0-t)*(1.0-t);

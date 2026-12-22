@@ -1,10 +1,14 @@
 #include "TitleMenuLayout.h"
+#include "BuildVersionDisplay.h"
 #include "MenuScriptTemplate.h"
 #include <cstdlib>
 #include <iostream>
 #include <utility>
 static void require(bool ok) { if (!ok) std::abort(); }
 int main() {
+    require(BuildVersionDisplay::title("3.0.1","1797670800",true)=="Build 1797670800");
+    require(BuildVersionDisplay::title("3.0.1","1797670800",false)=="v3.0.1");
+    require(BuildVersionDisplay::title("","",true)=="Build dev");
     for (auto size : {std::pair<int,int>{667,375}, {1334,750}, {2400,1080}, {1920,1080}, {640,480}, {375,667}}) {
         for (float scale : {0.5f,1.0f,2.0f,4.0f}) {
             for (bool editor : {false,true}) {

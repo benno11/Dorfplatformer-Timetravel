@@ -33,6 +33,8 @@ $header = $template.Replace('@PLATFORMER_BUILD_TIMESTAMP@', (Get-Date -Format 'y
 $header = $header.Replace('@PLATFORMER_BUILD_TIMEZONE@', (Get-Date -Format 'zzz'))
 $header = $header.Replace('@PLATFORMER_APP_VERSION_STRING@', [string]$config.version)
 $header = $header.Replace('@PLATFORMER_APP_VERSION_ID@', [string]$versionCode)
+$nightlyFlag = if ($config.build_channel -eq 'nightly' -or $env:GITHUB_REF_NAME -eq 'nightly') { '1' } else { '0' }
+$header = $header.Replace('@PLATFORMER_BUILD_NIGHTLY@', $nightlyFlag)
 if ($header -match '@PLATFORMER_\w+@') { throw "Unresolved Android build metadata placeholder." }
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)

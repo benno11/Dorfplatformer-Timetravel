@@ -2,6 +2,7 @@
 #include "IosAppSleep.h"
 #include "EditionPolicy.h"
 #include "BuildInfo.h"
+#include "BuildVersionDisplay.h"
 #include "FrontendMenu.h"
 #include "ModalBackdrop.h"
 #include "AndroidRetirement.h"
@@ -978,7 +979,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 {"client_version_id", ctx.versionIdString.empty() ? "dev" : ctx.versionIdString},
                 {"edition_label", Edition::lite ? " | Lite" : ""}
             };
-            const std::string versionText=useNewTitleMenu ? MenuScript::substitute(titleMenu.text("version_label"),versionFields) : std::string("v")+(ctx.versionString.empty()?"dev":ctx.versionString);
+            const std::string versionText=PLATFORMER_BUILD_NIGHTLY||!useNewTitleMenu
+                ? BuildVersionDisplay::title(ctx.versionString,ctx.versionIdString,PLATFORMER_BUILD_NIGHTLY!=0)
+                : MenuScript::substitute(titleMenu.text("version_label"),versionFields);
             const std::string copyrightText=titleMenu.text("copyright_label");
             if(useNewTitleMenu) {
                 // The handle remains above the version footer at every aspect ratio.
