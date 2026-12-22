@@ -1943,13 +1943,6 @@ void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focus
     const bool enabled = !menuNetworkBusy(runtime);
     const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, exitRect, focused,
         ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, enabled);
-    if(UnifiedMenu::enabled()) {
-        UnifiedMenu::button(ctx.ren,animatedRect,focused,true,255,!enabled);
-        const int size=std::max(1,std::min(animatedRect.w,animatedRect.h)-12);
-        UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Close,SDL_Rect{animatedRect.x+(animatedRect.w-size)/2,
-            animatedRect.y+(animatedRect.h-size)/2,size,size},enabled?UnifiedMenu::danger:UnifiedMenu::muted);
-        return;
-    }
     if (runtime.menuTexture) {
         Uint8 red = 255, green = 255, blue = 255;
         SDL_GetTextureColorMod(runtime.menuTexture, &red, &green, &blue);
@@ -2018,7 +2011,8 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         const bool focused = i == runtime.difficultyFocus;
         const auto rect = runtime.buttonAnimations.drawRect(10000 + i, layout.buttons[i], focused,
             ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, !runtime.difficultySaving);
-        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,rect,chosen||focused,i==11,255,runtime.difficultySaving);
+        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,rect,chosen||focused,i==11,255,runtime.difficultySaving,
+            UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
         else drawFrostedMenuButton(runtime, ctx.ren, rect,
             chosen ? SDL_Color{65,135,170,255} : SDL_Color{48,73,98,255});
         if (i <= 9) {
@@ -2236,7 +2230,8 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const std::string sliderLabel = label + ": " + std::to_string((int)std::lround(value * 100.0f / 128.0f)) + "%";
             const int textScale = MeasureTextWidth(2, sliderLabel) <= r.w - 16 ? 2 : 1;
             if(UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ctx.ren,r,isSelected);
+                UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false,
+                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
                 UnifiedMenu::label(ctx.ren,SDL_Rect{r.x+4,r.y+4,r.w-8,std::max(1,r.h-36)},
                     UnifiedMenu::forAction(item.command,item.arg),sliderLabel,textScale);
             } else DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(textScale, sliderLabel)) / 2, r.y + 8, textScale, sliderLabel);
@@ -2280,7 +2275,8 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
                 if(runtime.vars["feature_experiments_next"]=="ENABLED")glyph=UnifiedMenu::Icon::ToggleOn;
             }
             const bool disabled=item.command=="updater"&&!runtime.updater.canAct();
-            UnifiedMenu::button(ctx.ren,r,isSelected,UnifiedMenu::destructive(glyph),255,disabled);
+            UnifiedMenu::button(ctx.ren,r,isSelected,UnifiedMenu::destructive(glyph),255,disabled,
+                UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
             UnifiedMenu::label(ctx.ren,r,glyph,label,2,255,item.labelHorizontal==SlimMenuLayout::Align::Start,disabled);
             continue;
         }
@@ -2288,7 +2284,8 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const Uint8 brightness = isSelected ? 255 : 205;
             SDL_SetTextureColorMod(runtime.menuTexture, brightness, brightness, brightness);
         }
-        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,r,isSelected);
+        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false,
+                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames,"button_genreaic"));
         else drawFrostedMenuButton(runtime, ctx.ren, r,
             isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, sheetMoving?nullptr:&runtime.buttonBackdrop);
         if (runtime.menuTexture) SDL_SetTextureColorMod(runtime.menuTexture, 255, 255, 255);

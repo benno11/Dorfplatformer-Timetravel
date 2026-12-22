@@ -25,6 +25,15 @@ int main() {
     assert(forAction("decrease")==Icon::Minus);
     assert(forAction("unknown")==Icon::Forward);
     assert(destructive(Icon::Trash)&&destructive(Icon::Close)&&!destructive(Icon::Back));
+    const auto normal=buttonTint(ButtonShape::Row,false,false,false);
+    const auto focus=buttonTint(ButtonShape::Row,true,false,false);
+    const auto disabled=buttonTint(ButtonShape::Row,true,false,true);
+    assert(normal.r==normal.g&&normal.g==normal.b&&focus.r>normal.r&&disabled.r<normal.r);
+    const auto play=buttonInk(Icon::Play,ButtonShape::Title);
+    const auto quit=buttonInk(Icon::Close,ButtonShape::Title);
+    assert(play.g>play.r&&play.g>play.b&&quit.r>quit.g&&quit.r>quit.b);
+    assert(buttonInk(Icon::Settings,ButtonShape::Title).r<100);
+    assert(buttonInk(Icon::Settings,ButtonShape::Row).r>220);
     for(int w=1;w<=640;w+=3) for(int h=1;h<=160;h+=3) {
         const SDL_Rect r{8,12,w,h};
         const auto l=labelLayout(r);

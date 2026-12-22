@@ -46,7 +46,7 @@ In **Settings → General Settings → A/B Experiments**, cycle each registered 
 
 ## Unified menu design (feature ID 5)
 
-A shared rounded midnight-blue panel and button style, cyan focus and slider states, red destructive actions, and scalable original line icons are used by the title, scripted Slim menus (including settings, profile, online levels, save selection, quick launch and popups), gameplay pause controls, loading panels, connection feedback and editor menus. Existing layouts, input, actions, sprite-based content artwork, existing experiment eligibility, and platform-native dialogs are preserved. Feature 5 works independently from IDs 1–4, including when the original title is selected. It can be forced on or off from A/B Experiments; the global disable overrides it. The renderer uses SDL geometry without importing additional menu assets.
+A shared rounded midnight-blue panel style, the original game's white rounded title-button sprites, gray inset-outline row sprites, and circular pause-button sprites, subtle focus outlines, cyan slider states, red destructive icons, and scalable original line icons are used by the title, scripted Slim menus (including settings, profile, online levels, save selection, quick launch and popups), gameplay pause controls, loading panels, connection feedback and editor menus. Existing layouts, input, actions, sprite-based content artwork, existing experiment eligibility, and platform-native dialogs are preserved. Feature 5 works independently from IDs 1–4, including when the original title is selected. It can be forced on or off from A/B Experiments; the global disable overrides it. The renderer uses SDL geometry without importing additional menu assets.
 
 ## Verification
 

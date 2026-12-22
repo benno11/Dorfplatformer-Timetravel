@@ -86,6 +86,43 @@ int main() {
         assert(visible);
     }
     SDL_DestroySurface(output);
+    // Draw a synthetic atlas cell using the same nine-grid path as the
+    // original generic button. The center stretches but the six-pixel
+    // dark border does not, and texture state must not leak to other sprites.
+    auto* atlasSurface=SDL_CreateSurface(24,24,SDL_PIXELFORMAT_RGBA8888);
+    assert(atlasSurface);
+    SDL_FillSurfaceRect(atlasSurface,nullptr,SDL_MapSurfaceRGBA(atlasSurface,24,24,24,255));
+    SDL_Rect face{6,6,12,12};
+    SDL_FillSurfaceRect(atlasSurface,&face,SDL_MapSurfaceRGBA(atlasSurface,119,119,119,255));
+    auto* atlas=SDL_CreateTextureFromSurface(renderer,atlasSurface);
+    SDL_DestroySurface(atlasSurface);
+    assert(atlas);
+    SDL_SetTextureScaleMode(atlas,SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureColorMod(atlas,21,42,63);
+    SDL_SetTextureAlphaMod(atlas,123);
+    SDL_SetTextureBlendMode(atlas,SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(renderer,0,0,0,255);SDL_RenderClear(renderer);
+    const UnifiedMenu::ButtonArtwork art{atlas,{0,0,24,24},UnifiedMenu::ButtonShape::Row};
+    assert(UnifiedMenu::drawButtonArtwork(renderer,SDL_FRect{10,10,180,40},art,
+        SDL_Color{255,255,255,255},255));
+    SDL_GetTextureColorMod(atlas,&r,&g,&b);
+    assert(r==21&&g==42&&b==63);
+    SDL_GetTextureAlphaMod(atlas,&a);assert(a==123);
+    SDL_BlendMode restoredBlend{};SDL_GetTextureBlendMode(atlas,&restoredBlend);
+    assert(restoredBlend==SDL_BLENDMODE_NONE);
+    output=SDL_RenderReadPixels(renderer,nullptr);assert(output);
+    Uint8 edgeR=0,centerR=0;
+    assert(SDL_ReadSurfacePixel(output,12,30,&edgeR,&g,&b,&a));
+    assert(SDL_ReadSurfacePixel(output,17,30,&centerR,&g,&b,&a));
+    assert(edgeR<50&&centerR>90); // border remains 6 px in a 180px row
+    SDL_DestroySurface(output);
+    using UnifiedMenu::ButtonShape;
+    for(const auto shape:{ButtonShape::Title,ButtonShape::Pause}) {
+        UnifiedMenu::button(renderer,SDL_Rect{20,60,48,48},true,false,255,false,{atlas,{0,0,24,24},shape});
+        // Missing textures must use the matching generic silhouette instead.
+        UnifiedMenu::button(renderer,SDL_Rect{80,60,48,48},false,false,255,false,{nullptr,{},shape});
+    }
+    SDL_DestroyTexture(atlas);
     UnifiedMenu::setEnabled(false);
     SDL_DestroyTexture(target);SDL_DestroyRenderer(renderer);SDL_DestroySurface(surface);SDL_Quit();
 }

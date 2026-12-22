@@ -8919,6 +8919,9 @@ int RunGameApp(int argc, char** argv) {
             SDL_Rect overlay{0, 0, screenW, screenH};
             SDL_RenderFillRect(ren, &overlay);
 
+            const auto pauseButtonArt=UnifiedMenu::enabled()
+                ? UnifiedMenu::artwork(pauseTex,pauseFrames,"buttonbg",UnifiedMenu::ButtonShape::Pause)
+                : UnifiedMenu::ButtonArtwork{};
             bool hasPanel = pauseTex && pauseFrames.count(pauseMenuScript.text("panel_sprite")) != 0;
             bool hasContinue = pauseTex && pauseFrames.count(pauseMenuScript.control("resume").sprite) != 0;
             bool hasRestart = pauseTex && pauseFrames.count(pauseMenuScript.control("restart").sprite) != 0;
@@ -8975,9 +8978,9 @@ int RunGameApp(int argc, char** argv) {
                 restartDst = pauseButtonAnimations.drawRect(1, restartDst, pauseSelection == 1, win, screenW, screenH);
                 exitDst = pauseButtonAnimations.drawRect(2, exitDst, pauseSelection == 2, win, screenW, screenH);
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha,pauseButtonArt);
+                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha,pauseButtonArt);
+                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha,pauseButtonArt);
                     SDL_SetTextureAlphaMod(pauseTex,255);
                 } else {
                 renderFrame(ren, pauseTex, continueFrame, contDst);
@@ -9048,7 +9051,7 @@ int RunGameApp(int argc, char** argv) {
             auto buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite);
             if (buttonFrame == pauseFrames.end()) buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite + ".png");
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha);
+                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha,pauseButtonArt);
             } else if (pauseTex && buttonFrame != pauseFrames.end()) {
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
                 renderFrame(ren, pauseTex, buttonFrame->second, settingsDraw);

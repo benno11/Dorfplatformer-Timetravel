@@ -1,4 +1,5 @@
 #include "UnifiedMenuStyle.h"
+#include <memory>
 #include "EditorCanvas.h"
 #include "ResizeHoldRepeat.h"
 #include "ModalBackdrop.h"
@@ -329,6 +330,13 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editornew.menu"));
 
     NewLevelPromptResult out;
+    std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> newButtonTexture(nullptr,SDL_DestroyTexture);
+    UnifiedMenu::ButtonArtwork newButtonArt{};
+    if(UnifiedMenu::enabled()) {
+        newButtonTexture.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
+        if(newButtonTexture) SDL_SetTextureScaleMode(newButtonTexture.get(),SDL_SCALEMODE_NEAREST);
+        newButtonArt=UnifiedMenu::artwork(newButtonTexture.get(),loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"),"button_genreaic");
+    }
     bool running = true;
     int selectedRow = 0; // 0 name, 1 width, 2 height, 3 create, 4 cancel
     bool promptTextInputActive = false;
@@ -546,7 +554,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
 
         auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& text) {
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ren,r,selected);
+                UnifiedMenu::button(ren,r,selected,false,255,false,newButtonArt);
                 UnifiedMenu::label(ren,r,r.x==rowName.x&&r.y==rowName.y?UnifiedMenu::Icon::Edit:UnifiedMenu::Icon::Grid,text,2,255,true);
                 return;
             }
@@ -558,7 +566,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         };
         auto drawAdjustButton = [&](const SDL_Rect& r, const char* label) {
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ren,r);
+                UnifiedMenu::button(ren,r,false,false,255,false,newButtonArt);
                 UnifiedMenu::label(ren,r,*label=='+'?UnifiedMenu::Icon::Plus:UnifiedMenu::Icon::Minus,label);
                 return;
             }
@@ -577,9 +585,9 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         drawAdjustButton(rowHPlus, "+");
 
         if (UnifiedMenu::enabled()) {
-            UnifiedMenu::button(ren,createBtn,selectedRow==3);
+            UnifiedMenu::button(ren,createBtn,selectedRow==3,false,255,false,newButtonArt);
             UnifiedMenu::label(ren,createBtn,UnifiedMenu::Icon::Plus,menuScript.control("create").label);
-            UnifiedMenu::button(ren,cancelBtn,selectedRow==4,true);
+            UnifiedMenu::button(ren,cancelBtn,selectedRow==4,true,255,false,newButtonArt);
             UnifiedMenu::label(ren,cancelBtn,UnifiedMenu::Icon::Close,menuScript.control("cancel").label);
         } else {
         SDL_SetRenderDrawColor(ren, selectedRow == 3 ? 70 : 55, selectedRow == 3 ? 110 : 85, selectedRow == 3 ? 90 : 65, 255);
@@ -618,7 +626,7 @@ public:
     void draw(SDL_Renderer* ren, const SDL_Rect& rect, bool active = false, bool panel = false) {
         if (UnifiedMenu::enabled()) {
             if (panel) UnifiedMenu::panel(ren,rect);
-            else UnifiedMenu::button(ren,rect,active);
+            else UnifiedMenu::button(ren,rect,active,false,255,false,UnifiedMenu::artwork(texture,frames,"button_genreaic"));
             return;
         }
         auto frame = frames.find(panel ? "window" : "button_genreaic");
@@ -732,8 +740,8 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
             else DrawGameText(ren, rows[row].x + (rows[row].w - MeasureTextWidth(2, label)) / 2, rows[row].y + 14, 2, label);
             if (row < 3) {
                 if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::icon(ren,UnifiedMenu::Icon::Minus,SDL_Rect{rows[row].x+12,rows[row].y+8,28,28});
-                    UnifiedMenu::icon(ren,UnifiedMenu::Icon::Plus,SDL_Rect{rows[row].x+rows[row].w-40,rows[row].y+8,28,28});
+                    UnifiedMenu::icon(ren,UnifiedMenu::Icon::Minus,SDL_Rect{rows[row].x+12,rows[row].y+8,28,28},UnifiedMenu::buttonInk(UnifiedMenu::Icon::Minus));
+                    UnifiedMenu::icon(ren,UnifiedMenu::Icon::Plus,SDL_Rect{rows[row].x+rows[row].w-40,rows[row].y+8,28,28},UnifiedMenu::buttonInk(UnifiedMenu::Icon::Plus));
                 } else {
                     DrawGameText(ren, rows[row].x + 20, rows[row].y + 14, 2, "-");
                     DrawGameText(ren, rows[row].x + rows[row].w - 32, rows[row].y + 14, 2, "+");

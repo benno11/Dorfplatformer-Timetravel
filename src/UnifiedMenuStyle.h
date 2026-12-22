@@ -15,8 +15,8 @@ inline void setEnabled(bool value) { activeSession=value; }
 inline bool enabled() { return activeSession; }
 
 inline constexpr SDL_Color panelColor{18,30,44,238};
-inline constexpr SDL_Color buttonColor{32,48,65,240};
-inline constexpr SDL_Color focusColor{38,81,106,250};
+inline constexpr SDL_Color buttonColor{119,119,119,242}; // DF_Menus generic button face.
+inline constexpr SDL_Color focusColor{137,137,137,250};
 inline constexpr SDL_Color borderColor{88,119,145,215};
 inline constexpr SDL_Color accent{111,218,237,255};
 inline constexpr SDL_Color textColor{238,247,252,255};
@@ -64,18 +64,80 @@ inline void panel(SDL_Renderer* ren,SDL_FRect r,Uint8 alpha=255) {
     rounded(ren,r,radius,faded(panelColor,alpha),faded(borderColor,alpha));
 }
 inline void panel(SDL_Renderer* ren,const SDL_Rect& r,Uint8 alpha=255) { panel(ren,rect(r),alpha); }
-inline void button(SDL_Renderer* ren,SDL_FRect r,bool focused=false,bool destructive=false,Uint8 alpha=255,bool disabled=false) {
-    SDL_Color fill=focused?focusColor:buttonColor,edge=focused?accent:borderColor;
-    if(destructive) {fill=focused?SDL_Color{95,48,64,250}:SDL_Color{56,38,51,240};edge=focused?danger:SDL_Color{143,83,98,220};}
-    if(disabled) {fill={28,39,50,218};edge={65,83,100,188};}
-    rounded(ren,r,std::min(11.f,std::min(r.w,r.h)*.22f),faded(fill,alpha),faded(edge,alpha));
-    if(focused && !disabled && r.w>14 && r.h>12) {
-        const SDL_FRect marker{r.x+3,r.y+r.h*.26f,3,r.h*.48f};
-        rounded(ren,marker,1.5f,faded(edge,alpha));
+// Use the original game atlas for each kind of control. This is a borrowed
+// view of an already-loaded texture; ownership stays in each menu renderer.
+enum class ButtonShape { Row, Title, Pause };
+struct ButtonArtwork {
+    SDL_Texture* texture=nullptr;
+    SDL_Rect source{};
+    ButtonShape shape=ButtonShape::Row;
+};
+template<class Frames>
+inline ButtonArtwork artwork(SDL_Texture* texture,const Frames& frames,const char* name,ButtonShape shape=ButtonShape::Row) {
+    auto found=frames.find(name);
+    if(found==frames.end()) found=frames.find(std::string(name)+".png");
+    if(!texture||found==frames.end()||found->second.rotated) return {nullptr,{},shape};
+    return {texture,found->second.rect,shape};
+}
+inline SDL_Color buttonTint(ButtonShape shape,bool focused,bool destructive,bool disabled) {
+    const Uint8 brightness=disabled?145:(focused?255:(shape==ButtonShape::Title?242:224));
+    if(destructive && shape==ButtonShape::Row && !disabled)
+        return {brightness,Uint8(brightness*9/10),Uint8(brightness*9/10),255};
+    return {brightness,brightness,brightness,255};
+}
+inline bool drawButtonArtwork(SDL_Renderer* ren,SDL_FRect r,const ButtonArtwork& art,SDL_Color tint,Uint8 alpha) {
+    if(!art.texture || art.source.w<=0 || art.source.h<=0) return false;
+    Uint8 red=255,green=255,blue=255,oldAlpha=255;
+    SDL_BlendMode blend=SDL_BLENDMODE_BLEND;
+    SDL_GetTextureColorMod(art.texture,&red,&green,&blue);
+    SDL_GetTextureAlphaMod(art.texture,&oldAlpha);
+    SDL_GetTextureBlendMode(art.texture,&blend);
+    SDL_SetTextureBlendMode(art.texture,SDL_BLENDMODE_BLEND);
+    SDL_SetTextureColorMod(art.texture,tint.r,tint.g,tint.b);
+    SDL_SetTextureAlphaMod(art.texture,faded(SDL_Color{255,255,255,art.shape==ButtonShape::Row?Uint8(242):Uint8(255)},alpha).a);
+    const auto src=rect(art.source);
+    bool drawn=false;
+    if(art.shape==ButtonShape::Row) {
+        const float border=std::min({6.f,src.w*.49f,src.h*.49f});
+        const float scale=std::min(1.f,std::min(r.w,r.h)/(2*border));
+        // Preserve the original dark inset border even on long, narrow rows.
+        drawn=SDL_RenderTexture9Grid(ren,art.texture,&src,border,border,border,border,scale,&r);
+    } else {
+        drawn=SDL_RenderTexture(ren,art.texture,&src,&r);
+    }
+    SDL_SetTextureColorMod(art.texture,red,green,blue);
+    SDL_SetTextureAlphaMod(art.texture,oldAlpha);
+    SDL_SetTextureBlendMode(art.texture,blend);
+    return drawn;
+}
+inline void button(SDL_Renderer* ren,SDL_FRect r,bool focused=false,bool destructive=false,Uint8 alpha=255,
+                   bool disabled=false,ButtonArtwork art={}) {
+    if(!ren||r.w<=0||r.h<=0)return;
+    const auto tint=buttonTint(art.shape,focused,destructive,disabled);
+    const float minimum=std::min(r.w,r.h);
+    const float radius=art.shape==ButtonShape::Pause?minimum*.5f:
+        art.shape==ButtonShape::Title?minimum*.13f:0.f;
+    if(!drawButtonArtwork(ren,r,art,tint,alpha)) {
+        // Asset-free fallback retains the original silhouettes and inset border
+        // rather than returning to the experimental dark flat button.
+        const SDL_Color face=art.shape==ButtonShape::Title?SDL_Color{245,245,245,255}:
+            focused?focusColor:buttonColor;
+        auto fill=SDL_Color{Uint8(unsigned(face.r)*tint.r/255),Uint8(unsigned(face.g)*tint.g/255),
+            Uint8(unsigned(face.b)*tint.b/255),face.a};
+        rounded(ren,r,radius,faded(fill,alpha),faded(SDL_Color{151,151,151,255},alpha));
+        const float border=std::clamp(minimum*.04f,1.f,4.f);
+        rounded(ren,inset(r,border),std::max(0.f,radius-border),SDL_Color{0,0,0,0},
+            faded(SDL_Color{20,20,20,255},alpha));
+    }
+    if(focused&&!disabled) {
+        const SDL_Color edge=faded(SDL_Color{211,226,240,255},alpha);
+        // Keep the focus outline on the original silhouette (circle, tile or row).
+        rounded(ren,inset(r,1.f),std::max(0.f,radius-1.f),SDL_Color{0,0,0,0},edge);
     }
 }
-inline void button(SDL_Renderer* ren,const SDL_Rect& r,bool focused=false,bool destructive=false,Uint8 alpha=255,bool disabled=false) {
-    button(ren,rect(r),focused,destructive,alpha,disabled);
+inline void button(SDL_Renderer* ren,const SDL_Rect& r,bool focused=false,bool destructive=false,Uint8 alpha=255,
+                   bool disabled=false,ButtonArtwork art={}) {
+    button(ren,rect(r),focused,destructive,alpha,disabled,art);
 }
 
 enum class Icon { Play, Settings, Edit, Back, Forward, Close, Check, ToggleOn, ToggleOff,
@@ -147,6 +209,19 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
     return Icon::Forward;
 }
 inline bool destructive(Icon icon) { return icon==Icon::Trash||icon==Icon::Close; }
+// Original buttons have a light gray/white face. The new glyphs keep the
+// recognizable green play/edit and red exit accents on the title/pause tiles.
+inline SDL_Color buttonInk(Icon glyph,ButtonShape shape=ButtonShape::Row,bool disabled=false) {
+    if(shape==ButtonShape::Title) {
+        if(disabled)return {105,105,105,255};
+        if(glyph==Icon::Play||glyph==Icon::Edit)return {37,118,16,255};
+        return destructive(glyph)?SDL_Color{177,33,40,255}:SDL_Color{70,70,70,255};
+    }
+    if(shape==ButtonShape::Pause)
+        return disabled?SDL_Color{69,69,69,255}:destructive(glyph)?SDL_Color{92,18,18,255}:SDL_Color{33,33,33,255};
+    return disabled?SDL_Color{189,189,189,255}:destructive(glyph)?SDL_Color{255,206,206,255}:SDL_Color{250,250,250,255};
+}
+
 
 // Original normalized line glyphs. Each icon is batched into one geometry call,
 // so scaling them to desktop or mobile does not require fonts, atlases or I/O.
@@ -251,7 +326,7 @@ inline LabelLayout labelLayout(SDL_Rect r) {
 inline void label(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::string& value,
                   int scale=2,Uint8 alpha=255,bool alignLeft=false,bool disabled=false) {
     const auto layout=labelLayout(r);
-    const SDL_Color ink=faded(disabled?muted:(destructive(glyph)?danger:accent),alpha);
+    const SDL_Color ink=faded(buttonInk(glyph,ButtonShape::Row,disabled),alpha);
     if(value=="+"||value=="-") {
         const int size=std::max(0,std::min(r.w,r.h)-12);
         icon(ren,glyph,SDL_Rect{r.x+(r.w-size)/2,r.y+(r.h-size)/2,size,size},ink);return;
@@ -269,20 +344,22 @@ inline void label(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::stri
     const int x=layout.text.x+(alignLeft?0:std::max(0,(layout.text.w-MeasureTextWidth(scale,visible))/2));
     DrawTextColored(ren,x,r.y+std::max(0,(r.h-scale*10)/2),scale,visible,faded(disabled?muted:textColor,alpha));
 }
-inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::string& value,bool focused=false,Uint8 alpha=255) {
-    button(ren,r,focused,destructive(glyph),alpha);
-    // Square title/pause actions use a large glyph with a caption underneath,
-    // or a glyph-only fallback when the native hitbox is very small.
-    if(r.w<60||r.h<46) {
-        const int size=std::max(0,std::min(r.w,r.h)-12);
-        icon(ren,glyph,SDL_Rect{r.x+(r.w-size)/2,r.y+(r.h-size)/2,size,size},faded(destructive(glyph)?danger:accent,alpha));return;
+inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::string& value,bool focused=false,Uint8 alpha=255,ButtonArtwork art={}) {
+    button(ren,r,focused,destructive(glyph),alpha,false,art);
+    const auto ink=faded(buttonInk(glyph,art.shape),alpha);
+    const auto caption=faded(art.shape==ButtonShape::Title?SDL_Color{30,30,30,255}:textColor,alpha);
+    // Title tiles have a caption; the original circular pause buttons keep
+    // their centered glyph-only arrangement.
+    if(art.shape==ButtonShape::Pause||r.w<60||r.h<46) {
+        const int size=std::max(0,int(std::min(r.w,r.h)*.70f));
+        icon(ren,glyph,SDL_Rect{r.x+(r.w-size)/2,r.y+(r.h-size)/2,size,size},ink);return;
     }
-    const int size=std::max(0,std::min(r.w-16,int(r.h*.45f)));
-    icon(ren,glyph,SDL_Rect{r.x+(r.w-size)/2,r.y+std::max(2,int(r.h*.10f)),size,size},faded(destructive(glyph)?danger:accent,alpha));
+    const int size=std::max(0,std::min(r.w-16,int(r.h*(art.shape==ButtonShape::Title?.57f:.45f))));
+    icon(ren,glyph,SDL_Rect{r.x+(r.w-size)/2,r.y+std::max(2,int(r.h*.10f)),size,size},ink);
     int scale=r.h>=90?2:1;
     while(scale>1&&MeasureTextWidth(scale,value)>r.w-10)--scale;
     const auto visible=fitLabel(value,r.w-10,scale);
-    DrawTextColored(ren,r.x+(r.w-MeasureTextWidth(scale,visible))/2,r.y+int(r.h*.70f),scale,visible,faded(textColor,alpha));
+    DrawTextColored(ren,r.x+(r.w-MeasureTextWidth(scale,visible))/2,r.y+int(r.h*.73f),scale,visible,caption);
 }
 inline void sliderTrack(SDL_Renderer* ren,SDL_FRect track,float fraction,Uint8 alpha=255) {
     rounded(ren,track,track.h*.5f,faded(trackColor,alpha));

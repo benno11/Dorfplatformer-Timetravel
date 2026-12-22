@@ -352,6 +352,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     SDL_Texture* menuFallbackTex = loadTextureSafe(ctx.ren, "assets/Sheets/DF_Menus-uhd.png", nullptr);
     if (menuFallbackTex) SDL_SetTextureScaleMode(menuFallbackTex, SDL_SCALEMODE_NEAREST);
     auto menuFallbackFrames = loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist");
+    const auto rowButtonArt=UnifiedMenu::artwork(menuFallbackTex,menuFallbackFrames,"button_genreaic");
+    const auto titleButtonArt=UnifiedMenu::artwork(mainMenuTex,mainMenuFrames,"btn_sprite",UnifiedMenu::ButtonShape::Title);
     std::string menuBgErr;
     SDL_Texture* menuBgTex = loadTextureSafe(ctx.ren, "assets/Sheets/DF_Back_1-uhd.png", &menuBgErr);
     auto menuBgFrames = loadPlistFrames("assets/Sheets/DF_Back_1-uhd.plist");
@@ -909,7 +911,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             if(UnifiedMenu::enabled()) {
                 constexpr UnifiedMenu::Icon glyphs[]{UnifiedMenu::Icon::Settings,UnifiedMenu::Icon::Play,UnifiedMenu::Icon::Edit};
                 for(int i=0;i<menubuttoncount;++i)
-                    UnifiedMenu::tile(ctx.ren,menuBtns[i],glyphs[i],mainMenuLabelForIndex(i),i==menuSel);
+                    UnifiedMenu::tile(ctx.ren,menuBtns[i],glyphs[i],mainMenuLabelForIndex(i),i==menuSel,255,titleButtonArt);
             } else {
             if (btnSpriteTex && btnSprite) {
                 for (int i = 0; i < menubuttoncount; ++i) {
@@ -984,7 +986,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
                     menuSel==titleLayoutNow.count,ctx.win,ctx.baseScreenW,ctx.baseScreenH);
                 if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count);
+                    UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count,false,255,false,rowButtonArt);
                     UnifiedMenu::label(ctx.ren,quickRect,UnifiedMenu::Icon::Up,titleMenu.control("quicklaunch").label);
                 } else {
                 SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
@@ -1059,9 +1061,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Rect closeBtn = buttonAnimations.drawRect(11, quitCloseBtnRect(modal), closeMenuSel == 1,
                     ctx.win, ctx.baseScreenW, ctx.baseScreenH);
                 if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0);
+                    UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0,false,255,false,rowButtonArt);
                     UnifiedMenu::label(ctx.ren,resumeBtn,UnifiedMenu::Icon::Back,quitMenu.control("resume").label);
-                    UnifiedMenu::button(ctx.ren,closeBtn,closeMenuSel==1,true);
+                    UnifiedMenu::button(ctx.ren,closeBtn,closeMenuSel==1,true,255,false,rowButtonArt);
                     UnifiedMenu::label(ctx.ren,closeBtn,UnifiedMenu::Icon::Close,quitMenu.control("close").label);
                 } else {
                 SDL_Texture* popupBtnTex = nullptr;
@@ -1098,8 +1100,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             auto info=buttonAnimations.drawRect(20,androidInfoRect(),false,ctx.win,
                 ctx.baseScreenW,ctx.baseScreenH,1.0f);
             if(UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ctx.ren,info);
-                UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Info,SDL_Rect{info.x+5,info.y+5,info.w-10,info.h-10});
+                UnifiedMenu::button(ctx.ren,info,false,false,255,false,rowButtonArt);
+                UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Info,SDL_Rect{info.x+5,info.y+5,info.w-10,info.h-10},UnifiedMenu::buttonInk(UnifiedMenu::Icon::Info));
             } else {
             SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ctx.ren,26,38,50,220);
