@@ -14,6 +14,7 @@
 #include <SDL3/SDL_main.h>
 #endif
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <exception>
 #include <new>
@@ -89,6 +90,20 @@ extern "C" __declspec(dllexport) int DFGameMain(int argc, char** argv, const DFS
 }
 #else
 int main(int argc, char** argv) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if(argc==2 && std::strcmp(argv[1],"--check-linux-video-drivers")==0) {
+        bool wayland=false,x11=false;
+        for(int i=0;i<SDL_GetNumVideoDrivers();++i) {
+            const char* driver=SDL_GetVideoDriver(i);
+            if(!driver)continue;
+            std::printf("SDL video driver: %s\n",driver);
+            wayland|=std::strcmp(driver,"wayland")==0;
+            x11|=std::strcmp(driver,"x11")==0;
+        }
+        if(!wayland||!x11)std::fprintf(stderr,"Linux package requires both Wayland and X11.\n");
+        return wayland&&x11?0:1;
+    }
+#endif
 #if !defined(_WIN32) && !PLATFORMER_MOBILE
     if (const char* base = SDL_GetBasePath())
         SandboxUpdates::configureFile(std::filesystem::u8path(base) / "assets/config.json", ReadUpdateManifest);

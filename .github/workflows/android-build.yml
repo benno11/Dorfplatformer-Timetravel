@@ -65,6 +65,14 @@ jobs:
           g++ -std=c++17 -Isrc -Ithird_party tests/GameProgressionTest.cpp src/GameProgression.cpp -o /tmp/game_progression_test
           /tmp/game_progression_test
 
+      - name: Test level memory safety and Linux video selection
+        shell: bash
+        run: |
+          g++ -std=c++17 -Isrc tests/LevelLoadSafetyPolicyTest.cpp -o /tmp/level_load_safety_policy_test
+          /tmp/level_load_safety_policy_test
+          g++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wl,--gc-sections -DSDL_ENABLE_OLD_NAMES=1 -DLEVEL_LOADER_STANDALONE_TEST=1 -Isrc -Ithird_party -Ideps/android/include tests/LevelLoadSafetyTest.cpp src/LevelLoader.cpp src/TileMap.cpp -o /tmp/level_load_safety_test
+          /tmp/level_load_safety_test
+
       - name: Test title layout, staged updates and build ID selection
         shell: bash
         run: |

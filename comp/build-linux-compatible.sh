@@ -7,7 +7,8 @@ apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential
   python3 python3-pip autoconf autoconf-archive automake libtool libltdl-dev pkg-config zip unzip \
   bison flex gettext autopoint gperf texinfo nasm \
   tar bzip2 xz-utils linux-libc-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-  libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
+  libxi-dev libxfixes-dev libxss-dev libxtst-dev libxrender-dev libxinerama-dev libxft-dev \
+  libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
   libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev \
   libssl-dev libffi-dev zlib1g-dev libbz2-dev liblzma-dev libreadline-dev libsqlite3-dev
 # Modern dependencies use newer syscall declarations (for example mount_setattr).
@@ -89,7 +90,7 @@ port = port.replace('-Dsystemd-system-service=disabled',
     '-Dlibsystemd=disabled\n        -Dsystemd-system-service=disabled', 1)
 path.write_text(port)
 PYTHON
-"$VCPKG_ROOT/vcpkg" install sdl3 'sdl3-image[png,jpeg]' sdl3-ttf 'sdl3-mixer[mpg123]' curl nlohmann-json \
+"$VCPKG_ROOT/vcpkg" install 'sdl3[wayland,x11]' 'sdl3-image[png,jpeg]' sdl3-ttf 'sdl3-mixer[mpg123]' curl nlohmann-json \
   --triplet x64-linux --vcpkg-root "$VCPKG_ROOT" --clean-after-build \
   --overlay-ports "$overlay_ports"
 cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
@@ -98,3 +99,8 @@ cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTIN
   -DVCPKG_TARGET_TRIPLET=x64-linux -DPLATFORMER_REQUIRE_SDL3_MIXER=ON \
   '-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'
 cmake --build build-ci --parallel
+
+# Verify the actual linked SDL build, not only requested vcpkg feature flags.
+binary=platformer
+if [[ "${PLATFORMER_LITE_EDITION:-OFF}" == ON ]]; then binary=platformer-lite; fi
+"./build-ci/$binary" --check-linux-video-drivers

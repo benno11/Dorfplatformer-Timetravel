@@ -61,6 +61,10 @@
 #include "TileMap.h"
 #include "WaterEffects.h"
 #include "LevelLoader.h"
+#include "LevelLoadSafety.h"
+#include "LinuxVideoBackend.h"
+#include <new>
+#include <stdexcept>
 #include "ObjectIds.h"
 #include "CameraExclusion.h"
 #include "CameraBounds.h"
@@ -409,6 +413,19 @@ int RunGameApp(int argc, char** argv) {
             logStartup(std::string("audio preselect: ") + preselectedAudio);
         }
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    const auto modernVideo=envOrUnset("SDL_VIDEO_DRIVER");
+    const auto legacyVideo=envOrUnset("SDL_VIDEODRIVER");
+    const auto choice=LinuxVideoBackend::plan(
+        modernVideo=="<unset>"?"":modernVideo,legacyVideo=="<unset>"?"":legacyVideo,
+        envOrUnset("XDG_SESSION_TYPE"),envOrUnset("WAYLAND_DISPLAY")!="<unset>",
+        envOrUnset("DISPLAY")!="<unset>",hasVideoDriver("wayland"),hasVideoDriver("x11"));
+    for (const auto& driver:choice) {
+        const char* name=driver.empty()?nullptr:driver.c_str();
+        attempts.push_back({"video+gamepad",name,SDL_INIT_VIDEO|SDL_INIT_GAMEPAD});
+        attempts.push_back({"video only",name,SDL_INIT_VIDEO});
+    }
+#else
     attempts.push_back({"video+gamepad (env defaults)", nullptr, SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
     attempts.push_back({"video only (env defaults)", nullptr, SDL_INIT_VIDEO});
     const bool hasX11 = !envOrUnset("DISPLAY").empty() && envOrUnset("DISPLAY") != "<unset>";
@@ -439,17 +456,33 @@ int RunGameApp(int argc, char** argv) {
         attempts.push_back({"video only (dummy)", "dummy", SDL_INIT_VIDEO});
     }
 
+#endif
     bool sdlOk = false;
     std::string initTrace;
     const std::string initialVideoEnv = envOrUnset("SDL_VIDEODRIVER");
+    const std::string initialModernVideoEnv = envOrUnset("SDL_VIDEO_DRIVER");
     const std::string initialAudioEnv = configuredAudioDriver();
     for (const auto& a : attempts) {
+        SDL_Quit();
+#if defined(__linux__) && !defined(__ANDROID__)
+        // SDL3 reads SDL_VIDEO_DRIVER, not only SDL2's legacy spelling.
+        if (a.videoDriver) {
+            SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER,a.videoDriver,SDL_HINT_OVERRIDE);
+            setEnvCompat("SDL_VIDEO_DRIVER",a.videoDriver);
+            setEnvCompat("SDL_VIDEODRIVER",a.videoDriver);
+        } else {
+            SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+            unsetEnvCompat("SDL_VIDEO_DRIVER");
+            unsetEnvCompat("SDL_VIDEODRIVER");
+        }
+        SDL_Log("Trying Linux video driver: %s",a.videoDriver?a.videoDriver:"auto");
+#else
         if (a.videoDriver) setEnvCompat("SDL_VIDEODRIVER", a.videoDriver);
         else if (initialVideoEnv != "<unset>") setEnvCompat("SDL_VIDEODRIVER", initialVideoEnv.c_str());
         else unsetEnvCompat("SDL_VIDEODRIVER");
+#endif
         if (initialAudioEnv != "<unset>") applyAudioDriverSelection(initialAudioEnv.c_str());
         else applyAudioDriverSelection(nullptr);
-        SDL_Quit();
 #if PLATFORMER_IOS
         // SDL's default playback session mixes with other apps. Explicit
         // "playback" disables MixWithOthers and interrupts background audio.
@@ -472,7 +505,8 @@ int RunGameApp(int argc, char** argv) {
         msg += "WAYLAND_DISPLAY=" + envOrUnset("WAYLAND_DISPLAY") + "\n";
         msg += "XDG_RUNTIME_DIR=" + envOrUnset("XDG_RUNTIME_DIR") + "\n";
         msg += "available_video_drivers=" + listVideoDrivers() + "\n";
-        msg += "SDL_VIDEODRIVER=" + envOrUnset("SDL_VIDEODRIVER") + "\n";
+        msg += "SDL_VIDEO_DRIVER=" + initialModernVideoEnv + "\n";
+        msg += "SDL_VIDEODRIVER=" + initialVideoEnv + "\n";
         msg += "SDL_AUDIO_DRIVER=" + envOrUnset("SDL_AUDIO_DRIVER") + "\n";
         msg += "SDL_AUDIODRIVER=" + envOrUnset("SDL_AUDIODRIVER") + "\n";
         msg += "SDL_HINT_AUDIO_DRIVER=" + configuredAudioDriver();
@@ -710,6 +744,9 @@ int RunGameApp(int argc, char** argv) {
     };
 
     const SDL_WindowFlags displayFlags = PLATFORMER_IOS ? SDL_WINDOW_HIGH_PIXEL_DENSITY : 0;
+#if defined(__linux__) && !defined(__ANDROID__)
+    SDL_Log("Linux video backend: %s", SDL_GetCurrentVideoDriver()?SDL_GetCurrentVideoDriver():"unknown");
+#endif
     const SDL_ScaleMode canvasScaleMode = PLATFORMER_IOS ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
     win = SDL_CreateWindow(Edition::name, startupWindowW, startupWindowH, SDL_WINDOW_RESIZABLE | displayFlags);
     if (!win) {
@@ -753,7 +790,9 @@ int RunGameApp(int argc, char** argv) {
                 restoreH = startupWindowH;
             }
             SDL_SetWindowSize(win, restoreW, restoreH);
-            SDL_SetWindowPosition(win, restoreX, restoreY);
+            // Wayland deliberately leaves global window placement to its compositor.
+            const char* driver=SDL_GetCurrentVideoDriver();
+            if(!driver || std::strcmp(driver,"wayland")!=0)SDL_SetWindowPosition(win, restoreX, restoreY);
         }
         return true;
     };
@@ -2876,10 +2915,13 @@ int RunGameApp(int argc, char** argv) {
     // An iOS restored gameplay session normally skips the frontend entirely.
     if (running && showWelcome3 && pendingQuickResume) (void)runFrontendMenu(frontendCtx, false, true);
     while (running) {
+        // Never retain a previous level's stack-capturing save callback.
+        saveGameToDisk = {};
         if (pendingQuickResume) {
             const auto path = pendingQuickResume->at("snapshot").at("level_path").get<std::string>();
             bool compatible = false;
             try {
+                LevelLoadSafety::ScopedReadLimit boundedLevelRead;
                 const auto source = ReadTextFile(path);
                 compatible = !source.empty() && IosQuickResume::revision(source) == pendingQuickResume->at("level_revision");
             } catch (...) {}
@@ -3464,7 +3506,40 @@ int RunGameApp(int argc, char** argv) {
             }
             currentAreaIdText = buildAreaIdText();
         };
-        auto reloadLevel = [&](bool showIntroCard = true, bool preserveButtons = false) {
+        bool levelRunning=true, returnToSelect=false, levelLoadFailed=false;
+        auto failLevelLoad = [&](LevelLoadError error) -> bool {
+            levelLoadFailed=true; levelRunning=false; returnToSelect=true;
+            audio.haltMusic();
+            audio.setLoading(false);
+            if (PLATFORMER_IOS) quickResume.clear();
+            AudioSystem::pumpEventSfx();
+            const char* title=error==LevelLoadError::MemoryError?"Level memory error":"Level loading error";
+            const char* message=levelLoadErrorMessage(error);
+            SDL_LogError(SDL_LOG_CATEGORY_ERROR,"%s: %s",title,message);
+            if(!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,title,message,win)) {
+                // A native dialog is not available on every compositor/mobile backend.
+                try {
+                    DrawSilentLoadingScreen(ren,message,true);
+                    const auto until=SDL_GetTicks()+2500;
+                    while(running && SDL_GetTicks()<until) {
+                        SDL_Event event;
+                        while(IosAppSleep::pollEvent(&event)) {
+                            if(event.type==SDL_EVENT_QUIT) running=false;
+                            if(event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_FINGER_DOWN ||
+                               event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                                return false;
+                        }
+                        SDL_Delay(16);
+                    }
+                } catch (...) { /* Preserve the return-to-menu path under memory pressure. */ }
+            }
+            return false;
+        };
+        auto reloadLevel = [&](bool showIntroCard = true, bool preserveButtons = false) -> bool {
+            if(levelLoadFailed)return false;
+            try {
+            if (!levelManager.reloadLevel(map, objects, meta, player, preserveButtons))
+                return failLevelLoad(lastLevelLoadError());
             exclusionCamera.reset();
             debugFreeCamera = {};
             hairMouse.release(characterParts);
@@ -3477,7 +3552,6 @@ int RunGameApp(int argc, char** argv) {
             bumperImpacts.clear();
             bumperSparks.clear();
             playerWaterState = {};
-            levelManager.reloadLevel(map, objects, meta, player, preserveButtons);
             if(!generatedTerrain.regenerate(ren,levelManager.levelPath())) SDL_Log("Generated terrain unavailable; using packed terrain atlas");
             ++modLevelGeneration;
             parameterContacts.clear();
@@ -3565,6 +3639,13 @@ int RunGameApp(int argc, char** argv) {
             playerSpawnLockY = player.y;
             playerSpawnLockFrames = kPlayerSpawnLockFrames;
             if (showIntroCard) playSceneIntroCard();
+            return true;
+            } catch (const LevelLoadSafety::MemoryError&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+              catch (const std::bad_alloc&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+              catch (const std::length_error&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+              catch (const std::out_of_range&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+              catch (...) { reportLevelLoadFailure(LevelLoadError::InternalError); }
+            return failLevelLoad(lastLevelLoadError());
         };
         auto startLevelCompleteSequence = [&]() {
             if (levelCompleteActive) return;
@@ -3645,7 +3726,7 @@ int RunGameApp(int argc, char** argv) {
             levelManager.setLevelPath(savedLevelPath);
             customLevelName = savedGameRoot.value("custom_level_name", std::string());
             syncWorldBackground();
-            reloadLevel(false);
+            if(!reloadLevel(false))continue;
             allowNextLevelProgression = hardmodeRun || savedGameRoot.value("allow_next_level_progression", allowNextLevelProgression);
             if (savedGameRoot.contains("map") && savedGameRoot["map"].is_object()) {
                 const auto& mj = savedGameRoot["map"];
@@ -3856,12 +3937,11 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
         } else {
-            reloadLevel();
+            if(!reloadLevel())continue;
             restoreSavedButtons();
         }
         if (!running) break;
 
-        bool levelRunning = true;
         bool paused = restoringQuickResume;
         std::function<void()> saveQuickResume;
         ButtonAnimations pauseButtonAnimations;
@@ -3903,9 +3983,8 @@ int RunGameApp(int argc, char** argv) {
             clearCheckpoint();
             flushPendingAchievements(true);
             levelManager.setLevelPath(path);
-            syncWorldBackground();
             droppedCoins.clear();
-            reloadLevel();
+            if(!reloadLevel())return false;
             if (Edition::lite && saveGameToDisk) (void)saveGameToDisk();
             if (saveQuickResume) saveQuickResume();
             return true;
@@ -4116,7 +4195,6 @@ int RunGameApp(int argc, char** argv) {
         std::vector<SDL_FRect> airDebugHitboxes;
         const auto pauseMenuScript = MenuScript::view(ReadTextFile("assets/menus/pause.menu"));
         int pauseSelection = 0; // Visual order: 3 = Settings, 0 = Resume, 1 = Restart, 2 = Quit
-        bool returnToSelect = false;
         std::unordered_map<SDL_FingerID, SDL_FPoint> activeTouches;
         bool hasTouchScreenDevice = false;
 #if PLATFORMER_MOBILE
@@ -4287,6 +4365,7 @@ int RunGameApp(int argc, char** argv) {
         };
 
         saveGameToDisk = [&]() -> bool {
+            if(levelLoadFailed)return false;
             try {
                 if (hardmodePractice) return false;
                 if (levelManager.levelPath().empty()) return false;
@@ -4413,7 +4492,7 @@ int RunGameApp(int argc, char** argv) {
                 deathSequenceActive = false;
                 deathTimer = 0;
                 droppedCoins.clear();
-                reloadLevel();
+                if(!reloadLevel()) return;
                 paused = false;
                 pauseMenuAnim = 0.0f;
                 pauseMenuClosing = false;
@@ -4756,7 +4835,7 @@ int RunGameApp(int argc, char** argv) {
 
         std::string quickResumeLevel, quickResumeRevision;
         saveQuickResume = [&]() {
-            if (!PLATFORMER_IOS) return;
+            if (!PLATFORMER_IOS || levelLoadFailed) return;
             try {
                 const auto path = levelManager.levelPath();
                 flushPendingAchievements(true);
@@ -4765,6 +4844,7 @@ int RunGameApp(int argc, char** argv) {
                 }
                 if (path != quickResumeLevel) {
                     quickResumeLevel = path;
+                    LevelLoadSafety::ScopedReadLimit boundedLevelRead;
                     const auto source = ReadTextFile(path);
                     quickResumeRevision = source.empty() ? std::string() : IosQuickResume::revision(source);
                 }
@@ -5153,7 +5233,7 @@ int RunGameApp(int argc, char** argv) {
             pauseAudioSliders.cancel();
             if(pauseVolumeDirty) {saveClientSettings();pauseVolumeDirty=false;}
         }
-        while (IosAppSleep::pollEvent(&e)) {
+        while (levelRunning && IosAppSleep::pollEvent(&e)) {
             if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) {
                 generatedTerrain.reset();
                 touchControlBackdrop.reset();
@@ -5548,6 +5628,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
         }
+        if (!levelRunning) continue;
         if (pauseSettingsRequested) {
             pauseSettingsRequested = false;
             auto settingsCtx = frontendCtx;
@@ -5624,8 +5705,7 @@ int RunGameApp(int argc, char** argv) {
                     clearCheckpoint();
                     scoreCount = 0;
                     levelManager.clearButtonAreasForDebug();
-                    transitionToLevelPath(HardmodeLevelPath(1));
-                    (void)saveGameToDisk();
+                    if(transitionToLevelPath(HardmodeLevelPath(1))) (void)saveGameToDisk();
                     continue;
                 }
                 if (!livesSystemEnabled || livesCount > 0) {
@@ -6866,7 +6946,7 @@ int RunGameApp(int argc, char** argv) {
                                 targetTime = 2;
                             }
                             std::string pitPath = levelManager.levelPathByWorldAreaTime(world, area, targetTime);
-                            if (transitionToLevelPath(pitPath)) continue;
+                            if (transitionToLevelPath(pitPath) || !levelRunning) continue;
                         }
                     }
                 }

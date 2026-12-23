@@ -1,6 +1,11 @@
 #include "SoundEvents.h"
 #include "CampaignObjectRepair.h"
 #include "LevelLoader.h"
+#include "LevelLoadSafety.h"
+#include <new>
+#include <stdexcept>
+#include <cmath>
+#include <type_traits>
 #include "LevelParameterObjects.h"
 #include <iomanip>
 #include <limits>
@@ -18,12 +23,31 @@
 #include <nlohmann/json.hpp>
 
 static constexpr int TILE_SIZE = 32;
+namespace {
+thread_local LevelLoadError loadError = LevelLoadError::None;
+}
+LevelLoadError lastLevelLoadError() noexcept { return loadError; }
+const char* levelLoadErrorMessage(LevelLoadError error) noexcept {
+    switch (error) {
+    case LevelLoadError::None: return "Level loaded successfully.";
+    case LevelLoadError::ReadFailed: return "The level could not be read. Check the file or network connection.";
+    case LevelLoadError::InvalidFormat: return "The level data is invalid, incomplete or unsupported.";
+    case LevelLoadError::MemoryError: return "Memory error: the level exceeded a safe memory or indexing limit. Loading was cancelled.";
+    default: return "An unexpected error occurred while loading the level.";
+    }
+}
+void reportLevelLoadFailure(LevelLoadError error) noexcept {
+    loadError = error;
+    SDL_Log("Level load failed: %s", levelLoadErrorMessage(error));
+    SoundEvents::emit(SoundEvents::Event::Error);
+}
 
 /* -----------------------------
    File helpers
 ------------------------------ */
 static std::string readWholeFile(const std::string& path) {
     std::string text = ReadTextFile(path);
+    LevelLoadSafety::checkReadSize(text.size());
     if (text.empty()) return text;
 
     auto decodeNumericalEncodingV2 = [](const std::string& in) -> std::string {
@@ -39,6 +63,8 @@ static std::string readWholeFile(const std::string& path) {
         }
         if (compact.empty()) return {};
 
+        // The source limit makes multiplication safe; check it explicitly too.
+        if (compact.size() > std::numeric_limits<size_t>::max() / 3) throw LevelLoadSafety::MemoryError{};
         const size_t encodedBytes = (compact.size() * 3) / 8;
         std::string out;
         out.resize(encodedBytes);
@@ -53,9 +79,9 @@ static std::string readWholeFile(const std::string& path) {
             const int f = compact[i + 5] - '1';
             const int g = compact[i + 6] - '1';
             const int h = compact[i + 7] - '1';
-            out[ptr++] = (char)((a << 5) | (b << 2) | (c >> 1));
-            out[ptr++] = (char)(((c & 0b1) << 7) | (d << 4) | (e << 1) | (f >> 2));
-            out[ptr++] = (char)(((f & 0b11) << 6) | (g << 3) | h);
+            out.at(ptr++) = (char)((a << 5) | (b << 2) | (c >> 1));
+            out.at(ptr++) = (char)(((c & 0b1) << 7) | (d << 4) | (e << 1) | (f >> 2));
+            out.at(ptr++) = (char)(((f & 0b11) << 6) | (g << 3) | h);
         }
         switch (encodedBytes - ptr) {
             case 1: {
@@ -63,7 +89,7 @@ static std::string readWholeFile(const std::string& path) {
                 const int a = compact[i] - '1';
                 const int b = compact[i + 1] - '1';
                 const int c = compact[i + 2] - '1';
-                out[ptr] = (char)((a << 5) | (b << 2) | (c >> 1));
+                out.at(ptr) = (char)((a << 5) | (b << 2) | (c >> 1));
                 break;
             }
             case 2: {
@@ -74,8 +100,8 @@ static std::string readWholeFile(const std::string& path) {
                 const int d = compact[i + 3] - '1';
                 const int e = compact[i + 4] - '1';
                 const int f = compact[i + 5] - '1';
-                out[ptr++] = (char)((a << 5) | (b << 2) | (c >> 1));
-                out[ptr] = (char)(((c & 0b1) << 7) | (d << 4) | (e << 1) | (f >> 2));
+                out.at(ptr++) = (char)((a << 5) | (b << 2) | (c >> 1));
+                out.at(ptr) = (char)(((c & 0b1) << 7) | (d << 4) | (e << 1) | (f >> 2));
                 break;
             }
             default:
@@ -101,22 +127,34 @@ static std::string readWholeFile(const std::string& path) {
     if (t.empty()) return t;
     if (t[0] != '{' && t[0] != '[' && t[0] != '"') return maybeDecodeNumerical(text);
 
+    if (t.size() > LevelLoadSafety::maxJsonBytes) throw LevelLoadSafety::MemoryError{};
     nlohmann::json j;
     try {
-        j = nlohmann::json::parse(t);
-    } catch (...) {
-        return text;
+        j = nlohmann::json::parse(t, [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+            if (depth > 32) throw LevelLoadSafety::MemoryError{};
+            return true;
+        });
+    } catch (const nlohmann::json::parse_error&) {
+        loadError=LevelLoadError::InvalidFormat;
+        return {};
     }
 
     auto decodeNumericArray = [](const nlohmann::json& arr) -> std::string {
         std::string out;
         if (!arr.is_array()) return out;
+        if (arr.size() > LevelLoadSafety::maxJsonBytes) throw LevelLoadSafety::MemoryError{};
         out.reserve(arr.size());
         for (const auto& v : arr) {
             if (!v.is_number_integer()) return {};
-            int c = v.get<int>();
-            if (c < 0 || c > 255) return {};
-            out.push_back((char)c);
+            if (v.is_number_unsigned()) {
+                const auto c = v.get<std::uint64_t>();
+                if (c > 255) return {};
+                out.push_back(static_cast<char>(c));
+            } else {
+                const auto c = v.get<std::int64_t>();
+                if (c < 0 || c > 255) return {};
+                out.push_back(static_cast<char>(c));
+            }
         }
         return out;
     };
@@ -145,7 +183,9 @@ static std::string readWholeFile(const std::string& path) {
 }
 
 static std::vector<char> loadBlockDefs(const std::string& path) {
+    LevelLoadSafety::ScopedReadLimit limit(1024u * 1024u);
     const std::string text = ReadTextFile(path);
+    LevelLoadSafety::checkReadSize(text.size());
     if (text.empty()) return {};
     std::istringstream f(text);
     std::vector<char> defs;
@@ -155,6 +195,7 @@ static std::vector<char> loadBlockDefs(const std::string& path) {
         for (char ch : line) {
             if (!std::isspace((unsigned char)ch)) { c = ch; break; }
         }
+        if (defs.size() >= 65536) throw LevelLoadSafety::MemoryError{};
         defs.push_back(c);
     }
     return defs;
@@ -164,7 +205,9 @@ static void applyBlockDefsToMaps(TileMap& map,
                                  const std::vector<unsigned short>& tileIds,
                                  const std::vector<char>& defs)
 {
-    const int total = (int)tileIds.size();
+    const auto checked = LevelLoadSafety::checkedCells(map.w,map.h,map.tileSize);
+    if (tileIds.size()!=checked) throw LevelLoadSafety::MemoryError{};
+    const int total = static_cast<int>(checked);
 
     if ((int)map.solid.size()     != total) map.solid.assign(total, 0);
     if ((int)map.semisolid.size() != total) map.semisolid.assign(total, 0);
@@ -178,7 +221,9 @@ static void applyBlockDefsToMaps(TileMap& map,
 }
 
 static int normalizeHorizontalOffset(TileMap& map) {
-    if (map.w <= 0 || map.h <= 0) return 0;
+    const auto total = LevelLoadSafety::checkedCells(map.w,map.h,map.tileSize);
+    if (map.tileIds.size()!=total || map.bg.size()!=total || map.solid.size()!=total ||
+        map.semisolid.size()!=total || map.water.size()!=total) throw LevelLoadSafety::MemoryError{};
     int firstCol = -1;
     for (int x = 0; x < map.w; ++x) {
         bool any = false;
@@ -237,6 +282,13 @@ static int parseLevelIdFromPath(const std::string& path) {
     return (ec == std::errc() && ptr == end) ? value : 0;
 }
 
+static int safeMetaInteger(const std::string& value) {
+    int result=0;
+    const auto parsed=std::from_chars(value.data(),value.data()+value.size(),result);
+    if(parsed.ec==std::errc::result_out_of_range) throw LevelLoadSafety::MemoryError{};
+    if(parsed.ec!=std::errc() || parsed.ptr!=value.data()+value.size()) return 0;
+    return result;
+}
 static bool parseBoolSetting(const std::string& value) {
     std::string v;
     v.reserve(value.size());
@@ -339,7 +391,8 @@ static void parseLevelMetaHeader(std::string& data, LevelMeta& meta) {
             const std::streampos payloadPos = in.tellg();
             if (payloadPos != std::streampos(-1)) {
                 data = data.substr((size_t)payloadPos);
-                while (!data.empty() && std::isspace((unsigned char)data.front())) data.erase(data.begin());
+                const auto first=data.find_first_not_of(" \t\r\n\v\f");
+                if(first==std::string::npos) data.clear(); else data.erase(0,first);
             }
             return;
         }
@@ -347,13 +400,13 @@ static void parseLevelMetaHeader(std::string& data, LevelMeta& meta) {
         if (eq == std::string::npos) continue;
         const std::string key = token.substr(0, eq);
         const std::string value = token.substr(eq + 1);
-        if (key == "level_id") meta.levelId = std::max(0, std::atoi(value.c_str()));
-        else if (key == "theme_override") meta.themeOverride = std::max(0, std::atoi(value.c_str()));
+        if (key == "level_id") meta.levelId = std::max(0, safeMetaInteger(value));
+        else if (key == "theme_override") meta.themeOverride = std::max(0, safeMetaInteger(value));
         else if (key == "wrap_x") meta.wrapX = parseBoolSetting(value);
         else if (key == "wrap_y") meta.wrapY = parseBoolSetting(value);
-        else if (key == "world") meta.world = std::clamp(std::atoi(value.c_str()), 0, 7);
-        else if (key == "area") meta.area = std::clamp(std::atoi(value.c_str()), 0, 3);
-        else if (key == "time") meta.time = std::clamp(std::atoi(value.c_str()), 0, 4);
+        else if (key == "world") meta.world = std::clamp(safeMetaInteger(value), 0, 7);
+        else if (key == "area") meta.area = std::clamp(safeMetaInteger(value), 0, 3);
+        else if (key == "time") meta.time = std::clamp(safeMetaInteger(value), 0, 4);
         else if (key == "bouncy_tile_12") meta.bouncyTile12 = parseBoolSetting(value);
     }
 
@@ -445,7 +498,7 @@ static bool nextLegacyToken(const std::string& s, size_t& i, LegacyToken& out) {
 ------------------------------ */
 static bool placeTilesLikeScript(const std::string& fileData, size_t& cursor, int w, int h,
                                 std::vector<unsigned short>& outRowMajorGrid) {
-    const int total=w*h;
+    const int total=static_cast<int>(LevelLoadSafety::checkedCells(w,h,TILE_SIZE));
     outRowMajorGrid.assign(total,0);
     int written=0;
     while(written<total) {
@@ -456,11 +509,11 @@ static bool placeTilesLikeScript(const std::string& fileData, size_t& cursor, in
         if(token.invalid || (!token.hasValue && !token.lastLetter) ||
             (token.hasValue && (token.value<0 || token.value>65535)))return false;
         const int run=token.lastLetter ? token.lastLetter-'a'+1 : 1;
-        if(run<1 || run>total-written)return false;
+        if(run<1 || run>total-written) throw LevelLoadSafety::MemoryError{};
         const unsigned short block=static_cast<unsigned short>(token.hasValue?token.value:2);
         for(int i=0;i<run;++i,++written) {
             const int x=written%w,y=h-1-written/w;
-            outRowMajorGrid[y*w+x]=block;
+            outRowMajorGrid.at(static_cast<size_t>(y)*w+x)=block;
         }
     }
     // Leave the cursor after the final tile token. The next token is the object
@@ -488,13 +541,8 @@ static bool loadLevelImpl(const std::string& path,
                      std::vector<ObjectInstance>& objects,
                      LevelMeta& meta)
 {
-    bool loaded = false;
-    struct FailureSound {
-        bool& loaded;
-        ~FailureSound(){if (!loaded) SoundEvents::emit(SoundEvents::Event::Error);}
-    } failureSound{loaded};
     std::string s = readWholeFile(path);
-    if (s.empty()) return false;
+    if (s.empty()) { if(loadError==LevelLoadError::None)loadError=LevelLoadError::ReadFailed; return false; }
     parseLevelMetaHeader(s, meta);
     map.bouncyTile12 = meta.bouncyTile12;
     if (meta.levelId <= 0) meta.levelId = parseLevelIdFromPath(path);
@@ -512,11 +560,13 @@ static bool loadLevelImpl(const std::string& path,
         std::string magic;
         int w = 0;
         int h = 0;
-        in >> magic >> w >> h;
-        if ((magic != "DFLVL2" && magic != "DFLVL3" && magic != "DFLVL4") || w <= 0 || h <= 0 || w > 4096 || h > 4096) return false;
+        if (!(in >> magic >> w >> h)) return false;
+        if (magic != "DFLVL2" && magic != "DFLVL3" && magic != "DFLVL4") return false;
+        const int total=static_cast<int>(LevelLoadSafety::checkedCells(w,h,map.tileSize));
+        // At least one byte per cell must exist before allocating the grid.
+        if (static_cast<size_t>(total)>st.size()) return false;
         meta.formatVersion = magic.back() - '0';
         map.resize(w, h);
-        const int total = w * h;
         map.tileIds.assign(total, 2);
         map.bg.assign(total, 0);
         for (int i = 0; i < total; ++i) {
@@ -524,7 +574,7 @@ static bool loadLevelImpl(const std::string& path,
             if (!(in >> id)) return false;
             if (id < 0) id = 0;
             if (id > 65535) id = 65535;
-            map.tileIds[i] = (unsigned short)id;
+            map.tileIds.at(i) = static_cast<unsigned short>(id);
         }
         auto defs = loadBlockDefs("assets/blockdefined.txt");
         applyBlockDefsToMaps(map, map.tileIds, defs);
@@ -533,12 +583,15 @@ static bool loadLevelImpl(const std::string& path,
         if (in >> objHeader) {
             if (objHeader != "OBJ") return false;
             int objCount = 0;
-            if (!(in >> objCount) || objCount < 0 || objCount > 200000) return false;
-            objects.reserve(objCount);
+            if (!(in >> objCount)) return false;
+            LevelLoadSafety::checkObjects(objCount);
+            if (static_cast<size_t>(objCount)>st.size()/5) return false;
+            objects.reserve(static_cast<size_t>(objCount));
             for (int i = 0; i < objCount; ++i) {
                 int id = 0;
                 float x = 0.0f, y = 0.0f;
-                if (!(in >> id >> x >> y) || id <= 0 || !std::isfinite(x) || !std::isfinite(y)) return false;
+                if (!(in >> id >> x >> y) || id <= 0) return false;
+                LevelLoadSafety::checkCoordinate(x,y);
                 ObjectInstance obj;
                 obj.id = std::to_string(id);
                 obj.x = x;
@@ -563,16 +616,18 @@ static bool loadLevelImpl(const std::string& path,
             std::vector<bool> seen(objects.size(), false);
             for (int i = 0; i < count; ++i) {
                 int index = 0, value = 0;
-                if (!(in >> index >> value) || index < 0 || index >= (int)objects.size() || seen[index]) return false;
-                seen[index] = true;
+                if (!(in >> index >> value)) return false;
+                if (index < 0 || static_cast<size_t>(index) >= objects.size()) throw LevelLoadSafety::MemoryError{};
+                if (seen.at(index)) return false;
+                seen.at(index) = true;
                 if (parameterSection) {
-                    ObjectInstance candidate = objects[index];
+                    ObjectInstance candidate = objects.at(index);
                     candidate.parameterValue = value;
                     if (LevelParameters::definition(candidate) && !LevelParameters::valid(candidate)) return false;
-                    values[index] = value;
+                    values.at(index) = value;
                 } else {
                     if (value < 0 || value > 9) return false;
-                    layers[index] = value;
+                    layers.at(index) = value;
                 }
             }
         }
@@ -581,7 +636,13 @@ static bool loadLevelImpl(const std::string& path,
             objects[i].layer = layers[i];
         }
         if (CampaignObjectRepair::bundled(path)) {
-            const auto references=nlohmann::json::parse(ReadTextFile("assets/levels/object-reference.json"),nullptr,false);
+            LevelLoadSafety::ScopedReadLimit refLimit(LevelLoadSafety::maxJsonBytes);
+            const auto referenceText=ReadTextFile("assets/levels/object-reference.json");
+            LevelLoadSafety::checkReadSize(referenceText.size());
+            const auto references=nlohmann::json::parse(referenceText,[](int depth,nlohmann::json::parse_event_t,nlohmann::json&){
+                if(depth>32) throw LevelLoadSafety::MemoryError{};
+                return true;
+            },false);
             const auto name=std::filesystem::path(path).filename().string();
             if(references.is_object() && references.contains(name)) {
                 const auto fixed=CampaignObjectRepair::repair(objects,map,references[name]);
@@ -591,7 +652,7 @@ static bool loadLevelImpl(const std::string& path,
         if (meta.name.empty()) meta.name = magic;
         meta.entitySpawnPos.clear();
         meta.entitySpawnType.clear();
-        loaded = true; return true;
+        return true;
     }
 
     size_t cur = 0;
@@ -611,18 +672,10 @@ static bool loadLevelImpl(const std::string& path,
     if (!nextLegacyToken(s, cur, t) || !t.hasValue || t.invalid || t.lastLetter) return false;
     int h = t.value;
 
-    const float tileGridDivisor = 1;
-
-
-    // Legacy files store tile_grid dimensions as (height, width).
-    w /= tileGridDivisor;
-    h /= tileGridDivisor;
-
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return false;
-
+    const int total=static_cast<int>(LevelLoadSafety::checkedCells(w,h,map.tileSize));
+    // Legacy run-length tokens can represent at most 26 tiles per byte.
+    if ((static_cast<size_t>(total)+25)/26 > s.size()) return false;
     map.resize(w, h);
-
-    const int total = w * h;
     if ((int)map.tileIds.size() != total) map.tileIds.assign(total, 0);
     if ((int)map.bg.size()      != total) map.bg.assign(total, 0);
 
@@ -644,7 +697,7 @@ static bool loadLevelImpl(const std::string& path,
         return false;
     }
 
-    map.tileIds = grid;
+    map.tileIds = std::move(grid);
 
     auto defs = loadBlockDefs("assets/blockdefined.txt");
     applyBlockDefsToMaps(map, map.tileIds, defs);
@@ -657,10 +710,12 @@ static bool loadLevelImpl(const std::string& path,
         objects.clear();
         meta.entitySpawnPos.clear();meta.entitySpawnType.clear();
         if(meta.name.empty())meta.name="Legacy "+std::to_string(ver);
-        loaded=true;return true;
+        return true;
     }
-    if(t.invalid || !t.hasValue || t.lastLetter || t.value<0 || t.value>200000)return false;
+    if(t.invalid || !t.hasValue || t.lastLetter)return false;
+    LevelLoadSafety::checkObjects(t.value);
     const int objCount=t.value;
+    if (static_cast<size_t>(objCount)>s.size()/3) return false;
 
     std::vector<int> entitySpawnPos;
     std::vector<int> entitySpawnType;
@@ -703,18 +758,41 @@ static bool loadLevelImpl(const std::string& path,
 
     if (meta.name.empty()) meta.name = "Legacy " + std::to_string(ver);
     SDL_Log("Legacy load OK: %s tiles=%d objects=%d", path.c_str(), total, (int)objects.size());
-    loaded = true; return true;
+    return true;
 }
 
 // A failed conversion must not expose a half-decoded map or stale/mixed object
 // list to callers. Publish the complete level only after every section validates.
 bool loadLevelBNNLVL(const std::string& path, TileMap& map,
                      std::vector<ObjectInstance>& objects, LevelMeta& meta) {
-    TileMap candidate;
-    candidate.tileSize=map.tileSize;
-    std::vector<ObjectInstance> candidateObjects;
-    LevelMeta candidateMeta;
-    if(!loadLevelImpl(path,candidate,candidateObjects,candidateMeta))return false;
-    map=std::move(candidate);objects=std::move(candidateObjects);meta=std::move(candidateMeta);
-    return true;
+    loadError=LevelLoadError::None;
+    try {
+        LevelLoadSafety::ScopedReadLimit limit;
+        TileMap candidate;
+        candidate.tileSize=map.tileSize;
+        std::vector<ObjectInstance> candidateObjects;
+        LevelMeta candidateMeta;
+        if (!loadLevelImpl(path,candidate,candidateObjects,candidateMeta)) {
+            reportLevelLoadFailure(loadError==LevelLoadError::None?LevelLoadError::InvalidFormat:loadError);
+            return false;
+        }
+        const auto cells=LevelLoadSafety::checkedCells(candidate.w,candidate.h,candidate.tileSize);
+        if(candidate.tileIds.size()!=cells || candidate.bg.size()!=cells || candidate.solid.size()!=cells ||
+           candidate.semisolid.size()!=cells || candidate.water.size()!=cells ||
+           candidateMeta.entitySpawnPos.size()!=candidateMeta.entitySpawnType.size())
+            throw LevelLoadSafety::MemoryError{};
+        LevelLoadSafety::checkObjects(candidateObjects.size());
+        for (const auto& obj:candidateObjects) LevelLoadSafety::checkCoordinate(obj.x,obj.y);
+        static_assert(std::is_nothrow_move_assignable_v<TileMap> &&
+                      std::is_nothrow_move_assignable_v<LevelMeta> &&
+                      std::is_nothrow_move_assignable_v<std::vector<ObjectInstance>>);
+        map=std::move(candidate); objects=std::move(candidateObjects); meta=std::move(candidateMeta);
+        return true;
+    } catch (const LevelLoadSafety::MemoryError&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const std::bad_alloc&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const std::length_error&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const std::out_of_range&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const nlohmann::json::exception&) { reportLevelLoadFailure(LevelLoadError::InvalidFormat); }
+      catch (...) { reportLevelLoadFailure(LevelLoadError::InternalError); }
+    return false;
 }

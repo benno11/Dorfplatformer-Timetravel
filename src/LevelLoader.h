@@ -28,6 +28,12 @@ struct LevelMeta {
     std::vector<int> entitySpawnType;
 };
 
+enum class LevelLoadError { None, ReadFailed, InvalidFormat, MemoryError, InternalError };
+// Diagnostics belong to the calling thread, so background preview loads
+// cannot overwrite a gameplay failure. Messages use static storage.
+LevelLoadError lastLevelLoadError() noexcept;
+const char* levelLoadErrorMessage(LevelLoadError error) noexcept;
+void reportLevelLoadFailure(LevelLoadError error) noexcept;
 bool loadLevelBNNLVL(const std::string& path, TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta);
 std::string SerializeLevelMetaHeader(const LevelMeta& meta);
 

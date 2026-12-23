@@ -1,4 +1,8 @@
 #include "LevelManager.h"
+#include "LevelLoadSafety.h"
+#include <new>
+#include <stdexcept>
+#include <type_traits>
 #include "CampaignCoins.h"
 
 #include <SDL3/SDL.h>
@@ -41,11 +45,36 @@ const std::string& LevelManager::levelPath() const {
     return levelPath_;
 }
 
-void LevelManager::reloadLevel(TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta, Player& player,
+bool LevelManager::reloadLevel(TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta, Player& player,
                                bool preserveButtons) {
+    // All post-load initialization (including generated end signs and button
+    // state) is transactional too. A failed reload never publishes mixed state.
+    try {
+        LevelManager staged=*this;
+        TileMap candidate; candidate.tileSize=map.tileSize;
+        std::vector<ObjectInstance> candidateObjects;
+        LevelMeta candidateMeta;
+        Player candidatePlayer=player;
+        if(!staged.reloadLevelImpl(candidate,candidateObjects,candidateMeta,candidatePlayer,preserveButtons))return false;
+        static_assert(std::is_nothrow_move_assignable_v<LevelManager> &&
+                      std::is_nothrow_move_assignable_v<Player>);
+        *this=std::move(staged);
+        map=std::move(candidate);objects=std::move(candidateObjects);
+        meta=std::move(candidateMeta);player=std::move(candidatePlayer);
+        return true;
+    } catch (const LevelLoadSafety::MemoryError&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const std::bad_alloc&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const std::length_error&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (const std::out_of_range&) { reportLevelLoadFailure(LevelLoadError::MemoryError); }
+      catch (...) { reportLevelLoadFailure(LevelLoadError::InternalError); }
+    return false;
+}
+
+bool LevelManager::reloadLevelImpl(TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta, Player& player,
+                                   bool preserveButtons) {
     const int previousWorld = worldId_, previousArea = levelPartId_;
     const bool wasActive = activeButtonWorldAreas_.count(previousWorld * 10 + previousArea) != 0;
-    loadLevelBNNLVL(levelPath_, map, objects, meta);
+    if(!loadLevelBNNLVL(levelPath_, map, objects, meta))return false;
     applyLevelConfig(meta);
     coinCount_ = 0;
     timeWarpId_ = 'N';
@@ -75,6 +104,7 @@ void LevelManager::reloadLevel(TileMap& map, std::vector<ObjectInstance>& object
             endSign.id = "67";
             endSign.x = tx * map.tileSize + map.tileSize * 0.5f;
             endSign.y = ty * map.tileSize + map.tileSize * 0.5f;
+            LevelLoadSafety::checkObjects(static_cast<std::int64_t>(objects.size())+1);
             objects.push_back(endSign);
         }
     }
@@ -83,6 +113,7 @@ void LevelManager::reloadLevel(TileMap& map, std::vector<ObjectInstance>& object
     for (int idx = 0; idx < (int)map.tileIds.size(); ++idx) {
         const unsigned short id = map.tileIds[idx];
         if (id == 66 || id == 67) {
+            LevelLoadSafety::checkObjects(static_cast<std::int64_t>(levelStartButtons_.size())+1);
             levelStartButtons_.emplace_back(idx, id);
         }
     }
@@ -165,6 +196,7 @@ void LevelManager::reloadLevel(TileMap& map, std::vector<ObjectInstance>& object
     }
 
     // Metadata already updated at reload start.
+    return true;
 }
 
 void LevelManager::resetButtonsForLevelStart(TileMap& map) {
