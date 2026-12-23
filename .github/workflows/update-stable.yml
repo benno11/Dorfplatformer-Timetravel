@@ -1,8 +1,5 @@
 name: Update stable
 on:
-  push:
-    branches: [stable]
-    paths: ['.github/workflows/update-stable.yml']
   workflow_dispatch:
     inputs:
       source_release:
@@ -15,15 +12,13 @@ on:
         default: '100'
         required: false
 permissions:
-  contents: write
-  actions: write
+  contents: read
 concurrency:
   group: manual-stable
   cancel-in-progress: false
 jobs:
   update:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/stable'
     steps:
       - uses: actions/checkout@v4
       - name: Require full stable publication
@@ -37,7 +32,6 @@ jobs:
       - name: Test build-ID resolution
         run: python3 -m unittest discover -s comp -p test_manual_update_channels.py
       - name: Check cross-repository publishing token
-        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
         run: |
@@ -47,23 +41,8 @@ jobs:
           fi
       - name: Publish and verify stable manifests
         env:
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || secrets.UPDATE_CHANNELS_TOKEN }}
-          DEFER_STABLE_API: ${{ github.event_name == 'push' && '1' || '0' }}
-          SOURCE_RELEASE: ${{ inputs.source_release || 'draft-main-599' }}
+          GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
+          SOURCE_RELEASE: ${{ inputs.source_release }}
           UPDATE_CHANNEL: stable
           STABLE_ROLLOUT_PERCENT: '100'
         run: python3 comp/pin-prerelease.py
-      - name: Refresh SideStore feeds from stable manifests
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Wait for the independently committed cross-repository API document.
-          for attempt in $(seq 1 36); do
-            if curl -fsSL 'https://benno111.github.io/Dorfplatformer-API/update-manifest.json' | jq -e '.version == "3.0.1" and .channels.stable.source_release_url == "https://github.com/benno11/Dorfplatformer-Timetravel/releases/tag/draft-main-599"' >/dev/null; then
-              gh workflow run sidestore-pages.yml --ref main -f selection_mode=updater
-              exit 0
-            fi
-            sleep 10
-          done
-          echo '::warning::Stable API has not propagated; scheduled SideStore publication will reconcile it.'
