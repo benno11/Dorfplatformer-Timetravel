@@ -150,10 +150,15 @@ public:
         return true;
     }
     template<class Occupied>
-    bool draw(SDL_Renderer* renderer,unsigned short id,int x,int y,const SDL_FRect& dst,Occupied occupied)const{
+    bool draw(TileRenderPass& pass,unsigned short id,int x,int y,const SDL_FRect& dst,Occupied occupied)const{
         if(!atlas_ || !DefaultTiles::contains(id))return false;
         const int index=lookup_[TerrainVariants::mask(x,y,occupied)];
-        renderTileFrame(renderer,atlas_,Frame{{index%columns_*32,index/columns_*32,32,32},false},dst);
+        pass.draw(atlas_,Frame{{index%columns_*32,index/columns_*32,32,32},false},dst);
         return true;
+    }
+    template<class Occupied>
+    bool draw(SDL_Renderer* renderer,unsigned short id,int x,int y,const SDL_FRect& dst,Occupied occupied)const{
+        TileRenderPass pass(renderer);
+        return draw(pass,id,x,y,dst,occupied);
     }
 };

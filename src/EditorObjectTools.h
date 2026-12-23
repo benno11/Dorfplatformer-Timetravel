@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <numeric>
 #include <cmath>
 #include "LevelLoader.h"
 
@@ -24,10 +26,32 @@ inline void replace(std::vector<ObjectInstance>& objects, const ObjectInstance& 
     if (index >= 0) objects[index] = object;
     else objects.push_back(object);
 }
+inline void renderOrder(const std::vector<ObjectInstance>& objects, std::vector<int>& indices) {
+    indices.resize(objects.size());
+    std::array<size_t, maxLayer + 1> next{};
+    for (const auto& object : objects) {
+        if (object.layer < 0 || object.layer > maxLayer) {
+            // Preserve ordering for legacy or mod-supplied layers outside 0-9.
+            std::iota(indices.begin(), indices.end(), 0);
+            std::stable_sort(indices.begin(), indices.end(), [&](int a, int b) {
+                return objects[a].layer < objects[b].layer;
+            });
+            return;
+        }
+        ++next[object.layer];
+    }
+    size_t offset = 0;
+    for (auto& count : next) {
+        const size_t size = count;
+        count = offset;
+        offset += size;
+    }
+    for (size_t i = 0; i < objects.size(); ++i)
+        indices[next[objects[i].layer]++] = static_cast<int>(i);
+}
 inline std::vector<int> renderOrder(const std::vector<ObjectInstance>& objects) {
-    std::vector<int> indices(objects.size());
-    for (int i = 0; i < (int)indices.size(); ++i) indices[i] = i;
-    std::stable_sort(indices.begin(), indices.end(), [&](int a, int b) { return objects[a].layer < objects[b].layer; });
+    std::vector<int> indices;
+    renderOrder(objects, indices);
     return indices;
 }
 }

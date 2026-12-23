@@ -9,6 +9,23 @@ Target stable release: **December 30, 2026**. This branch is for development and
 - Limits: 32 MiB source, 4 MiB JSON, 4,194,304 grid cells, 4,096 tiles per axis, 200,000 objects, and finite object coordinates within the supported range. These are conservative working limits, not a proof of absence of memory corruption.
 - Failed level loads stop gameplay initialization/restarts/transitions, show a specific error, and return to level selection without autosaving partially initialized data.
 
+## Rendering optimization
+
+- Scope SDL tile sampling and scale to the drawing pass instead of every tile; keep rotated frames, clipping, wrap order, and pixel snapping.
+- Reuse the generated terrain atlas between level loads (rebuild after graphics reset or asset unload).
+- Stable, linear-time object layer ordering with reusable index storage; single-threaded hitbox collection reuses the existing buffers.
+
+Local CPU/synthetic measurements (not frame-rate measurements), three rounds at fixed workload:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| 240 normal tiles, one atlas, state writes | 960 | 4 |
+| 240 mixed/rotated tiles, two atlases, state writes | 864 | 166 |
+| 10,000 mixed-layer objects, median CPU | 302 µs | 23 µs |
+| 920 debug viewport cells, median CPU | 311 µs | 1.24 µs |
+
+Tile command capture matched the prior implementation for all eight combinations of clip, viewport, and mixed frames. Real SDL software-renderer pixel tests run with the full Linux build; end-to-end performance still requires device profiling.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

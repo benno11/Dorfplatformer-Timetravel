@@ -70,6 +70,8 @@ jobs:
         run: |
           g++ -std=c++17 -Isrc tests/LevelLoadSafetyPolicyTest.cpp -o /tmp/level_load_safety_policy_test
           /tmp/level_load_safety_policy_test
+          g++ -std=c++17 -O2 -Isrc -Ideps/android/include tests/RenderOrderTest.cpp -o /tmp/render_order_test
+          /tmp/render_order_test
           g++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wl,--gc-sections -DSDL_ENABLE_OLD_NAMES=1 -DLEVEL_LOADER_STANDALONE_TEST=1 -Isrc -Ithird_party -Ideps/android/include tests/LevelLoadSafetyTest.cpp src/LevelLoader.cpp src/TileMap.cpp -o /tmp/level_load_safety_test
           /tmp/level_load_safety_test
 

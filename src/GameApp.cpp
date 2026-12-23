@@ -3552,7 +3552,8 @@ int RunGameApp(int argc, char** argv) {
             bumperImpacts.clear();
             bumperSparks.clear();
             playerWaterState = {};
-            if(!generatedTerrain.regenerate(ren,levelManager.levelPath())) SDL_Log("Generated terrain unavailable; using packed terrain atlas");
+            if(!generatedTerrain.ready() && !generatedTerrain.regenerate(ren,levelManager.levelPath()))
+                SDL_Log("Generated terrain unavailable; using packed terrain atlas");
             ++modLevelGeneration;
             parameterContacts.clear();
             if (hardmodeRun) {
@@ -4189,6 +4190,7 @@ int RunGameApp(int argc, char** argv) {
             addFromMap("BG World 6", bgTexWorld6, bgFrameByNameWorld6);
             return out;
         };
+        std::vector<int> objectRenderOrder;
         std::vector<SDL_FRect> solidHitboxes;
         std::vector<SDL_FRect> semiHitboxes;
         std::vector<SDL_FRect> waterHitboxes;
@@ -8019,6 +8021,10 @@ int RunGameApp(int argc, char** argv) {
             };
             const float tileSizeF = (float)map.tileSize;
             const int cycleIndex = (int)((SDL_GetTicks() / 300) % 8);
+            const bool useGeneratedTerrain = currentWorldId != 3 && currentWorldId != 6;
+            if (useGeneratedTerrain && generatedTerrain.needsBuild())
+                generatedTerrain.regenerate(ren,levelManager.levelPath());
+            TileRenderPass tilePass(ren);
             const int tileStartY = renderWrapY ? tileMinY : std::max(1, tileMinY);
             for (int y = tileStartY; y <= tileMaxY; y++) {
                 int mapY = y;
@@ -8038,8 +8044,7 @@ int RunGameApp(int argc, char** argv) {
                     if (id == TileIds::BossBarrier) continue;
                     if (id == 0 || (waterEffectsEnabled && map.water[row + mapX])) continue;
 
-                    if(currentWorldId!=3 && currentWorldId!=6 && DefaultTiles::contains(id)) {
-                        if(generatedTerrain.needsBuild())generatedTerrain.regenerate(ren,levelManager.levelPath());
+                    if(useGeneratedTerrain && generatedTerrain.ready() && DefaultTiles::contains(id)) {
                         const auto occupied=[&](int tx,int ty){
                             const int dx=tx-mapX,dy=ty-mapY;
                             if(renderWrapX)tx=(tx%map.w+map.w)%map.w;
@@ -8047,7 +8052,7 @@ int RunGameApp(int argc, char** argv) {
                             if(tx<0 || ty<0 || tx>=map.w || ty>=map.h)return true;
                             return DefaultTiles::joins(map.tileIds[ty*map.w+tx],dx,dy);
                         };
-                        if(generatedTerrain.draw(ren,id,mapX,mapY,SDL_FRect{x*tileSizeF-camX,y*tileSizeF-camY,tileSizeF,tileSizeF},occupied))continue;
+                        if(generatedTerrain.draw(tilePass,id,mapX,mapY,SDL_FRect{x*tileSizeF-camX,y*tileSizeF-camY,tileSizeF,tileSizeF},occupied))continue;
                     }
                     const Frame* frame = nullptr;
                     if (id == 24) {
@@ -8066,7 +8071,7 @@ int RunGameApp(int argc, char** argv) {
                     if (!frame) continue;
 
                     SDL_FRect dst{x * tileSizeF - camX, y * tileSizeF - camY, tileSizeF, tileSizeF};
-                    renderTileFrame(ren, blocksTex, *frame, dst);
+                    tilePass.draw(blocksTex, *frame, dst);
                 }
             }
         } else {
@@ -8110,72 +8115,21 @@ int RunGameApp(int argc, char** argv) {
                 if ((int)waterHitboxes.capacity() < visibleTiles) waterHitboxes.reserve(visibleTiles);
                 if ((int)airDebugHitboxes.capacity() < visibleTiles) airDebugHitboxes.reserve(visibleTiles);
                 const float tileSizeF = (float)map.tileSize;
-                constexpr int kUpdateThreads = 3;
-                struct HitboxBuckets {
-                    std::vector<SDL_FRect> solid;
-                    std::vector<SDL_FRect> semi;
-                    std::vector<SDL_FRect> water;
-                    std::vector<SDL_FRect> air;
-                };
-                std::array<HitboxBuckets, kUpdateThreads> buckets;
-                std::array<std::thread, kUpdateThreads> workers;
-                const int totalRows = tileMaxY - tileMinY + 1;
-                for (int t = 0; t < kUpdateThreads; ++t) {
-                    workers[t] = std::thread([&, t]() {
-                        int yStart = tileMinY + (totalRows * t) / kUpdateThreads;
-                        int yEnd = tileMinY + (totalRows * (t + 1)) / kUpdateThreads - 1;
-                        if (yStart > yEnd) return;
-                        int rows = yEnd - yStart + 1;
-                        int cap = rows * (tileMaxX - tileMinX + 1);
-                        buckets[t].solid.reserve(cap / 2);
-                        buckets[t].semi.reserve(cap / 4);
-                        buckets[t].water.reserve(cap / 4);
-                        buckets[t].air.reserve(cap / 4);
-                        for (int y = yStart; y <= yEnd; y++) {
-                            const float screenY = y * tileSizeF - camY;
-                            int mapY = y;
-                            if (renderWrapY) {
-                                mapY %= map.h;
-                                if (mapY < 0) mapY += map.h;
-                            }
-                            const int row = mapY * map.w;
-                            for (int x = tileMinX; x <= tileMaxX; x++) {
-                                int mapX = x;
-                                if (renderWrapX) {
-                                    mapX %= map.w;
-                                    if (mapX < 0) mapX += map.w;
-                                }
-                                int idx = row + mapX;
-                                const bool isSolid = map.solid[idx] != 0;
-                                const bool isSemi = map.semisolid[idx] != 0;
-                                const bool isWater = map.water[idx] != 0;
-                                if (!isSolid && !isSemi && !isWater && map.tileIds[idx] == 2) continue;
-
-                                SDL_FRect rc{ x * tileSizeF - camX, screenY, tileSizeF, tileSizeF };
-                                if (isSolid) {
-                                    buckets[t].solid.push_back(rc);
-                                    continue;
-                                }
-                                if (isSemi) {
-                                    buckets[t].semi.push_back(rc);
-                                    continue;
-                                }
-                                if (isWater) {
-                                    buckets[t].water.push_back(rc);
-                                    continue;
-                                }
-                                int id = (int)map.tileIds[idx];
-                                if (id != 2) buckets[t].air.push_back(rc);
-                            }
-                        }
-                    });
-                }
-                for (auto& th : workers) th.join();
-                for (int t = 0; t < kUpdateThreads; ++t) {
-                    solidHitboxes.insert(solidHitboxes.end(), buckets[t].solid.begin(), buckets[t].solid.end());
-                    semiHitboxes.insert(semiHitboxes.end(), buckets[t].semi.begin(), buckets[t].semi.end());
-                    waterHitboxes.insert(waterHitboxes.end(), buckets[t].water.begin(), buckets[t].water.end());
-                    airDebugHitboxes.insert(airDebugHitboxes.end(), buckets[t].air.begin(), buckets[t].air.end());
+                // The visible viewport is small; use the existing buffers rather
+                // than allocating buckets and launching/joining workers each frame.
+                for (int y = tileMinY; y <= tileMaxY; ++y) {
+                    const int mapY = renderWrapY ? (y % map.h + map.h) % map.h : y;
+                    const float screenY = y * tileSizeF - camY;
+                    const int row = mapY * map.w;
+                    for (int x = tileMinX; x <= tileMaxX; ++x) {
+                        const int mapX = renderWrapX ? (x % map.w + map.w) % map.w : x;
+                        const int idx = row + mapX;
+                        const SDL_FRect rect{x * tileSizeF - camX, screenY, tileSizeF, tileSizeF};
+                        if (map.solid[idx]) solidHitboxes.push_back(rect);
+                        else if (map.semisolid[idx]) semiHitboxes.push_back(rect);
+                        else if (map.water[idx]) waterHitboxes.push_back(rect);
+                        else if (map.tileIds[idx] != 2) airDebugHitboxes.push_back(rect);
+                    }
                 }
                 if (!solidHitboxes.empty()) {
                     SDL_SetRenderDrawColor(ren, 255, 60, 60, 255);
@@ -8218,7 +8172,8 @@ int RunGameApp(int argc, char** argv) {
         }
 
 
-        for (int objIdx : EditorObjects::renderOrder(objects)) {
+        EditorObjects::renderOrder(objects, objectRenderOrder);
+        for (int objIdx : objectRenderOrder) {
             const auto& obj = objects[objIdx];
             const int objId = (objIdx < (int)objectIds.size()) ? objectIds[objIdx] : -1;
             if (objId == ObjectIds::Shield) {
@@ -8830,6 +8785,7 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetTextureAlphaMod(blocksTex, 85);
                 SDL_SetTextureColorMod(blocksTex, 75, 150, 205);
                 waterEffects.compositeOverlay(ren, [&]() {
+                    TileRenderPass tilePass(ren);
                     for (int y = tileMinY; y <= tileMaxY; ++y) {
                         for (int x = tileMinX; x <= tileMaxX; ++x) {
                             if (!WaterVisuals::wet(map, x, y, renderWrapX, renderWrapY)) continue;
@@ -8851,7 +8807,7 @@ int RunGameApp(int argc, char** argv) {
                             const float overlapBelow = WaterVisuals::wet(map, x, y + 1, renderWrapX, renderWrapY) ? 2.0f : 0.0f;
                             const SDL_FRect dst{x * (float)map.tileSize - camX, y * (float)map.tileSize - camY - overlapAbove,
                                 (float)map.tileSize, (float)map.tileSize + overlapAbove + overlapBelow};
-                            renderTileFrame(ren, blocksTex, *frame, dst);
+                            tilePass.draw(blocksTex, *frame, dst);
                         }
                     }
                 });
