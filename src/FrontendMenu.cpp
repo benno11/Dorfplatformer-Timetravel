@@ -36,6 +36,7 @@
 #include "TextRenderer.h"
 #include "UiScale.h"
 #include "TitleMenuLayout.h"
+#include "TitleMenuText.h"
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
 #include "ButtonAnimation.h"
@@ -59,7 +60,6 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     std::string& levelServerAuthToken = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : networkAuthTokenLocal;
     std::string& levelServerAccountUsername = ctx.levelServerAccountUsername ? *ctx.levelServerAccountUsername : networkUsernameLocal;
     auto uiButtonScale = [&]() { return UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(ctx.baseScreenW, ctx.baseScreenH); };
-    auto fpsBadgeScale = [&]() { return UiScale::settingsMultiplier(uiScalePercent); };
     auto menuCanvasScale = [&]() {
         return std::min(std::max(1,ctx.baseScreenW)/960.0f,std::max(1,ctx.baseScreenH)/540.0f);
     };
@@ -879,12 +879,18 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const Frame* settingsLogo = getMenuFrame(titleMenu.control("settings").sprite.c_str(), settingsLogoTex);
             const Frame* editorLogo = getMenuFrame(titleMenu.control("editor").sprite.c_str(), editorLogoTex);
             const auto titleLayoutNow = titleLayout();
-            ScopedTextScale titleText(titleLayoutNow.canvas*titleLayoutNow.buttonScale);
+            const float titleTextScale=titleLayoutNow.textScale;
+            const auto fallbackTitle=[&](TitleMenuLayout::Rect box) {
+                const std::string title=Edition::lite?"Dorfplatformer Timetravel Lite":"Dorfplatformer Timetravel";
+                TitleMenuText::centered(ctx.ren,TitleMenuLayout::inset(box,TitleMenuLayout::gap(titleLayoutNow)),
+                    3.f*titleTextScale,title);
+            };
             if(useNewTitleMenu) {
                 const auto& logo=titleMenu.image("logo");
                 const auto logoRect=TitleMenuLayout::logoBounds(titleLayoutNow,logo.width,logo.height,titleMenu.number("logo_y"));
-                MenuImage::draw(ctx.ren,logo,Edition::lite,{logoRect.x,logoRect.y,logoRect.w,logoRect.h},titleImages,
-                    [&](const std::string& name,SDL_Texture*& texture){return getMenuFrame(name.c_str(),texture);});
+                if(!MenuImage::draw(ctx.ren,logo,Edition::lite,TitleMenuText::sdl(logoRect),titleImages,
+                    [&](const std::string& name,SDL_Texture*& texture){return getMenuFrame(name.c_str(),texture);}))
+                    fallbackTitle(logoRect.w>0?logoRect:TitleMenuLayout::logoBounds(titleLayoutNow,720,124,82));
             } else {
                 SDL_Texture* mainLogoTex=nullptr;
                 const Frame* mainLogo=getMenuFrame(Edition::lite?"lite_logo":"Main_logo",mainLogoTex);
@@ -901,11 +907,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                         renderFrame(ctx.ren,mainLogoTex,*mainLogo,dst);
                     }
                 } else {
-                    const std::string title = Edition::lite ? "Dorfplatformer Timetravel Lite" : "Dorfplatformer Timetravel";
-                    const int titleY=int(std::lround(titleLayoutNow.originY+84.f*titleLayoutNow.canvas));
-                    int titleScale=3;
-                    while(titleScale>1 && MeasureTextWidth(titleScale,title)>ctx.baseScreenW-16)--titleScale;
-                    DrawGameText(ctx.ren,ctx.baseScreenW/2-MeasureTextWidth(titleScale,title)/2,titleY,titleScale,title);
+                    fallbackTitle(titleLayoutNow.logo);
                 }
             }
             const int menubuttoncount=titleLayoutNow.count;
@@ -919,8 +921,21 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     ctx.baseScreenW, ctx.baseScreenH);
             if(UnifiedMenu::enabled()) {
                 constexpr UnifiedMenu::Icon glyphs[]{UnifiedMenu::Icon::Settings,UnifiedMenu::Icon::Play,UnifiedMenu::Icon::Edit};
-                for(int i=0;i<menubuttoncount;++i)
-                    UnifiedMenu::tile(ctx.ren,menuBtns[i],glyphs[i],mainMenuLabelForIndex(i),i==menuSel,255,rowButtonArt);
+                for(int i=0;i<menubuttoncount;++i) {
+                    const auto b=menuBtns[i];
+                    UnifiedMenu::button(ctx.ren,b,i==menuSel,false,255,false,rowButtonArt);
+                    const int pad=std::max(2,b.h/12);
+                    const int labelY=b.y+int(b.h*.63f);
+                    const TitleMenuLayout::Rect labelBox{b.x+pad,labelY,std::max(1,b.w-2*pad),std::max(1,b.y+b.h-pad-labelY)};
+                    const auto label=mainMenuLabelForIndex(i);
+                    const auto fitted=TitleMenuText::fit(labelBox,2.f*titleTextScale,label);
+                    // Reserve an actual label slot, even on smaller Settings tiles.
+                    // If the whole tile is only a few pixels high, keep its icon.
+                    const int size=std::max(1,std::min(b.w-2*pad,fitted.units>0?labelY-b.y-2*pad:b.h-2*pad));
+                    UnifiedMenu::icon(ctx.ren,glyphs[i],SDL_Rect{b.x+(b.w-size)/2,
+                        fitted.units>0?b.y+pad:b.y+(b.h-size)/2,size,size},UnifiedMenu::buttonInk(glyphs[i]));
+                    TitleMenuText::draw(ctx.ren,labelBox,label,fitted);
+                }
             } else {
             if (btnSpriteTex && btnSprite) {
                 for (int i = 0; i < menubuttoncount; ++i) {
@@ -972,14 +987,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     renderFrame(ctx.ren, editorLogoTex, *editorLogo, dst);
                 }
             }
-            if ((!settingsLogoTex || !settingsLogo) || (!playLogoTex || !playLogo) || (menubuttoncount == 3 && (!editorLogoTex || !editorLogo))) {
-                for (int i = 0; i < menubuttoncount; ++i) {
-                    const std::string label = mainMenuLabelForIndex(i);
-                    const int labelScale = MeasureTextWidth(2,label) <= menuBtns[i].w-8 ? 2 : 1;
-                    ScopedTextScale fitted(FitTextMultiplier(labelScale,label,menuBtns[i].w-8,menuBtns[i].h/4));
-                    const int tw = MeasureTextWidth(labelScale, label);
-                    const int ty = menuBtns[i].y + (int)std::lround((float)menuBtns[i].h * 0.73f);
-                    DrawGameText(ctx.ren, menuBtns[i].x + (menuBtns[i].w - tw) / 2, ty, labelScale, label);
+            const bool missingLogo[]{!settingsLogoTex||!settingsLogo,!playLogoTex||!playLogo,!editorLogoTex||!editorLogo};
+            for(int i=0;i<menubuttoncount;++i) {
+                // A missing icon should not add text over another intact icon.
+                if(missingLogo[i]) {
+                    const auto b=menuBtns[i];
+                    TitleMenuText::centered(ctx.ren,TitleMenuLayout::inset(TitleMenuText::bounds(b),std::max(2,b.h/10)),
+                        2.f*titleTextScale,mainMenuLabelForIndex(i));
                 }
             }
             }
@@ -999,7 +1013,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     menuSel==titleLayoutNow.count,ctx.win,ctx.baseScreenW,ctx.baseScreenH);
                 if(UnifiedMenu::enabled()) {
                     UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count,false,255,false,rowButtonArt);
-                    UnifiedMenu::label(ctx.ren,quickRect,UnifiedMenu::Icon::Up,titleMenu.control("quicklaunch").label);
+                    const int pad=std::max(2,quickRect.h/8);
+                    const int iconSize=std::max(1,std::min(quickRect.h-2*pad,quickRect.w/5));
+                    UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Up,
+                        SDL_Rect{quickRect.x+pad,quickRect.y+(quickRect.h-iconSize)/2,iconSize,iconSize});
+                    TitleMenuText::centered(ctx.ren,{quickRect.x+2*pad+iconSize,quickRect.y+pad,
+                        std::max(1,quickRect.w-3*pad-iconSize),std::max(1,quickRect.h-2*pad)},
+                        2.f*titleTextScale,titleMenu.control("quicklaunch").label);
                 } else {
                 SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
                 SDL_SetRenderDrawColor(ctx.ren,26,38,50,menuSel==titleLayoutNow.count?242:213);
@@ -1007,39 +1027,23 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_SetRenderDrawColor(ctx.ren,220,232,245,240);
                 SDL_RenderRect(ctx.ren,&quickRect);
                 const auto quickLabel=titleMenu.control("quicklaunch").label;
-                int quickScale=2;
-                if(MeasureTextWidth(quickScale,quickLabel)>quickRect.w-12 || quickRect.h<35)quickScale=1;
                 const float qcx=quickRect.x+quickRect.w*.5f,qcy=quickRect.y+quickRect.h*.23f;
                 const float qsize=std::max(3.f,quickRect.h*.11f);
                 SDL_RenderLine(ctx.ren,qcx-qsize,qcy+qsize*.4f,qcx,qcy-qsize*.5f);
                 SDL_RenderLine(ctx.ren,qcx,qcy-qsize*.5f,qcx+qsize,qcy+qsize*.4f);
-                DrawGameText(ctx.ren,quickRect.x+(quickRect.w-MeasureTextWidth(quickScale,quickLabel))/2,
-                    quickRect.y+std::max(1,int(quickRect.h*.52f))-quickScale*3,quickScale,quickLabel);
+                const int pad=std::max(2,quickRect.h/12), labelY=quickRect.y+int(quickRect.h*.40f);
+                TitleMenuText::centered(ctx.ren,{quickRect.x+pad,labelY,std::max(1,quickRect.w-2*pad),
+                    std::max(1,quickRect.y+quickRect.h-pad-labelY)},2.f*titleTextScale,quickLabel);
                 SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
                 }
             }
-            const int edgePad = safeInset()+std::max(8, (int)std::lround(12.0f * titleLayoutNow.canvas));
-            int footerScale = 1;
-            ScopedTextScale footerText(std::min(titleLayoutNow.canvas*titleLayoutNow.buttonScale, titleLayoutNow.canvas*1.6f));
-            const int footerY=titleLayoutNow.footerY;
-            int footerRight=ctx.baseScreenW-edgePad;
+            TitleMenuLayout::Rect footerObstruction{};
 #if defined(__ANDROID__)
-            const auto infoRect=androidInfoRect();
-            if(infoRect.y<=footerY+32*footerScale)footerRight=std::min(footerRight,infoRect.x-edgePad);
+            footerObstruction=TitleMenuText::bounds(androidInfoRect());
 #endif
-            ScopedTextScale fittedFooter(FitTextMultiplier(footerScale,versionText+"   "+copyrightText,std::max(1,footerRight-2*edgePad),std::max(1,ctx.baseScreenH-footerY-safeInset())));
-            while(footerScale>1 && MeasureTextWidth(footerScale,versionText)+
-                  MeasureTextWidth(footerScale,copyrightText)+2*edgePad>footerRight-edgePad)--footerScale;
-            const int copyrightWidth=MeasureTextWidth(footerScale,copyrightText);
-            if(MeasureTextWidth(footerScale,versionText)+copyrightWidth+2*edgePad<=footerRight-edgePad) {
-                DrawGameText(ctx.ren,edgePad,footerY,footerScale,versionText);
-                DrawGameText(ctx.ren,footerRight-copyrightWidth,footerY,footerScale,copyrightText);
-            } else {
-                // Very small windows: keep the two labels from overlapping.
-                const int lineHeight=MeasureTextHeight(footerScale);
-                DrawGameText(ctx.ren,edgePad,footerY-lineHeight,footerScale,versionText);
-                DrawGameText(ctx.ren,std::max(edgePad,footerRight-copyrightWidth),footerY,footerScale,copyrightText);
-            }
+            const auto footerBox=TitleMenuLayout::footerBounds(titleLayoutNow,ctx.baseScreenW,ctx.baseScreenH,safeInset(),footerObstruction);
+            TitleMenuText::footer(ctx.ren,footerBox,1.5f*titleTextScale,
+                2*TitleMenuLayout::gap(titleLayoutNow),versionText,copyrightText);
             if (closeMenuOpen) {
                 if (quitBackdrop.capture(ctx.ren,gameTarget)) quitBackdrop.draw(ctx.ren);
                 UnifiedMenu::ScopedSkin quitSkin(ctx.ren,rowButtonArt,&quitBackdrop);
@@ -1070,7 +1074,11 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     SDL_RenderDrawRect(ctx.ren, &modal);
                 }
                 BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, presentDst);
-                DrawGameText(ctx.ren, modal.x + (modal.w - MeasureTextWidth(2, quitMenu.title)) / 2, quitLayout().content.y + (int)std::lround(18.0f * quitScale()), 2, quitMenu.title);
+                const auto content=quitLayout().content;
+                const int titlePad=std::max(2,int(std::lround(12*quitScale())));
+                const int titleBottom=quitResumeBtnRect(modal).y-titlePad;
+                TitleMenuText::centered(ctx.ren,{content.x+titlePad,content.y+titlePad,
+                    std::max(1,content.w-2*titlePad),std::max(1,titleBottom-content.y-titlePad)},2.f*quitScale(),quitMenu.title);
 
                 SDL_Rect resumeBtn = buttonAnimations.drawRect(10, quitResumeBtnRect(modal), closeMenuSel == 0,
                     ctx.win, ctx.baseScreenW, ctx.baseScreenH);
@@ -1105,9 +1113,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_SetRenderDrawColor(ctx.ren, 190, 200, 220, 255);
                 SDL_RenderRect(ctx.ren, &resumeBtn);
                 SDL_RenderRect(ctx.ren, &closeBtn);
-                const int labelLineH = MeasureTextHeight(2);
-                DrawGameText(ctx.ren, resumeBtn.x + (resumeBtn.w - MeasureTextWidth(2, quitMenu.control("resume").label)) / 2, resumeBtn.y + (resumeBtn.h - labelLineH) / 2, 2, quitMenu.control("resume").label);
-                DrawGameText(ctx.ren, closeBtn.x + (closeBtn.w - MeasureTextWidth(2, quitMenu.control("close").label)) / 2, closeBtn.y + (closeBtn.h - labelLineH) / 2, 2, quitMenu.control("close").label);
+                TitleMenuText::centered(ctx.ren,TitleMenuLayout::inset(TitleMenuText::bounds(resumeBtn),2),
+                    2.f*quitScale(),quitMenu.control("resume").label);
+                TitleMenuText::centered(ctx.ren,TitleMenuLayout::inset(TitleMenuText::bounds(closeBtn),2),
+                    2.f*quitScale(),quitMenu.control("close").label);
                 }
             }
         }
@@ -1138,28 +1147,32 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 #endif
         if (defaultShowFpsCounter) {
             const std::string fpsText = std::string("FPS: ") + std::to_string(menuFps);
-            const int fpsScale = 2;
-            ScopedTextScale fpsTextScale(std::min(fpsBadgeScale(),UiScale::fitScale(ctx.baseScreenW,ctx.baseScreenH,4.f,160,40,safeInset())));
-            const int fpsPadX = std::max(8, (int)std::lround(10.0f * fpsBadgeScale()));
-            const int fpsPadY = std::max(5, (int)std::lround(6.0f * fpsBadgeScale()));
-            const int fpsTextW = MeasureTextWidth(fpsScale, fpsText);
-            const int fpsTextH = MeasureTextHeight(fpsScale);
-            SDL_Rect fpsBadge{
-                ctx.baseScreenW - fpsTextW - fpsPadX * 2 - 8-safeInset(),
-                8+safeInset(),
-                fpsTextW + fpsPadX * 2,
-                fpsTextH + fpsPadY * 2
-            };
-            if(UnifiedMenu::enabled())UnifiedMenu::panel(ctx.ren,fpsBadge);
-            else {
-                SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(ctx.ren,18,25,36,205);
-                SDL_RenderFillRect(ctx.ren,&fpsBadge);
-                SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
-                SDL_SetRenderDrawColor(ctx.ren,176,198,230,255);
-                SDL_RenderRect(ctx.ren,&fpsBadge);
+            const auto layout=titleLayout();
+            const int gap=TitleMenuLayout::gap(layout), right=ctx.baseScreenW-safeInset()-gap;
+            const int pad=std::max(2,int(std::lround(5.f*layout.canvas)));
+            const auto logo=useNewTitleMenu?TitleMenuLayout::logoBounds(layout,titleMenu.image("logo").width,
+                titleMenu.image("logo").height,titleMenu.number("logo_y")):layout.logo;
+            const int maxH=std::max(1,int(std::lround(44.f*layout.canvas)));
+            int maxW=std::max(1,std::min((ctx.baseScreenW-2*safeInset())/4,right-safeInset()));
+            if(logo.w>0 && safeInset()+gap+maxH>logo.y && safeInset()+gap<logo.y+logo.h)
+                maxW=std::min(maxW,std::max(1,right-logo.x-logo.w-gap));
+
+            const auto fitted=TitleMenuText::fit({0,0,std::max(1,maxW-2*pad),std::max(1,maxH-2*pad)},
+                1.5f*layout.textScale,fpsText);
+            if(fitted.units>0) {
+                SDL_Rect fpsBadge{right-fitted.size.w-2*pad,safeInset()+gap,
+                    fitted.size.w+2*pad,fitted.size.h+2*pad};
+                if(UnifiedMenu::enabled())UnifiedMenu::panel(ctx.ren,fpsBadge);
+                else {
+                    SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
+                    SDL_SetRenderDrawColor(ctx.ren,18,25,36,205);
+                    SDL_RenderFillRect(ctx.ren,&fpsBadge);
+                    SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
+                    SDL_SetRenderDrawColor(ctx.ren,176,198,230,255);
+                    SDL_RenderRect(ctx.ren,&fpsBadge);
+                }
+                TitleMenuText::draw(ctx.ren,{fpsBadge.x+pad,fpsBadge.y+pad,fitted.size.w,fitted.size.h},fpsText,fitted);
             }
-            DrawGameText(ctx.ren, fpsBadge.x + fpsPadX, fpsBadge.y + fpsPadY, fpsScale, fpsText);
         }
 
         if (ctx.drawNotifications) ctx.drawNotifications(ctx.baseScreenW, ctx.baseScreenH);

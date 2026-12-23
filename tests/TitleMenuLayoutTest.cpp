@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <utility>
-static void require(bool ok) { if (!ok) std::abort(); }
+#define require(ok) do { if (!(ok)) { std::cerr << "Title layout assertion failed at line " << __LINE__ << "\n"; std::abort(); } } while (false)
 int main() {
     require(BuildVersionDisplay::title("3.0.1","1797670800",true)=="Build 1797670800");
     require(BuildVersionDisplay::title("3.0.1","1797670800",false)=="v3.0.1");
@@ -45,6 +45,56 @@ int main() {
                     require(play.w==edit.w && play.y==edit.y && play.x+play.w<edit.x);
                     require(std::abs((play.x+edit.x+edit.w)/2-size.first/2)<=2);
                 } else require(std::abs(play.x+play.w/2-size.first/2)<=1);
+            }
+        }
+    }
+    // Actual font sizes can exceed four renderer multiplier units, and every
+    // label is measured at its final scale (with non-linear outline/rounding).
+    using namespace TitleMenuLayout;
+    const auto metrics=[](int chars,FontSize font) {
+        const float units=font.base*font.multiplier;
+        require(font.multiplier>=.05f && font.multiplier<=4.f);
+        return TextSize{int(std::ceil(chars*4.8f*units))+2,int(std::ceil(9.f*units))+2};
+    };
+    const auto oversized=fitText(8.f,1000,1000,[&](FontSize font){return metrics(4,font);});
+    require(oversized.units==8.f && oversized.font.base*oversized.font.multiplier==8.f);
+    const auto version=[&](FontSize font){return metrics(16,font);}; // nightly build ID
+    const auto copyright=[&](FontSize font){return metrics(34,font);};
+    for(auto screen:{std::pair<int,int>{667,375},{375,667},{1280,720},{1920,1080},{2400,1080}}) {
+        for(int requestedPad:{0,32,192}) for(bool classic:{false,true}) {
+            const int w=screen.first,h=screen.second,pad=std::min(requestedPad,std::min(w,h)/5);
+            float last=0;
+            for(float scale:{.5f,1.f,1.5f,2.f,3.f,4.f}) {
+                const auto l=classic?buildClassic(w,h,scale,true,112,44,266,480,pad):
+                    build(w,h,scale,true,126,38,270,480,64,20,496,260,48,521,pad);
+                require(std::abs(l.textScale-l.canvas*scale)<.001f);
+                const auto slot=footerBounds(l,w,h,pad);
+                require(slot.w>0 && slot.h>0 && slot.x>=pad && slot.y>=pad);
+                require(slot.x+slot.w<=w-pad && slot.y+slot.h<=h-pad);
+                for(int i=0;i<l.count;++i)require(l.buttons[i].y+l.buttons[i].h<slot.y);
+                if(l.quickLaunch.h)require(l.quickLaunch.y+l.quickLaunch.h<slot.y);
+                const auto footer=fitFooter(slot,1.5f*l.textScale,2*gap(l),version,copyright);
+                require(footer.fitted.units>0 && footer.fitted.units<=1.5f*l.textScale+.001f);
+                const auto contains=[&](Rect r){return r.x>=slot.x && r.y>=slot.y &&
+                    r.x+r.w<=slot.x+slot.w && r.y+r.h<=slot.y+slot.h;};
+                require(contains(footer.version) && contains(footer.copyright));
+                require(footer.stacked?footer.version.y+footer.version.h<=footer.copyright.y:
+                    footer.version.x+footer.version.w<=footer.copyright.x);
+                // The footer scales independently, even after the buttons
+                // have reached their maximum size.
+                require(footer.fitted.units>=last*.90f);
+                last=footer.fitted.units;
+                const Rect android{w-pad-60,h-pad-60,48,48};
+                const auto androidSlot=footerBounds(l,w,h,pad,android);
+                if(android.y<androidSlot.y+androidSlot.h && android.y+android.h>androidSlot.y)
+                    require(androidSlot.x+androidSlot.w<=android.x);
+                for(int i=0;i<l.count;++i) {
+                    const auto b=l.buttons[i];
+                    const auto label=fitText(2.f*l.textScale,b.w*8/10,b.h*28/100,
+                        [&](FontSize font){return metrics(i==0?8:4,font);});
+                    if(b.w>=20 && b.h>=20)require(label.units>0);
+                    if(label.units>0)require(label.size.w<=b.w*8/10 && label.size.h<=b.h*28/100);
+                }
             }
         }
     }

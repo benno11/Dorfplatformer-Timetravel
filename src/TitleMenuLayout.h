@@ -6,7 +6,7 @@
 namespace TitleMenuLayout {
 struct Rect { int x=0,y=0,w=0,h=0; };
 struct Layout {
-    float canvas=1, originX=0, originY=0, buttonScale=1;
+    float canvas=1, originX=0, originY=0, buttonScale=1, textScale=1;
     int count=2, footerY=0;
     std::array<Rect,3> buttons{};
     Rect quickLaunch;
@@ -38,6 +38,7 @@ inline Layout buildClassic(int width,int height,float uiMultiplier,bool editor,
     const int inset=std::clamp(padding,0,std::min(width,height)/5);
     width-=2*inset; height-=2*inset;
     out.canvas=std::min(width/960.0f,height/540.0f);
+    out.textScale=out.canvas*std::clamp(uiMultiplier,.5f,4.f);
     out.originX=inset+(width-960*out.canvas)*.5f;
     out.originY=inset+(height-540*out.canvas)*.5f;
     out.count=editor?3:2;
@@ -73,6 +74,7 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
     const int inset=std::clamp(padding,0,std::min(width,height)/5);
     width-=2*inset; height-=2*inset;
     out.canvas=std::min(width/960.0f,height/540.0f);
+    out.textScale=out.canvas*std::clamp(uiMultiplier,.5f,4.f);
     out.originX=inset+(width-960*out.canvas)*.5f;
     out.originY=inset+(height-540*out.canvas)*.5f;
     out.count=editor?3:2;
@@ -98,6 +100,88 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
     const float quickMax=std::max(quickMin,out.footerY-quickH*.5f-12*out.canvas);
     out.quickLaunch=centered(out.originX+480*out.canvas,
         std::clamp(out.originY+std::clamp(quickY,400.f,450.f)*out.canvas,quickMin,quickMax),quickW,quickH);
+    return out;
+}
+// The button group may stop growing while the footer still has usable space.
+// Preserve the user's scale separately and fit every text role to its own box.
+struct FontSize { int base=1; float multiplier=1.f; };
+struct TextSize { int w=0,h=0; };
+struct FittedText {
+    FontSize font{};
+    TextSize size{};
+    float units=0;
+};
+inline FontSize fontSize(float units) {
+    units=std::clamp(units,.05f,64.f);
+    // TextRenderer clamps the multiplier to 4. Split larger sizes between
+    // the integer font scale and multiplier instead of silently saturating.
+    const int base=std::max(1,int(std::ceil(units/4.f)));
+    return {base,units/base};
+}
+template<class Measure>
+inline FittedText fitText(float preferred,int width,int height,Measure measure) {
+    if(width<=0 || height<=0)return {};
+    float units=std::clamp(preferred,.05f,64.f);
+    for(int i=0;i<8;++i) {
+        const auto font=fontSize(units);
+        const auto size=measure(font);
+        if(size.w<=width && size.h<=height)return {font,size,units};
+        // Actual font sizes are quantized and include a non-scaling outline.
+        // Re-measure after shrinking instead of trusting a single ratio.
+        const float ratio=std::min(width/float(std::max(1,size.w)),height/float(std::max(1,size.h)));
+        const float next=std::max(.05f,units*std::min(.96f,ratio*.98f));
+        if(next>=units)break;
+        units=next;
+    }
+    return {};
+}
+inline Rect inset(Rect r,int padding) {
+    padding=std::clamp(padding,0,std::max(0,(std::min(r.w,r.h)-1)/2));
+    return {r.x+padding,r.y+padding,r.w-2*padding,r.h-2*padding};
+}
+inline int gap(const Layout& l) {return std::max(2,int(std::lround(6*l.canvas)));}
+inline Rect footerBounds(const Layout& l,int width,int height,int padding,Rect obstruction={}) {
+    const int margin=gap(l);
+    const int left=std::min(width/2,padding+margin);
+    const int bottom=std::min(height-padding,int(std::floor(l.originY+540*l.canvas)))-margin;
+    int occupied=0;
+    for(int i=0;i<l.count;++i)occupied=std::max(occupied,l.buttons[i].y+l.buttons[i].h);
+    if(l.quickLaunch.h>0)occupied=std::max(occupied,l.quickLaunch.y+l.quickLaunch.h);
+    // Keep room for the original footer position, but allow larger text to
+    // grow upwards into otherwise unused space above it.
+    const int top=std::max(occupied+2*margin,l.footerY-int(std::lround(30*l.canvas)));
+    int right=width-left;
+    if(obstruction.w>0 && obstruction.y<bottom && obstruction.y+obstruction.h>top)
+        right=std::min(right,obstruction.x-margin);
+    return {left,top,std::max(0,right-left),std::max(0,bottom-top)};
+}
+struct FooterText {
+    FittedText fitted;
+    Rect version{},copyright{};
+    bool stacked=false;
+};
+template<class MeasureVersion,class MeasureCopyright>
+inline FooterText fitFooter(Rect area,float preferred,int spacing,MeasureVersion version,MeasureCopyright copyright) {
+    spacing=std::max(1,spacing);
+    const auto horizontal=fitText(preferred,area.w,area.h,[&](FontSize font) {
+        const auto a=version(font),b=copyright(font);
+        return TextSize{a.w+b.w+spacing,std::max(a.h,b.h)};
+    });
+    const auto vertical=horizontal.units>=preferred ? FittedText{} : fitText(preferred,area.w,area.h,[&](FontSize font) {
+        const auto a=version(font),b=copyright(font);
+        return TextSize{std::max(a.w,b.w),a.h+b.h+spacing};
+    });
+    FooterText out;
+    // Keep the traditional opposite-corner labels unless two lines permit
+    // a materially larger font (e.g. a narrow screen or a long nightly ID).
+    out.stacked=vertical.units>horizontal.units*1.12f;
+    out.fitted=out.stacked?vertical:horizontal;
+    if(out.fitted.units<=0)return out;
+    const auto a=version(out.fitted.font),b=copyright(out.fitted.font);
+    const int bottom=area.y+area.h;
+    const int row=std::max(a.h,b.h);
+    out.version={area.x,(out.stacked?bottom-b.h-spacing-a.h:bottom-row),a.w,a.h};
+    out.copyright={area.x+area.w-b.w,(out.stacked?bottom-b.h:bottom-row),b.w,b.h};
     return out;
 }
 }
