@@ -98,6 +98,43 @@ int main() {
             }
         }
     }
+    // The title calculates sizes in drawable pixels, not in the game's
+    // fixed 1080p target. Resizing or moving to a HiDPI monitor must update
+    // the font size without applying the final presentation scale twice.
+    const auto titleAt=[](Presentation output,float ui=1.f) {
+        return build(output.width,output.height,ui,true,126,38,270,480,64,20,496,
+            260,48,521,output.padding(48));
+    };
+    const auto small=presentation(1920,1080,960,540);
+    const auto large=presentation(1920,1080,1920,1080);
+    const auto retina=presentation(1920,1080,3840,2160);
+    require(small.padding(48)==24 && large.padding(48)==48 && retina.padding(48)==96);
+    require(std::abs(titleAt(large).textScale/titleAt(small).textScale-2.f)<.001f);
+    require(std::abs(titleAt(retina).textScale/titleAt(large).textScale-2.f)<.001f);
+    require(std::abs(titleAt(large,2).textScale/titleAt(large).textScale-2.f)<.001f);
+    for(auto window:{std::pair<int,int>{960,540},{1280,1024},{375,667},{3840,2160},{3440,1440}}) {
+        const auto output=presentation(1920,1080,window.first,window.second);
+        const auto layout=titleAt(output);
+        // Pending text overlays and button artwork are transformed once
+        // into the game target, then once out; the transforms cancel.
+        require(std::abs(output.toCanvasX*output.width/1920.f-1.f)<.0001f);
+        require(std::abs(output.toCanvasY*output.height/1080.f-1.f)<.0001f);
+        const auto button=layout.buttons[1];
+        require(button.w==button.h);
+        const auto label=fitText(2.f*layout.textScale,button.w,button.h/3,
+            [&](FontSize font){return metrics(4,font);});
+        require(label.units>0);
+        const float renderedW=label.size.w*output.toCanvasX*output.width/1920.f;
+        const float renderedH=label.size.h*output.toCanvasY*output.height/1080.f;
+        require(std::abs(renderedW-label.size.w)<.001f && std::abs(renderedH-label.size.h)<.001f);
+        // Changing internal resolution at the same window size must not
+        // change title typography or edge/menu padding.
+        const auto alternate=presentation(960,540,window.first,window.second);
+        require(output.padding(48)==alternate.padding(48));
+        require(titleAt(output).textScale==titleAt(alternate).textScale);
+    }
+    const auto fallback=presentation(1920,1080,0,0);
+    require(fallback.width==1920 && fallback.height==1080 && fallback.toCanvasX==1 && fallback.toCanvasY==1);
     const auto script=MenuScript::view("image logo Main_logo 720 124 lite_logo\ncontrol play PLAY menu mainplay\n");
     const auto& logo=script.image("logo");
     require(logo.valid() && logo.sourceFor(false)=="Main_logo" && logo.sourceFor(true)=="lite_logo");

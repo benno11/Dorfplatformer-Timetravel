@@ -5,6 +5,25 @@
 
 namespace TitleMenuLayout {
 struct Rect { int x=0,y=0,w=0,h=0; };
+// Title widgets are laid out in drawable output pixels. Map them back to
+// the game target for compositing, then presentation applies the inverse.
+struct Presentation {
+    int width=1,height=1;
+    float toCanvasX=1.f,toCanvasY=1.f;
+    float screenScale=1.f;
+    int padding(int logical) const {
+        // Padding is authored at 1080p, just like the title. Do not let a
+        // change in internal rendering resolution alter the output layout.
+        return std::clamp(int(std::lround(std::max(0,logical)*screenScale)),
+            0,std::min(width,height)/5);
+    }
+};
+inline Presentation presentation(int canvasW,int canvasH,int outputW,int outputH) {
+    canvasW=std::max(1,canvasW);canvasH=std::max(1,canvasH);
+    outputW=outputW>0?outputW:canvasW;outputH=outputH>0?outputH:canvasH;
+    return {outputW,outputH,static_cast<float>(canvasW)/outputW,static_cast<float>(canvasH)/outputH,
+        std::min(outputW/1920.f,outputH/1080.f)};
+}
 struct Layout {
     float canvas=1, originX=0, originY=0, buttonScale=1, textScale=1;
     int count=2, footerY=0;

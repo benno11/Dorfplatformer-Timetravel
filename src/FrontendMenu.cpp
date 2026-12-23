@@ -51,7 +51,20 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     int uiEdgePaddingLocal = 0;
     int& uiEdgePadding = ctx.uiEdgePadding ? *ctx.uiEdgePadding : uiEdgePaddingLocal;
     auto menuPadding = [&](){return ctx.uiMenuPadding?*ctx.uiMenuPadding:0;};
-    auto safeInset = [&](){return UiScale::safePadding(ctx.baseScreenW,ctx.baseScreenH,uiEdgePadding+menuPadding());};
+    // The title uses real output pixels, independent of fixed gameplay canvas
+    // resolution, DPI, and any stretch used when presenting that canvas.
+    auto titleOutput=TitleMenuLayout::presentation(ctx.baseScreenW,ctx.baseScreenH,0,0);
+    auto refreshTitleOutput=[&]() {
+        int w=0,h=0;
+        if(!getWindowSizeInPixelsCompat(ctx.win,w,h))return false;
+        const auto next=TitleMenuLayout::presentation(ctx.baseScreenW,ctx.baseScreenH,w,h);
+        const bool changed=next.width!=titleOutput.width || next.height!=titleOutput.height ||
+            next.toCanvasX!=titleOutput.toCanvasX || next.toCanvasY!=titleOutput.toCanvasY;
+        titleOutput=next;
+        return changed;
+    };
+    (void)refreshTitleOutput();
+    auto safeInset = [&](){return titleOutput.padding(uiEdgePadding+menuPadding());};
     bool levelSelectEnabledLocal = true;
     bool& levelSelectEnabled = ctx.levelSelectEnabled ? *ctx.levelSelectEnabled : levelSelectEnabledLocal;
     if (Edition::lite || AndroidRetirement::active()) levelSelectEnabled = false;
@@ -59,7 +72,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     std::string& levelServerUrl = ctx.levelServerUrl ? *ctx.levelServerUrl : networkServerUrlLocal;
     std::string& levelServerAuthToken = ctx.levelServerAuthToken ? *ctx.levelServerAuthToken : networkAuthTokenLocal;
     std::string& levelServerAccountUsername = ctx.levelServerAccountUsername ? *ctx.levelServerAccountUsername : networkUsernameLocal;
-    auto uiButtonScale = [&]() { return UiScale::multiplier(uiScalePercent) * UiScale::menuScreenMultiplier(ctx.baseScreenW, ctx.baseScreenH); };
+    auto uiButtonScale = [&]() { return UiScale::multiplier(uiScalePercent) * titleOutput.screenScale; };
     auto menuCanvasScale = [&]() {
         return std::min(std::max(1,ctx.baseScreenW)/960.0f,std::max(1,ctx.baseScreenH)/540.0f);
     };
@@ -300,10 +313,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     const char* titleControls[] = {"settings", "play", "editor"};
     auto titleLayout = [&]() {
         if(!useNewTitleMenu) {
-            return TitleMenuLayout::buildClassic(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
+            return TitleMenuLayout::buildClassic(titleOutput.width,titleOutput.height,UiScale::multiplier(uiScalePercent),
                 levelSelectEnabled && !AndroidRetirement::active(),112,44,266,480,safeInset());
         }
-        return TitleMenuLayout::build(ctx.baseScreenW,ctx.baseScreenH,UiScale::multiplier(uiScalePercent),
+        return TitleMenuLayout::build(titleOutput.width,titleOutput.height,UiScale::multiplier(uiScalePercent),
             levelSelectEnabled && !AndroidRetirement::active(),titleMenu.number("button_size"),
             titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"),
             titleMenu.number("settings_size"),titleMenu.number("settings_margin"),titleMenu.number("footer_y"),
@@ -319,14 +332,17 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     };
 #if defined(__ANDROID__)
     auto androidInfoRect = [&]() {
-        const int size=std::max(44,(int)std::lround(48*uiButtonScale()));
-        const int pad=12+safeInset();
-        return SDL_Rect{ctx.baseScreenW-pad-size,ctx.baseScreenH-pad-size,size,size};
+        const int maxSize=std::max(1,std::min(titleOutput.width,titleOutput.height)/4);
+        const int size=std::clamp(int(std::lround(48*uiButtonScale())),std::min(maxSize,24),maxSize);
+        const int pad=std::max(2,int(std::lround(12*titleOutput.screenScale)))+safeInset();
+        return SDL_Rect{titleOutput.width-pad-size,titleOutput.height-pad-size,size,size};
     };
 #endif
     auto quitLayout=[&](){
-        return UiScale::fixedWindow(ctx.baseScreenW,ctx.baseScreenH,int(quitMenu.number("width")),int(quitMenu.number("height")),
-            UiScale::menuScreenMultiplier(ctx.baseScreenW,ctx.baseScreenH),uiButtonScale(),uiEdgePadding+12,menuPadding());
+        // The modal frame scales with the window only; the slider still
+        // controls its contents independently. Padding is in authored units.
+        return UiScale::fixedWindow(titleOutput.width,titleOutput.height,int(quitMenu.number("width")),int(quitMenu.number("height")),
+            titleOutput.screenScale,uiButtonScale(),titleOutput.padding(uiEdgePadding+12),menuPadding());
     };
     auto quitScale=[&](){return quitLayout().contentScale;};
     auto quitModalRect=[&](){return quitLayout().frame;};
@@ -736,6 +752,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (ctx.pollUpdaterAutoRelaunch) ctx.pollUpdaterAutoRelaunch();
         if (!running) break;
         if (PLATFORMER_IOS && ctx.updateDynamicResolution) ctx.updateDynamicResolution();
+        if(refreshTitleOutput()) {
+            quickGesture=false;
+            titleControlBlur.reset();
+        }
         SDL_Texture* gameTarget = ctx.gameTargetRef && *ctx.gameTargetRef ? *ctx.gameTargetRef : ctx.gameTarget;
         if (!gameTarget) { SDL_Delay(1); continue; }
         SetTextScaleMultiplier(1.0f);
@@ -748,6 +768,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             if ((e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
                 e.window.windowID == SDL_GetWindowID(ctx.win)) {
                 if (ctx.updateDynamicResolution) ctx.updateDynamicResolution();
+                if(refreshTitleOutput()) {quickGesture=false;titleControlBlur.reset();}
             }
             if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_FINGER_CANCELED)quickGesture=false;
             if (SDL_GetTicks() < inputBlockUntilTicks) continue;
@@ -756,6 +777,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 if (e.key.key == SDLK_F11) {
                     (void)applyFullscreen(!fullscreen);
+                    if(refreshTitleOutput()) {quickGesture=false;titleControlBlur.reset();}
                     continue;
                 }
                 const bool left = e.key.key == SDLK_LEFT || (ctx.keyMoveLeft && e.key.scancode == *ctx.keyMoveLeft);
@@ -782,17 +804,17 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 const bool touch = e.type == SDL_EVENT_FINGER_UP;
                 const int x = touch ? (int)(e.tfinger.x * width) : e.button.x;
                 const int y = touch ? (int)(e.tfinger.y * height) : e.button.y;
-                clicked = windowToGamePoint(x, y, width, height, ctx.baseScreenW, ctx.baseScreenH, point.x, point.y, 1.0f);
+                clicked = windowToGamePoint(x, y, width, height, titleOutput.width, titleOutput.height, point.x, point.y, 1.0f);
             }
             // A swipe starting on the handle opens the same sheet as a tap.
             // Track the originating finger so a release over Play cannot trigger it.
             if(useNewTitleMenu && !closeMenuOpen && e.type==SDL_EVENT_FINGER_DOWN && !quickGesture) {
                 int w=0,h=0;SDL_GetWindowSize(ctx.win,&w,&h);
                 const auto handle=mainMenuBtnRect(mainMenuButtonCount()-1);
-                if(windowToGamePoint(int(e.tfinger.x*w),int(e.tfinger.y*h),w,h,ctx.baseScreenW,ctx.baseScreenH,quickStart.x,quickStart.y,1.0f)
+                if(windowToGamePoint(int(e.tfinger.x*w),int(e.tfinger.y*h),w,h,titleOutput.width,titleOutput.height,quickStart.x,quickStart.y,1.0f)
                     && (SDL_PointInRect(&quickStart,&handle) ||
-                        (quickStart.y>=ctx.baseScreenH-std::max(28,int(60*titleLayout().canvas)) &&
-                         std::abs(quickStart.x-ctx.baseScreenW/2)<=handle.w/2))){
+                        (quickStart.y>=titleOutput.height-std::max(28,int(60*titleLayout().canvas)) &&
+                         std::abs(quickStart.x-titleOutput.width/2)<=handle.w/2))){
                     quickGesture=true;quickFinger=e.tfinger.fingerID;
                 }
             }
@@ -850,19 +872,26 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (!running) break;
         gameTarget = ctx.gameTargetRef && *ctx.gameTargetRef ? *ctx.gameTargetRef : ctx.gameTarget;
         if (!gameTarget) continue;
-        int winW = 0, winH = 0;
-        getWindowSizeInPixelsCompat(ctx.win, winW, winH);
-        SDL_Rect presentDst = computePresentRect(winW, winH, ctx.baseScreenW, ctx.baseScreenH, 1.0f);
+        if(refreshTitleOutput()) {quickGesture=false;titleControlBlur.reset();}
+        SDL_Rect presentDst = computePresentRect(titleOutput.width,titleOutput.height,ctx.baseScreenW,ctx.baseScreenH,1.0f);
         // Background labels must remain below the quit dialog's dimming layer.
         if (!closeMenuOpen) quitBackdrop.reset();
         if (closeMenuOpen) CancelNativeTextOverlay(ctx.ren);
         else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, presentDst);
         SDL_SetRenderTarget(ctx.ren, gameTarget);
+        SDL_SetRenderLogicalPresentation(ctx.ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
+        SDL_SetRenderViewport(ctx.ren,nullptr);
+        SDL_SetRenderClipRect(ctx.ren,nullptr);
+        SDL_SetRenderScale(ctx.ren,1,1);
         renderTitleBackground();
         if(UnifiedMenu::enabled() && (!titleControlBlur.texture()||SDL_GetTicks()-lastTitleControlBlur>=100)) {
             titleControlBlur.capture(ctx.ren,gameTarget,ModalBackdrop::Profile::SlimButtons);
             lastTitleControlBlur=SDL_GetTicks();
         }
+        // Draw in output-pixel coordinates. Native text overlay stores this
+        // transform and cancels it against the final canvas-to-window scale,
+        // so glyphs have the same X/Y scale even on a portrait or wide window.
+        SDL_SetRenderScale(ctx.ren,titleOutput.toCanvasX,titleOutput.toCanvasY);
         UnifiedMenu::ScopedSkin titleSkin(ctx.ren,rowButtonArt,&titleControlBlur);
         {
             SDL_Texture* btnSpriteTex = nullptr;
@@ -918,7 +947,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
             for (int i = 0; i < menubuttoncount; ++i)
                 menuBtns[i] = buttonAnimations.drawRect(i, menuBtns[i], i == menuSel, ctx.win,
-                    ctx.baseScreenW, ctx.baseScreenH);
+                    titleOutput.width, titleOutput.height);
             if(UnifiedMenu::enabled()) {
                 constexpr UnifiedMenu::Icon glyphs[]{UnifiedMenu::Icon::Settings,UnifiedMenu::Icon::Play,UnifiedMenu::Icon::Edit};
                 for(int i=0;i<menubuttoncount;++i) {
@@ -1010,7 +1039,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 // The handle remains above the version footer at every aspect ratio.
                 const auto handle=titleLayoutNow.quickLaunch;
                 SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
-                    menuSel==titleLayoutNow.count,ctx.win,ctx.baseScreenW,ctx.baseScreenH);
+                    menuSel==titleLayoutNow.count,ctx.win,titleOutput.width,titleOutput.height);
                 if(UnifiedMenu::enabled()) {
                     UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count,false,255,false,rowButtonArt);
                     const int pad=std::max(2,quickRect.h/8);
@@ -1041,7 +1070,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 #if defined(__ANDROID__)
             footerObstruction=TitleMenuText::bounds(androidInfoRect());
 #endif
-            const auto footerBox=TitleMenuLayout::footerBounds(titleLayoutNow,ctx.baseScreenW,ctx.baseScreenH,safeInset(),footerObstruction);
+            const auto footerBox=TitleMenuLayout::footerBounds(titleLayoutNow,titleOutput.width,titleOutput.height,safeInset(),footerObstruction);
             TitleMenuText::footer(ctx.ren,footerBox,1.5f*titleTextScale,
                 2*TitleMenuLayout::gap(titleLayoutNow),versionText,copyrightText);
             if (closeMenuOpen) {
@@ -1053,7 +1082,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 constexpr Uint8 kQuitSelectAlpha = 56;
                 SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
                 SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, kQuitDimAlpha);
-                SDL_Rect dim{0, 0, ctx.baseScreenW, ctx.baseScreenH};
+                SDL_Rect dim{0, 0, titleOutput.width, titleOutput.height};
                 SDL_RenderFillRect(ctx.ren, &dim);
 
                 ScopedTextScale quitText(quitScale());
@@ -1081,9 +1110,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     std::max(1,content.w-2*titlePad),std::max(1,titleBottom-content.y-titlePad)},2.f*quitScale(),quitMenu.title);
 
                 SDL_Rect resumeBtn = buttonAnimations.drawRect(10, quitResumeBtnRect(modal), closeMenuSel == 0,
-                    ctx.win, ctx.baseScreenW, ctx.baseScreenH);
+                    ctx.win, titleOutput.width, titleOutput.height);
                 SDL_Rect closeBtn = buttonAnimations.drawRect(11, quitCloseBtnRect(modal), closeMenuSel == 1,
-                    ctx.win, ctx.baseScreenW, ctx.baseScreenH);
+                    ctx.win, titleOutput.width, titleOutput.height);
                 if(UnifiedMenu::enabled()) {
                     UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0,false,255,false,rowButtonArt);
                     UnifiedMenu::label(ctx.ren,resumeBtn,UnifiedMenu::Icon::Back,quitMenu.control("resume").label);
@@ -1123,7 +1152,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
 #if defined(__ANDROID__)
         if(!closeMenuOpen) {
             auto info=buttonAnimations.drawRect(20,androidInfoRect(),false,ctx.win,
-                ctx.baseScreenW,ctx.baseScreenH,1.0f);
+                titleOutput.width,titleOutput.height,1.0f);
             if(UnifiedMenu::enabled()) {
                 UnifiedMenu::button(ctx.ren,info,false,false,255,false,rowButtonArt);
                 UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Info,SDL_Rect{info.x+5,info.y+5,info.w-10,info.h-10},UnifiedMenu::buttonInk(UnifiedMenu::Icon::Info));
@@ -1148,12 +1177,12 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (defaultShowFpsCounter) {
             const std::string fpsText = std::string("FPS: ") + std::to_string(menuFps);
             const auto layout=titleLayout();
-            const int gap=TitleMenuLayout::gap(layout), right=ctx.baseScreenW-safeInset()-gap;
+            const int gap=TitleMenuLayout::gap(layout), right=titleOutput.width-safeInset()-gap;
             const int pad=std::max(2,int(std::lround(5.f*layout.canvas)));
             const auto logo=useNewTitleMenu?TitleMenuLayout::logoBounds(layout,titleMenu.image("logo").width,
                 titleMenu.image("logo").height,titleMenu.number("logo_y")):layout.logo;
             const int maxH=std::max(1,int(std::lround(44.f*layout.canvas)));
-            int maxW=std::max(1,std::min((ctx.baseScreenW-2*safeInset())/4,right-safeInset()));
+            int maxW=std::max(1,std::min((titleOutput.width-2*safeInset())/4,right-safeInset()));
             if(logo.w>0 && safeInset()+gap+maxH>logo.y && safeInset()+gap<logo.y+logo.h)
                 maxW=std::min(maxW,std::max(1,right-logo.x-logo.w-gap));
 
@@ -1175,8 +1204,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
         }
 
+        SDL_SetRenderScale(ctx.ren,1,1);
         if (ctx.drawNotifications) ctx.drawNotifications(ctx.baseScreenW, ctx.baseScreenH);
         SDL_SetRenderTarget(ctx.ren, nullptr);
+        SDL_SetRenderLogicalPresentation(ctx.ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED);
+        SDL_SetRenderViewport(ctx.ren,nullptr);
+        SDL_SetRenderClipRect(ctx.ren,nullptr);
+        SDL_SetRenderScale(ctx.ren,1,1);
         SDL_SetRenderDrawColor(ctx.ren, 118, 225, 255, 255); // #76e1ff
         SDL_RenderClear(ctx.ren);
         SDL_RenderCopy(ctx.ren, gameTarget, nullptr, &presentDst);
