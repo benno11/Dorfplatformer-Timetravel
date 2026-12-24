@@ -360,12 +360,23 @@ int windowsLaunch() {
          &&AllocateAndInitializeSid(&authority,2,SECURITY_CAPABILITY_BASE_RID,3,0,0,0,0,0,0,&localNetwork);
     SID_AND_ATTRIBUTES capabilities[2]={{internet,SE_GROUP_ENABLED},{localNetwork,SE_GROUP_ENABLED}};
     SECURITY_CAPABILITIES security{};security.AppContainerSid=sid;security.Capabilities=capabilities;security.CapabilityCount=2;
-    SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+    // The x86 child's DEP is established by CreateProcess, before its loader
+    // reads or maps any game files. x64 Windows enforces DEP independently.
+#if defined(_M_IX86) || defined(__i386__)
+    constexpr DWORD attributeCount=2;
+    DWORD64 mitigation=PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE;
+#else
+    constexpr DWORD attributeCount=1;
+#endif
+    SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,attributeCount,0,&bytes);
     std::vector<unsigned char> storage(bytes);
     auto attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    bool initialized=InitializeProcThreadAttributeList(attributes,1,0,&bytes)!=FALSE;
+    bool initialized=InitializeProcThreadAttributeList(attributes,attributeCount,0,&bytes)!=FALSE;
     ok=ok&&initialized;
     if(ok)ok=UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,&security,sizeof(security),nullptr,nullptr)!=FALSE;
+#if defined(_M_IX86) || defined(__i386__)
+    if(ok)ok=UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr)!=FALSE;
+#endif
     // The broker chooses the save directory; the child may use it only with an actual AppContainer token.
     const auto oldRoot=ProcessEnvironment::wide(L"DF_SANDBOX_SAVE_ROOT");
     SetEnvironmentVariableW(L"DF_SANDBOX_SAVE_ROOT",save.c_str());

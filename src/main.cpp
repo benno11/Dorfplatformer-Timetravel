@@ -2,6 +2,7 @@
 #include "CustomBootLoader.h"
 #include "Platform.h"
 #include "GameSandbox.h"
+#include "DataExecutionProtection.h"
 #include "SandboxUpdates.h"
 #include "SandboxPointers.h"
 #ifdef _WIN32
@@ -38,6 +39,12 @@ static void useExecutableDirectoryAsWorkingDirectory() {
 }
 #endif
 
+static int reportNxFailure(const char* detail) {
+    std::fprintf(stderr,"Data execution protection failed: %s\n",detail);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Data execution protection failed",detail,nullptr);
+    return 1;
+}
+
 static int runMainImpl(int argc, char** argv) {
 #ifdef _WIN32
     if (!WindowsArmPolicy::allowStartup()) return WindowsArmPolicy::unsupportedExitCode;
@@ -50,6 +57,8 @@ static int runMainImpl(int argc, char** argv) {
     }
 #endif
     try {
+        if (const char* error=DataExecutionProtection::protectGame()) return reportNxFailure(error);
+        if (DataExecutionProtection::required) SDL_Log("NX data-memory protection active");
 #if !defined(__ANDROID__)
         const CustomBoot::Result boot = CustomBoot::Run(argc, argv);
         if (!boot.ok) {
@@ -90,6 +99,7 @@ extern "C" __declspec(dllexport) int DFGameMain(int argc, char** argv, const DFS
 }
 #else
 int main(int argc, char** argv) {
+    if (const char* error=DataExecutionProtection::verifyDefaults()) return reportNxFailure(error);
 #if defined(__linux__) && !defined(__ANDROID__)
     if(argc==2 && std::strcmp(argv[1],"--check-linux-video-drivers")==0) {
         bool wayland=false,x11=false;

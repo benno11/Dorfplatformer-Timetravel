@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 project(platformer LANGUAGES C CXX)
+# Apply non-executable stack metadata to every ELF executable/shared library,
+# including tooling. On x86 separate executable code from data load segments.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
+  add_link_options("-Wl,-z,noexecstack")
+  if((ANDROID AND ANDROID_ABI MATCHES "^x86(_64)?$") OR
+     (NOT ANDROID AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|i.86|x86)$"))
+    add_link_options("-Wl,-z,separate-code")
+  endif()
+endif()
 option(PLATFORMER_LITE_EDITION "Build the restricted Lite edition" OFF)
 set(PLATFORMER_PRODUCT_NAME "Dorfplatformer Timetravel")
 if(PLATFORMER_LITE_EDITION)

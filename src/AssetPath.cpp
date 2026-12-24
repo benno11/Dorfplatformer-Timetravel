@@ -6,6 +6,7 @@
 #include "BuildInfo.h"
 #include "AssetPath.h"
 #include "LevelLoadSafety.h"
+#include "DataExecutionProtection.h"
 #include <new>
 #include <stdexcept>
 #include "IntegratedLevelServer.h"
@@ -397,7 +398,19 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
     return {};
 }
 
-std::string ReadTextFile(const std::string& path) { return readTextContent(path, false); }
+std::string ReadTextFile(const std::string& path) {
+    auto body=readTextContent(path,false);
+    // Verify the actual pages of scoped, untrusted level reads, including
+    // downloads and the Android JNI bridge. Other ordinary heap allocations
+    // already inherit the checked process NX policy without per-read scans.
+    if (DataExecutionProtection::required &&
+        LevelLoadSafety::readLimit!=std::numeric_limits<std::size_t>::max() &&
+        !DataExecutionProtection::dataRangeIsNx(body.data(),body.size())) {
+        SDL_LogError(SDL_LOG_CATEGORY_ERROR,"Level source buffer is not verified as non-executable");
+        throw LevelLoadSafety::MemoryError{};
+    }
+    return body;
+}
 
 std::string ReadUpdateManifest(const std::string& url) {
     if (!isHttpUrl(url)) return {};

@@ -1,5 +1,6 @@
 // Windows broker: this binary does not link the game or its mod loader.
 #include "GameSandbox.h"
+#include "DataExecutionProtection.h"
 #include "WindowsArmPolicy.h"
 #include "SandboxPointers.h"
 #include "SandboxUpdates.h"
@@ -86,6 +87,10 @@ static int loadGame(int argc, char** argv) {
 }
 static int launch(int argc,char** argv) {
     if (!WindowsArmPolicy::allowStartup()) return WindowsArmPolicy::unsupportedExitCode;
+    if (const char* error=DataExecutionProtection::verifyDefaults()) {
+        MessageBoxA(nullptr,error,"Data execution protection failed",MB_OK|MB_ICONERROR);
+        return 1;
+    }
     // Only the broker owns the single-instance lock. The restricted child uses
     // its verified AppContainer token, never a command-line bypass flag.
     if(!GameSandbox::saveRootOverride().empty())return loadGame(argc,argv);

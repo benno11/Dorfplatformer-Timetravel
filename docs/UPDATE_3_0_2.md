@@ -26,6 +26,17 @@ Local CPU/synthetic measurements (not frame-rate measurements), three rounds at 
 
 Tile command capture matched the prior implementation for all eight combinations of clip, viewport, and mixed frames. Real SDL software-renderer pixel tests run with the full Linux build; end-to-end performance still requires device profiling.
 
+## x86 / AMD64 data-execution protection
+
+- Verify CPU/OS NX support and actual stack, heap and writable static-data mappings before startup. Refuse startup if the required protection cannot be verified.
+- Windows x86 forces permanent DEP, requests disabled ATL thunk emulation, and enables DEP at restricted child creation. Windows x64 uses mandatory DEP. The broker verifies protection before reading the matching executable/DLL.
+- Linux x86/x64 disables READ_IMPLIES_EXEC, locks the personality, and rejects new writable/executable mappings via a thread-synchronized seccomp filter (mmap/mmap2, mprotect, pkey_mprotect and executable SysV shared-memory attachment). Ordinary RX mappings and deliberate W-to-RX transitions remain available for graphics drivers.
+- Android x86/x64 and Intel macOS verify native data mappings using OS facilities; their platform runtime retains responsibility for legitimate JIT/code mappings. No process-wide dynamic-code prohibition is imposed on ART or Windows/macOS graphics runtimes.
+- Scoped level input buffers, including local, HTTP and JNI reads, are checked across their complete address range before parsing. Unexpected executable/unverifiable data pages are treated as a level memory error.
+- ELF outputs explicitly request a non-executable stack and separate executable code segments on x86/x64. CI rejects PE images without NX_COMPAT, executable PE data sections, and ELF executable stacks or writable/executable load segments. Android audits every packaged x86/x64 native library, and requires both game ABIs.
+
+This is defense in depth, not a proof against arbitrary native-code execution or all memory corruption. Native executable modules and legitimate dynamic code still need executable pages. Linux W^X blocks simultaneous writable/executable mappings, but does not prohibit deliberate W-to-RX transitions; platform graphics and real Android devices must be tested before promotion.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

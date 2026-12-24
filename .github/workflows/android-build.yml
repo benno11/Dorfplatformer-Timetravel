@@ -65,6 +65,14 @@ jobs:
           g++ -std=c++17 -Isrc -Ithird_party tests/GameProgressionTest.cpp src/GameProgression.cpp -o /tmp/game_progression_test
           /tmp/game_progression_test
 
+      - name: Verify native NX and writable/executable mapping protection
+        shell: bash
+        run: |
+          python3 -m unittest discover -s comp -p test_native_nx.py
+          g++ -std=c++17 -O2 -Wl,-z,noexecstack,-z,separate-code -Isrc tests/DataExecutionProtectionTest.cpp -o /tmp/data_execution_protection_test
+          /tmp/data_execution_protection_test
+          python3 comp/check-native-nx.py /tmp/data_execution_protection_test
+
       - name: Test level memory safety and Linux video selection
         shell: bash
         run: |
@@ -395,6 +403,23 @@ jobs:
             Write-Host "[INFO] Skipping binary layout rewrite on Windows: llvm-bolt targets ELF binaries, not PE/COFF executables."
           }
 
+      - name: Verify Windows native DEP and PE images
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ci -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw "NX test configuration failed" }
+          cmake --build build-ci --target data_execution_protection_test
+          if ($LASTEXITCODE -ne 0) { throw "NX test compilation failed" }
+          & "./build-ci/data_execution_protection_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Native DEP verification failed" }
+          $app = "dist/windows-installer/app"
+          $root = "dist/windows-installer/root"
+          $images = @("$app/platformer.exe", "$app/platformer.dll", "$app/sheet_config.exe", "$app/df-tray.exe", "$root/df-launcher.exe")
+          if (Test-Path "$app/df-updater.exe") { $images += "$app/df-updater.exe" }
+          python3 comp/check-native-nx.py @images
+          if ($LASTEXITCODE -ne 0) { throw "Windows NX binary audit failed" }
+
       - name: Verify Linux runtime compatibility
         if: runner.os == 'Linux'
         shell: bash
@@ -402,8 +427,10 @@ jobs:
           binary=platformer
           if [ "$PLATFORMER_LITE_EDITION" = ON ]; then binary=platformer-lite; fi
           python3 comp/check-linux-libc.py --maximum 2.31 "build-ci/$binary"
+          python3 comp/check-native-nx.py "build-ci/$binary"
           if [ -f build-ci/sheet_config ]; then
             python3 comp/check-linux-libc.py --maximum 2.31 build-ci/sheet_config
+            python3 comp/check-native-nx.py build-ci/sheet_config
           fi
 
       - name: Package desktop release
@@ -681,6 +708,7 @@ jobs:
             echo "No APKs were produced for ${EDITION}." >&2
             exit 1
           fi
+          python3 comp/check-native-nx.py --android-splits "${apks[@]}"
           mkdir -p release
           for apk in "${apks[@]}"; do
             asset_name="$(basename "$apk")"

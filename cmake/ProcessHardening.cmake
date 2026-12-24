@@ -43,7 +43,7 @@ function(platformer_harden_process target)
       target_compile_options(${target} PRIVATE -mbranch-protection=standard)
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
-      target_link_options(${target} PRIVATE -Wl,-z,relro,-z,now,-z,noexecstack)
+      target_link_options(${target} PRIVATE -Wl,-z,relro,-z,now)
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT APPLE AND NOT WIN32 AND (NOT ANDROID OR CMAKE_SYSTEM_VERSION VERSION_GREATER_EQUAL 26))
       # Cross-DSO mode retains compatibility with native mods. Instrumented
