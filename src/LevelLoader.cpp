@@ -32,6 +32,7 @@ const char* levelLoadErrorMessage(LevelLoadError error) noexcept {
     case LevelLoadError::None: return "Level loaded successfully.";
     case LevelLoadError::ReadFailed: return "The level could not be read. Check the file or network connection.";
     case LevelLoadError::InvalidFormat: return "The level data is invalid, incomplete or unsupported.";
+    case LevelLoadError::UnsupportedVersion: return "This level requires a newer game or a compatible in-development build.";
     case LevelLoadError::MemoryError: return "Memory error: the level exceeded a safe memory or indexing limit. Loading was cancelled.";
     default: return "An unexpected error occurred while loading the level.";
     }
@@ -302,8 +303,10 @@ std::string SerializeLevelMetaHeader(const LevelMeta& meta) {
         << " theme_override=" << std::max(0, meta.themeOverride)
         << " wrap_x=" << (meta.wrapX ? 1 : 0) << " wrap_y=" << (meta.wrapY ? 1 : 0)
         << " world=" << std::clamp(meta.world, 0, 7) << " area=" << std::clamp(meta.area, 0, 3)
-        << " time=" << std::clamp(meta.time, 0, 4) << " bouncy_tile_12=" << (meta.bouncyTile12 ? 1 : 0)
-        << " ENDMETA\n";
+        << " time=" << std::clamp(meta.time, 0, 4) << " bouncy_tile_12=" << (meta.bouncyTile12 ? 1 : 0);
+    if (LevelAllowsInDevelopmentFeatures(meta))
+        out << " use_in_development_features=1 required_game_version=" << LevelRequiredGameVersion(meta);
+    out << " ENDMETA\n";
     return out.str();
 }
 
@@ -348,7 +351,7 @@ bool LevelNeedsUpgrade(const LevelMeta& meta) {
 std::string SerializeLevelBNNLVL(const TileMap& map, const std::vector<ObjectInstance>& objects, const LevelMeta& meta) {
     if (map.w <= 0 || map.h <= 0 || map.w > 4096 || map.h > 4096 ||
         map.tileIds.size() != (size_t)map.w * map.h ||
-        (!meta.legacyEncoding && meta.formatVersion > kCurrentLevelFormatVersion)) return {};
+        (!meta.legacyEncoding && meta.formatVersion > kInDevelopmentLevelFormatVersion)) return {};
     for (const auto& obj : objects) {
         // Saving/upgrading must not silently filter away malformed object IDs.
         int id=0;
@@ -366,7 +369,7 @@ std::string SerializeLevelBNNLVL(const TileMap& map, const std::vector<ObjectIns
         }
     }
     std::ostringstream out;
-    out << SerializeLevelMetaHeader(current) << "DFLVL" << kCurrentLevelFormatVersion << ' ' << map.w << ' ' << map.h << "\n";
+    out << SerializeLevelMetaHeader(current) << "DFLVL" << LevelFormatForMeta(current) << ' ' << map.w << ' ' << map.h << "\n";
     for (int y = 0; y < map.h; ++y) {
         for (int x = 0; x < map.w; ++x) {
             if (x) out << ' ';
@@ -378,11 +381,12 @@ std::string SerializeLevelBNNLVL(const TileMap& map, const std::vector<ObjectIns
     return out.str();
 }
 
-static void parseLevelMetaHeader(std::string& data, LevelMeta& meta) {
+static bool parseLevelMetaHeader(std::string& data, LevelMeta& meta) {
     meta = LevelMeta{};
     std::istringstream in(data);
     std::string magic;
-    if (!(in >> magic) || magic != "META") return;
+    if (!(in >> magic) || magic != "META") return true;
+    bool sawOptIn = false, sawVersion = false;
 
     std::streampos afterMeta = in.tellg();
     std::string token;
@@ -394,7 +398,9 @@ static void parseLevelMetaHeader(std::string& data, LevelMeta& meta) {
                 const auto first=data.find_first_not_of(" \t\r\n\v\f");
                 if(first==std::string::npos) data.clear(); else data.erase(0,first);
             }
-            return;
+            // Both fields are mandatory for experimental levels; explicit false
+            // or an isolated version field must not bypass the format gate.
+            return sawOptIn == sawVersion;
         }
         const size_t eq = token.find('=');
         if (eq == std::string::npos) continue;
@@ -408,11 +414,23 @@ static void parseLevelMetaHeader(std::string& data, LevelMeta& meta) {
         else if (key == "area") meta.area = std::clamp(safeMetaInteger(value), 0, 3);
         else if (key == "time") meta.time = std::clamp(safeMetaInteger(value), 0, 4);
         else if (key == "bouncy_tile_12") meta.bouncyTile12 = parseBoolSetting(value);
+        else if (key == "use_in_development_features") {
+            if (sawOptIn || value != "1") return false;
+            sawOptIn = meta.useInDevelopmentFeatures = true;
+        } else if (key == "required_game_version") {
+            if (sawVersion) return false;
+            if (value != kInDevelopmentGameVersion) {
+                loadError = LevelLoadError::UnsupportedVersion;
+                return false;
+            }
+            sawVersion = true;
+        }
     }
 
     if (afterMeta != std::streampos(-1)) {
         data = data.substr((size_t)afterMeta);
     }
+    return !sawOptIn && !sawVersion;
 }
 
 /* -----------------------------
@@ -543,7 +561,7 @@ static bool loadLevelImpl(const std::string& path,
 {
     std::string s = readWholeFile(path);
     if (s.empty()) { if(loadError==LevelLoadError::None)loadError=LevelLoadError::ReadFailed; return false; }
-    parseLevelMetaHeader(s, meta);
+    if (!parseLevelMetaHeader(s, meta)) return false;
     map.bouncyTile12 = meta.bouncyTile12;
     if (meta.levelId <= 0) meta.levelId = parseLevelIdFromPath(path);
 
@@ -555,13 +573,18 @@ static bool loadLevelImpl(const std::string& path,
         return in.substr(a, b - a);
     };
     const std::string st = trim(s);
-    if (st.rfind("DFLVL2", 0) == 0 || st.rfind("DFLVL3", 0) == 0 || st.rfind("DFLVL4", 0) == 0) {
+    if (st.rfind("DFLVL", 0) == 0) {
         std::istringstream in(st);
         std::string magic;
         int w = 0;
         int h = 0;
-        if (!(in >> magic >> w >> h)) return false;
-        if (magic != "DFLVL2" && magic != "DFLVL3" && magic != "DFLVL4") return false;
+        if (!(in >> magic)) return false;
+        if (magic != "DFLVL2" && magic != "DFLVL3" && magic != "DFLVL4" && magic != "DFLVL5") {
+            loadError = LevelLoadError::UnsupportedVersion;
+            return false;
+        }
+        if ((magic == "DFLVL5") != LevelAllowsInDevelopmentFeatures(meta)) return false;
+        if (!(in >> w >> h)) return false;
         const int total=static_cast<int>(LevelLoadSafety::checkedCells(w,h,map.tileSize));
         // At least one byte per cell must exist before allocating the grid.
         if (static_cast<size_t>(total)>st.size()) return false;
@@ -655,6 +678,7 @@ static bool loadLevelImpl(const std::string& path,
         return true;
     }
 
+    if (LevelAllowsInDevelopmentFeatures(meta)) return false;
     size_t cur = 0;
     LegacyToken t{};
 

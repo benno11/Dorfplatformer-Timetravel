@@ -290,7 +290,7 @@ std::string writeLocalLevelFile(const std::vector<unsigned short>& rowMajorGrid,
         }
     }
     // All rewrite paths, including Resize, protect old sources before upgrading.
-    if (LevelNeedsUpgrade(config) && std::filesystem::exists(outPath)) {
+    if ((LevelNeedsUpgrade(config) || (!config.legacyEncoding && config.formatVersion != LevelFormatForMeta(config))) && std::filesystem::exists(outPath)) {
         std::string localBackup, error;
         std::string& backup = upgradeBackup ? *upgradeBackup : localBackup;
         if (backup.empty() && !LocalLevelEdits::backupForUpgrade(outPath.string(), backup, error)) return {};
@@ -674,23 +674,25 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
     SDL_SetRenderViewport(ren, nullptr);
     SDL_SetRenderClipRect(ren, nullptr);
     SDL_SetRenderScale(ren, 1.0f, 1.0f);
-    const SDL_Rect baseRows[] = {{80, 92, 480, 52}, {80, 154, 480, 52}, {80, 216, 480, 52},
-        {80, 278, 480, 52}, {80, 386, 232, 50}, {328, 386, 232, 50}};
+    constexpr int settingCount = 5, rowCount = settingCount + 2;
+    const SDL_Rect baseRows[rowCount] = {{80, 76, 480, 48}, {80, 130, 480, 48}, {80, 184, 480, 48},
+        {80, 238, 480, 48}, {80, 292, 480, 48}, {80, 386, 232, 50}, {328, 386, 232, 50}};
     const auto fixed=UiScale::fixedWindow(640,480,544,448,1.f,UiScale::multiplier(UiScale::preferences.percent),UiScale::preferences.edge,UiScale::preferences.menu);
     const float scale=fixed.contentScale;
     auto transform=[&](SDL_Rect r) {return SDL_Rect{int(320+(r.x-320)*scale),int(240+(r.y-240)*scale),std::max(1,int(r.w*scale)),std::max(1,int(r.h*scale))};};
-    SDL_Rect rows[6]; for(int n=0;n<6;++n) rows[n]=transform(baseRows[n]);
+    SDL_Rect rows[rowCount]; for(int n=0;n<rowCount;++n) rows[n]=transform(baseRows[n]);
     ScopedTextScale configText(scale);
     auto adjust = [&](int row, int direction) {
         int* value = row == 0 ? &draft.world : (row == 1 ? &draft.area : &draft.time);
         const int maximum = row == 0 ? 7 : (row == 1 ? 3 : 4);
         if (row < 3) *value = (*value + direction + maximum + 1) % (maximum + 1);
         else if (row == 3) draft.bouncyTile12 = !draft.bouncyTile12;
+        else if (row == 4) draft.useInDevelopmentFeatures = !draft.useInDevelopmentFeatures;
     };
     auto activate = [&](int row, int direction) {
         selected = row;
-        if (row < 4) adjust(row, direction);
-        else { applied = row == 4; running = false; }
+        if (row < settingCount) adjust(row, direction);
+        else { applied = row == settingCount; running = false; }
     };
     while (running) {
         SDL_Event e;
@@ -699,22 +701,22 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
             if (e.type == SDL_EVENT_KEY_DOWN) {
                 const auto key = e.key.key;
                 if (key == SDLK_ESCAPE || key == SDLK_AC_BACK) { running = false; break; }
-                if (key == SDLK_UP) selected = (selected + 5) % 6;
-                if (key == SDLK_DOWN || key == SDLK_TAB) selected = (selected + 1) % 6;
+                if (key == SDLK_UP) selected = (selected + rowCount - 1) % rowCount;
+                if (key == SDLK_DOWN || key == SDLK_TAB) selected = (selected + 1) % rowCount;
                 if (key == SDLK_LEFT || key == SDLK_RIGHT) {
-                    if (selected < 4) adjust(selected, key == SDLK_LEFT ? -1 : 1);
-                    else selected = selected == 4 ? 5 : 4;
+                    if (selected < settingCount) adjust(selected, key == SDLK_LEFT ? -1 : 1);
+                    else selected = selected == settingCount ? settingCount + 1 : settingCount;
                 }
                 if (!e.key.repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)) activate(selected, 1);
             }
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 const auto button = e.gbutton.button;
                 if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) { running = false; break; }
-                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP) selected = (selected + 5) % 6;
-                if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) selected = (selected + 1) % 6;
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP) selected = (selected + rowCount - 1) % rowCount;
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) selected = (selected + 1) % rowCount;
                 if (button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
-                    if (selected < 4) adjust(selected, button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? -1 : 1);
-                    else selected = selected == 4 ? 5 : 4;
+                    if (selected < settingCount) adjust(selected, button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? -1 : 1);
+                    else selected = selected == settingCount ? settingCount + 1 : settingCount;
                 }
                 if (button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_START) activate(selected, 1);
             }
@@ -731,7 +733,7 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
             if (e.type == SDL_EVENT_FINGER_CANCELED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) touching = false;
             if (clicked) {
                 SDL_Point point{x, y};
-                for (int row = 0; row < 6; ++row) if (SDL_PointInRect(&point, &rows[row])) {
+                for (int row = 0; row < rowCount; ++row) if (SDL_PointInRect(&point, &rows[row])) {
                     activate(row, row < 3 && x < rows[row].x + 70 ? -1 : 1);
                     break;
                 }
@@ -745,16 +747,18 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
         DrawGameText(ren, 320 - MeasureTextWidth(3, menuScript.title) / 2, transform({0,24,1,1}).y, 3, menuScript.title);
         const int values[] = {draft.world, draft.area, draft.time};
         const char* names[] = {menuScript.text("world").c_str(), menuScript.text("area").c_str(), menuScript.text("time").c_str()};
-        for (int row = 0; row < 6; ++row) {
+        for (int row = 0; row < rowCount; ++row) {
             SDL_SetRenderDrawColor(ren, selected == row ? 65 : 39, selected == row ? 96 : 59, selected == row ? 130 : 82, 255);
             skin.draw(ren, rows[row], selected == row);
             SDL_SetRenderDrawColor(ren, selected == row ? 230 : 130, 205, 235, 255);
             if (!UnifiedMenu::enabled()) SDL_RenderRect(ren, &rows[row]);
+            const bool toggleOn = row == 3 ? draft.bouncyTile12 : LevelAllowsInDevelopmentFeatures(draft);
             const std::string label = row < 3 ? std::string(names[row]) + ": " + (values[row] ? std::to_string(values[row]) : menuScript.text("auto")) :
-                (row == 3 ? std::string(menuScript.text("bounce")) + (draft.bouncyTile12 ? "ON" : "OFF") : (row == 4 ? menuScript.control("apply").label : menuScript.control("cancel").label));
+                row < settingCount ? menuScript.text(row == 3 ? "bounce" : "in_development") + (toggleOn ? "ON" : "OFF") :
+                menuScript.control(row == settingCount ? "apply" : "cancel").label;
             if (UnifiedMenu::enabled() && row>=3) UnifiedMenu::label(ren,rows[row],
-                row==3?(draft.bouncyTile12?UnifiedMenu::Icon::ToggleOn:UnifiedMenu::Icon::ToggleOff):
-                    row==4?UnifiedMenu::Icon::Check:UnifiedMenu::Icon::Close,label);
+                row < settingCount ? (toggleOn ? UnifiedMenu::Icon::ToggleOn : UnifiedMenu::Icon::ToggleOff) :
+                    row == settingCount ? UnifiedMenu::Icon::Check : UnifiedMenu::Icon::Close,label);
             else DrawGameText(ren, rows[row].x + (rows[row].w - MeasureTextWidth(2, label)) / 2, rows[row].y + (rows[row].h-MeasureTextHeight(2))/2, 2, label);
             if (row < 3) {
                 if(UnifiedMenu::enabled()) {
@@ -766,7 +770,10 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
                 }
             }
         }
-        DrawGameText(ren, transform({80,345,1,1}).x, transform({80,345,1,1}).y, 1, menuScript.text("instructions"));
+        const std::string versionLabel = menuScript.text("game_version") +
+            (LevelAllowsInDevelopmentFeatures(draft) ? std::string(LevelRequiredGameVersion(draft)) + " (in development)" : menuScript.text("stable_compatibility"));
+        DrawGameText(ren, transform({80,348,1,1}).x, transform({80,348,1,1}).y, 1, versionLabel);
+        DrawGameText(ren, transform({80,366,1,1}).x, transform({80,366,1,1}).y, 1, menuScript.text("instructions"));
         AudioSystem::pumpEventSfx();
         SDL_RenderPresent(ren); IosAppSleep::framePresented();
         SDL_Delay(16);
@@ -811,7 +818,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             placedObjects = loadedObjects;
             editorConfig = loadedMeta;
         } else {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Level editor", "This level could not be loaded. The original file was not changed.", win);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Level editor", levelLoadErrorMessage(lastLevelLoadError()), win);
             return {};
         }
     } else {
@@ -904,7 +911,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         if (path.empty()) { statusText = "SAVE FAILED - RETRY IN MENU"; statusUntil = SDL_GetTicks() + 5000; return false; }
         saveTargetPath = savedPath = path;
         upgradePending = false;
-        editorConfig.formatVersion = kCurrentLevelFormatVersion;
+        editorConfig.formatVersion = LevelFormatForMeta(editorConfig);
         editorConfig.legacyEncoding = false;
         savedSnapshot = snapshot();
         nextAutosave = SDL_GetTicks() + 15000;

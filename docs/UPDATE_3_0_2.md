@@ -37,6 +37,14 @@ Tile command capture matched the prior implementation for all eight combinations
 
 This is defense in depth, not a proof against arbitrary native-code execution or all memory corruption. Native executable modules and legitimate dynamic code still need executable pages. Linux W^X blocks simultaneous writable/executable mappings, but does not prohibit deliberate W-to-RX transitions; platform graphics and real Android devices must be tested before promotion.
 
+## Level-scoped gameplay experiments (target 3.1.0)
+
+- Level Editor → Level Config → **Use in-development features** defaults off. Enabling it requires game version 3.1.0 and saves the level as DFLVL5 with the explicit opt-in and required version. The current development builds can load these files; older builds cannot silently interpret them as ordinary levels.
+- Existing levels and newly created levels with the setting off retain DFLVL4 and their previous compatibility. Changing the format backs up the source on save and invalidates level verification. Disabling the setting returns the current experimental format to DFLVL4; no experimental-only gameplay objects exist yet.
+- Gate every new experimental mechanic, editor palette entry, and runtime object behavior on `LevelAllowsInDevelopmentFeatures(meta)` (the loaded level's metadata). Never use player-wide A/B assignments for gameplay rules. For future mechanics, block downgrade while experimental-only objects/tiles remain and reject those IDs on ordinary levels.
+- The parser rejects unsupported versions, duplicate/mismatched opt-in metadata, and experimental markers on ordinary/legacy payloads without exposing partially loaded data. The game itself remains 3.0.2; the 3.1.0 target is centralized in LevelLoader.h. On promotion, retain the ability to load existing 3.1.0 levels when introducing a subsequent experimental format.
+- Online level text retains the format and metadata through existing upload/download; server compatibility continues to use the compiled build ID, not the semantic target version. A compatible build is required to play an experimental level.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

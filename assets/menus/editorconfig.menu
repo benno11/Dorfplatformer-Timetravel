@@ -4,6 +4,9 @@ set area "Area"
 set time "Time"
 set auto "Auto"
 set bounce "Bouncy tile 12: "
+set in_development "Use in-development features: "
+set game_version "Level game version: "
+set stable_compatibility "Standard compatibility"
 set instructions "Auto keeps the original level setting. Jump overrides tile 12."
 control apply "Apply" apply
 control cancel "Cancel" cancel
