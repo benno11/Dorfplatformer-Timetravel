@@ -32,7 +32,7 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
     ModalBackdrop loadingBlur;
     if(UnifiedMenu::enabled() && target && loadingBlur.capture(renderer,target,ModalBackdrop::Profile::SlimButtons))
         loadingBlur.draw(renderer);
-    UnifiedMenu::ScopedSkin loadingSkin(renderer,{},&loadingBlur);
+    UnifiedMenu::ScopedSkin loadingSkin(renderer,&loadingBlur);
     const auto prefs=UiScale::preferences;
     const int edge=UiScale::safePadding(width,height,prefs.edge);
     const int pad=prefs.menu;

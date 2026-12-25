@@ -41,7 +41,7 @@ inline void intro(SDL_Renderer* ren,int w,int h,UiScale::Preferences prefs,doubl
     SDL_SetRenderDrawColor(ren,12,17,25,155);
     SDL_FRect screen{0,0,float(w),float(h)};
     SDL_RenderFillRect(ren,&screen);
-    UnifiedMenu::ScopedSkin skin(ren,{},&backdrop);
+    UnifiedMenu::ScopedSkin skin(ren,&backdrop);
     const auto layout=introLayout(w,h,prefs,t);
     // The title and area badges enter from opposite edges; the top accent
     // follows the original third stage. Same text window and outer fade.

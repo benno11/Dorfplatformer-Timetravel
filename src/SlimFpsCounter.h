@@ -14,7 +14,7 @@ inline std::string format(double value, bool fractional = true) {
 inline void draw(SDL_Renderer* renderer, const Layout& l, Mode mode,
                  double update, double render, bool gameplay, const ModalBackdrop* backdrop) {
     if (!renderer || l.panel.w <= 0 || l.panel.h <= 0) return;
-    UnifiedMenu::ScopedSkin skin(renderer, {}, backdrop);
+    UnifiedMenu::ScopedSkin skin(renderer,backdrop);
     UnifiedMenu::panel(renderer, l.panel);
     SDL_Rect row{l.panel.x + l.pad, l.panel.y + l.pad, l.panel.w - 2*l.pad, l.rowHeight};
     auto metric = [&](const char* name, double value) {

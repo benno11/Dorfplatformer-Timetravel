@@ -371,7 +371,6 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     SDL_Texture* menuFallbackTex = loadTextureSafe(ctx.ren, "assets/Sheets/DF_Menus-uhd.png", nullptr);
     if (menuFallbackTex) SDL_SetTextureScaleMode(menuFallbackTex, SDL_SCALEMODE_NEAREST);
     auto menuFallbackFrames = loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist");
-    const auto rowButtonArt=UnifiedMenu::artwork(menuFallbackTex,menuFallbackFrames);
 
     std::string menuBgErr;
     SDL_Texture* menuBgTex = loadTextureSafe(ctx.ren, "assets/Sheets/DF_Back_1-uhd.png", &menuBgErr);
@@ -889,14 +888,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         SDL_SetRenderScale(ctx.ren,1,1);
         renderTitleBackground();
         if((UnifiedMenu::enabled() || defaultShowFpsCounter) && (!titleControlBlur.texture()||SDL_GetTicks()-lastTitleControlBlur>=100)) {
-            titleControlBlur.capture(ctx.ren,gameTarget,ModalBackdrop::Profile::SlimButtons);
+            titleControlBlur.capture(ctx.ren,gameTarget,UnifiedMenu::enabled()?
+                ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::SlimButtons);
             lastTitleControlBlur=SDL_GetTicks();
         }
         // Draw in output-pixel coordinates. Native text overlay stores this
         // transform and cancels it against the final canvas-to-window scale,
         // so glyphs have the same X/Y scale even on a portrait or wide window.
         SDL_SetRenderScale(ctx.ren,titleOutput.toCanvasX,titleOutput.toCanvasY);
-        UnifiedMenu::ScopedSkin titleSkin(ctx.ren,rowButtonArt,&titleControlBlur);
+        UnifiedMenu::ScopedSkin titleSkin(ctx.ren,&titleControlBlur);
         {
             SDL_Texture* btnSpriteTex = nullptr;
             SDL_Texture* playLogoTex = nullptr;
@@ -956,7 +956,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 constexpr UnifiedMenu::Icon glyphs[]{UnifiedMenu::Icon::Settings,UnifiedMenu::Icon::Play,UnifiedMenu::Icon::Edit};
                 for(int i=0;i<menubuttoncount;++i) {
                     const auto b=menuBtns[i];
-                    UnifiedMenu::button(ctx.ren,b,i==menuSel,false,255,false,rowButtonArt);
+                    UnifiedMenu::button(ctx.ren,b,i==menuSel,false,255,false);
                     const int pad=std::max(2,b.h/12);
                     const int labelY=b.y+int(b.h*.63f);
                     const TitleMenuLayout::Rect labelBox{b.x+pad,labelY,std::max(1,b.w-2*pad),std::max(1,b.y+b.h-pad-labelY)};
@@ -1045,7 +1045,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
                     menuSel==titleLayoutNow.count,ctx.win,titleOutput.width,titleOutput.height);
                 if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count,false,255,false,rowButtonArt);
+                    UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count,false,255,false);
                     const int pad=std::max(2,quickRect.h/8);
                     const int iconSize=std::max(1,std::min(quickRect.h-2*pad,quickRect.w/5));
                     UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Up,
@@ -1079,7 +1079,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 2*TitleMenuLayout::gap(titleLayoutNow),versionText,copyrightText);
             if (closeMenuOpen) {
                 if (quitBackdrop.capture(ctx.ren,gameTarget)) quitBackdrop.draw(ctx.ren);
-                UnifiedMenu::ScopedSkin quitSkin(ctx.ren,rowButtonArt,&quitBackdrop);
+                UnifiedMenu::ScopedSkin quitSkin(ctx.ren,&quitBackdrop);
                 constexpr Uint8 kQuitDimAlpha = 150;
                 constexpr Uint8 kQuitWindowAlpha = 236;
                 constexpr Uint8 kQuitButtonAlpha = 228;
@@ -1118,9 +1118,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Rect closeBtn = buttonAnimations.drawRect(11, quitCloseBtnRect(modal), closeMenuSel == 1,
                     ctx.win, titleOutput.width, titleOutput.height);
                 if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0,false,255,false,rowButtonArt);
+                    UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0,false,255,false);
                     UnifiedMenu::label(ctx.ren,resumeBtn,UnifiedMenu::Icon::Back,quitMenu.control("resume").label);
-                    UnifiedMenu::button(ctx.ren,closeBtn,closeMenuSel==1,true,255,false,rowButtonArt);
+                    UnifiedMenu::button(ctx.ren,closeBtn,closeMenuSel==1,true,255,false);
                     UnifiedMenu::label(ctx.ren,closeBtn,UnifiedMenu::Icon::Close,quitMenu.control("close").label);
                 } else {
                 SDL_Texture* popupBtnTex = nullptr;
@@ -1158,7 +1158,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             auto info=buttonAnimations.drawRect(20,androidInfoRect(),false,ctx.win,
                 titleOutput.width,titleOutput.height,1.0f);
             if(UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ctx.ren,info,false,false,255,false,rowButtonArt);
+                UnifiedMenu::button(ctx.ren,info,false,false,255,false);
                 UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Info,SDL_Rect{info.x+5,info.y+5,info.w-10,info.h-10},UnifiedMenu::buttonInk(UnifiedMenu::Icon::Info));
             } else {
             SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);

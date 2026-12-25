@@ -55,7 +55,7 @@ class ModalBackdrop {
         return ok;
     }
 public:
-    enum class Profile { Modal, TouchControls, SlimButtons };
+    enum class Profile { Modal, TouchControls, SlimButtons, GlassButtons };
     ModalBackdrop() = default;
     ModalBackdrop(const ModalBackdrop&) = delete;
     ModalBackdrop& operator=(const ModalBackdrop&) = delete;
@@ -100,7 +100,8 @@ public:
         // Never widen the tap spacing: skipping texels makes high-contrast
         // text and borders appear as detached ghost copies. Repeated contiguous
         // passes grow a dense Gaussian-like kernel instead.
-        const int passes=profile!=Profile::Modal?1:std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
+        const int passes=profile==Profile::GlassButtons?2:profile!=Profile::Modal?1:
+            std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
         bool success=target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         for(int pass=0;pass<passes && success;++pass) {
@@ -160,6 +161,35 @@ public:
         const bool ok=SDL_SetTextureBlendMode(blurred_,SDL_BLENDMODE_BLEND) &&
             SDL_SetTextureAlphaMod(blurred_,opacity) && SDL_RenderTexture(renderer,blurred_,&src,&dst);
         SDL_SetTextureAlphaMod(blurred_,previousAlpha);
+        SDL_SetTextureBlendMode(blurred_,previousBlend);
+        return ok;
+    }
+
+    // Sample the cached backdrop through caller-supplied geometry. Position
+    // and UV stay aligned with the full logical output at any menu UI scale.
+    // The caller supplies a disposable vertex array; its appearance mesh is
+    // unchanged and the current renderer target, clip and scale are preserved.
+    bool drawMaskedGeometry(SDL_Renderer* renderer, SDL_Vertex* vertices, int count,
+                            const int* indices, int indexCount, Uint8 opacity=255) const {
+        if (!valid_ || !blurred_ || !renderer || !vertices || count<3 ||
+            !indices || indexCount<3 || !opacity) return false;
+        float sx=1,sy=1;
+        int outputW=0,outputH=0;
+        if(!SDL_GetRenderScale(renderer,&sx,&sy) || sx<=0 || sy<=0 ||
+            !SDL_GetCurrentRenderOutputSize(renderer,&outputW,&outputH) ||
+            outputW<=0 || outputH<=0) return false;
+        const float canvasW=outputW/sx,canvasH=outputH/sy;
+        for(int i=0;i<count;++i) {
+            auto& v=vertices[i];
+            v.position.x=std::clamp(v.position.x,0.f,canvasW);
+            v.position.y=std::clamp(v.position.y,0.f,canvasH);
+            v.tex_coord={v.position.x/canvasW,v.position.y/canvasH};
+            v.color={1,1,1,opacity/255.f};
+        }
+        SDL_BlendMode previousBlend=SDL_BLENDMODE_NONE;
+        if(!SDL_GetTextureBlendMode(blurred_,&previousBlend) ||
+           !SDL_SetTextureBlendMode(blurred_,SDL_BLENDMODE_BLEND))return false;
+        const bool ok=SDL_RenderGeometry(renderer,blurred_,vertices,count,indices,indexCount);
         SDL_SetTextureBlendMode(blurred_,previousBlend);
         return ok;
     }

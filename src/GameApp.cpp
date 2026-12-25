@@ -4474,8 +4474,6 @@ int RunGameApp(int argc, char** argv) {
 
         PauseAudioSliders pauseAudioSliders(ren);
         ModalBackdrop pauseBackdrop;
-        std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> unifiedPauseAtlas(nullptr,SDL_DestroyTexture);
-        const auto unifiedPauseFrames=(UnifiedMenu::enabled() || slimGameplayHud)?loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"):std::unordered_map<std::string,Frame>{};
         ModalBackdrop touchControlBackdrop;
         Uint64 lastFpsBackdropTicks = 0;
         ModalBackdrop playerFlashBackdrop;
@@ -5266,7 +5264,6 @@ int RunGameApp(int argc, char** argv) {
             if(e.type==SDL_EVENT_RENDER_TARGETS_RESET || e.type==SDL_EVENT_RENDER_DEVICE_RESET) {
                 generatedTerrain.reset();
                 touchControlBackdrop.reset();
-                unifiedPauseAtlas.reset();
             }
             const bool slidersInteractive=paused && !pauseMenuClosing && pauseMenuAnim>=0.98f;
             if (slidersInteractive) {
@@ -8993,7 +8990,7 @@ int RunGameApp(int argc, char** argv) {
         const auto slimHudLayout=SlimGameplay::hudLayout(screenW,screenH,UiScale::preferences,
             Edition::scoresEnabled?3:2,levelCompleteUiLerp,hudBottomLimit);
         if(slimGameplayHud) {
-            UnifiedMenu::ScopedSkin skin(ren,{},&touchControlBackdrop);
+            UnifiedMenu::ScopedSkin skin(ren,&touchControlBackdrop);
             SlimGameplay::stats(ren,slimHudLayout,levelManager.coinCount(),timerText.str(),
                 Edition::scoresEnabled,std::to_string(scoreCount),livesSystemEnabled,livesCount);
         } else {
@@ -9020,7 +9017,7 @@ int RunGameApp(int argc, char** argv) {
             const SDL_Color color = airSeconds <= 5 ? SDL_Color{255, 85, 75, 255} :
                 airSeconds <= 15 ? SDL_Color{255, 195, 75, 255} : SDL_Color{100, 220, 255, 255};
             if(slimGameplayHud) {
-                UnifiedMenu::ScopedSkin skin(ren,{},&touchControlBackdrop);
+                UnifiedMenu::ScopedSkin skin(ren,&touchControlBackdrop);
                 SlimGameplay::air(ren,slimHudLayout,airLabel,fraction,color);
             } else {
                 DrawTextColored(ren, (screenW - MeasureTextWidth(2, airLabel)) / 2, hudTopY, 2, airLabel, color);
@@ -9065,10 +9062,7 @@ int RunGameApp(int argc, char** argv) {
             SDL_Rect overlay{0, 0, screenW, screenH};
             SDL_RenderFillRect(ren, &overlay);
 
-            if(UnifiedMenu::enabled() && !unifiedPauseAtlas)
-                unifiedPauseAtlas.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
-            const auto pauseButtonArt=UnifiedMenu::artwork(unifiedPauseAtlas.get(),unifiedPauseFrames);
-            UnifiedMenu::ScopedSkin pauseSkin(ren,pauseButtonArt,&pauseBackdrop);
+            UnifiedMenu::ScopedSkin pauseSkin(ren,&pauseBackdrop);
             bool hasPanel = pauseTex && pauseFrames.count(pauseMenuScript.text("panel_sprite")) != 0;
             bool hasContinue = pauseTex && pauseFrames.count(pauseMenuScript.control("resume").sprite) != 0;
             bool hasRestart = pauseTex && pauseFrames.count(pauseMenuScript.control("restart").sprite) != 0;
@@ -9127,9 +9121,9 @@ int RunGameApp(int argc, char** argv) {
                 restartDst = pauseButtonAnimations.drawRect(1, restartDst, pauseSelection == 1, win, screenW, screenH);
                 exitDst = pauseButtonAnimations.drawRect(2, exitDst, pauseSelection == 2, win, screenW, screenH);
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha,pauseButtonArt);
-                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha,pauseButtonArt);
-                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha,pauseButtonArt);
+                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
                     SDL_SetTextureAlphaMod(pauseTex,255);
                 } else {
                 renderFrame(ren, pauseTex, continueFrame, contDst);
@@ -9202,7 +9196,7 @@ int RunGameApp(int argc, char** argv) {
             auto buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite);
             if (buttonFrame == pauseFrames.end()) buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite + ".png");
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha,pauseButtonArt);
+                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha);
             } else if (pauseTex && buttonFrame != pauseFrames.end()) {
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
                 renderFrame(ren, pauseTex, buttonFrame->second, settingsDraw);
@@ -9418,16 +9412,13 @@ int RunGameApp(int argc, char** argv) {
                 touchControlBackdrop.capture(ren, gameTarget, ModalBackdrop::Profile::TouchControls);
             else touchControlBackdrop.reset();
         }
-        if(slimGameplayHud && !unifiedPauseAtlas && (hasTouchScreenDevice || showTouchPauseButton))
-            unifiedPauseAtlas.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
-        const auto hudButtonArt=UnifiedMenu::artwork(unifiedPauseAtlas.get(),unifiedPauseFrames);
 
         if (!paused) {
             const bool showMobileUi = hasTouchScreenDevice;
             if (showMobileUi) {
                 auto drawTouchBtn = [&](const SDL_FRect& r, bool active) {
                     if(slimGameplayHud) {
-                        UnifiedMenu::ScopedSkin skin(ren,hudButtonArt,&touchControlBackdrop);
+                        UnifiedMenu::ScopedSkin skin(ren,&touchControlBackdrop);
                         UnifiedMenu::button(ren,r,active);
                     } else TouchControlStyle::draw(ren, r, &touchControlBackdrop, active);
                 };
@@ -9581,7 +9572,7 @@ int RunGameApp(int argc, char** argv) {
 
         if (showTouchPauseButton && !paused && !deathSequenceActive && !levelCompleteActive)
             TouchPauseButton::draw(ren, touchPauseButton, pauseMenuScript.control("pause").label,
-                pauseAudioSliders.pauseIcon(), &touchControlBackdrop, slimGameplayHud, hudButtonArt);
+                pauseAudioSliders.pauseIcon(), &touchControlBackdrop, slimGameplayHud);
 
         if (hasTouchScreenDevice && !paused && debugToolsEnabled()) {
             TouchControlStyle::draw(ren, touchCameraBtn, &touchControlBackdrop, debugFreeCamera.active);

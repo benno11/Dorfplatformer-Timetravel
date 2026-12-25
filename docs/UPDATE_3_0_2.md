@@ -65,6 +65,12 @@ This is defense in depth, not a proof against arbitrary native-code execution or
 - Display Settings exposes the FPS counter without requiring a debugger, with update, render, or both metrics during gameplay. Menus show actual render FPS only. Existing debug/flat visibility settings remain readable and the new mode defaults to both. F6 toggles the gameplay counter for the current level.
 - World 4 damage teleports and World 7 attack relocations use the current locked camera viewport (including camera exclusions), the full boss hitbox and tile/boss-barrier collisions. Random destinations in the preferred region are followed by a bounded search of the visible area. Never commit an invalid or off-screen destination; if there is no legal point, cancel the teleport. World 4 also rechecks the stationary flash position when the viewport or geometry changes.
 
+## Unified menu frosted-glass buttons
+
+- Replace the old generic button atlas/nine-grid in the unified menu experiment with a shared native rounded glass control. The button composites the scene blur only inside its rounded shape, overlays a translucent dark gradient, and keeps text/icons and the focus outline crisp. Focused, destructive and disabled states retain distinct treatment; no layout or input hitboxes change.
+- Apply the new surface to title tiles, scripted menus, sliders and scrollbars, quit/rating dialogs, the pause menu and editor controls. Slim gameplay touch controls that use the shared unified renderer inherit it; the original non-unified menu design is unchanged.
+- Reuse one cached scene blur per screen (two contiguous reduced-resolution passes for the unified menu/editor button backdrop); no per-button render targets, atlas loading, or GPU readbacks. Fall back to a more opaque rounded gradient if blur is unavailable.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

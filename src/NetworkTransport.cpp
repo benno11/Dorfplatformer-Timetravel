@@ -170,7 +170,7 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
     const int edge=UiScale::safePadding(width,height,prefs.edge);
     const float scale=UiScale::fitScale(width,std::min(height,64+2*prefs.menu+2*edge),UiScale::multiplier(prefs.percent),320+2*prefs.menu,64+2*prefs.menu,edge);
     ScopedTextScale networkText(scale);
-    UnifiedMenu::ScopedSkin networkSkin(ren,{},&snapshotBlur);
+    UnifiedMenu::ScopedSkin networkSkin(ren,&snapshotBlur);
     const float pad=(8+prefs.menu)*scale;
     const SDL_FRect strip{float(edge),float(height-edge-std::min(height-2*edge,64+2*prefs.menu)),float(width-2*edge),float(std::min(height-2*edge,64+2*prefs.menu))};
     if (UnifiedMenu::enabled()) {
