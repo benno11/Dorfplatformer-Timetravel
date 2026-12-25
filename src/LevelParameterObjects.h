@@ -46,12 +46,12 @@ inline bool apply(const ObjectInstance& obj, LevelMeta& meta) {
     return true;
 }
 // Re-entry activates again. List order determines the result of overlapping setters.
-inline std::vector<int> update(const Player& player, const TileMap& map,
-    const std::vector<ObjectInstance>& objects, std::vector<bool>& contacts,
+inline std::vector<int> updateIndexed(const Player& player, const TileMap& map,
+    const std::vector<ObjectInstance>& objects, const std::vector<int>& indices, std::vector<bool>& contacts,
     LevelMeta& meta, bool wrapX, bool wrapY) {
     contacts.resize(objects.size(), false);
     std::vector<int> activated;
-    for (size_t i = 0; i < objects.size(); ++i) {
+    for (int i : indices) {
         const auto& obj = objects[i];
         if (!valid(obj)) { contacts[i] = false; continue; }
         float dx = obj.x - (player.x + player.w * 0.5f);
@@ -63,5 +63,15 @@ inline std::vector<int> update(const Player& player, const TileMap& map,
         contacts[i] = touching;
     }
     return activated;
+}
+inline std::vector<int> update(const Player& player, const TileMap& map,
+    const std::vector<ObjectInstance>& objects, std::vector<bool>& contacts,
+    LevelMeta& meta, bool wrapX, bool wrapY) {
+    std::vector<int> indices;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        if (valid(objects[i])) indices.push_back(static_cast<int>(i));
+        else if (i < contacts.size()) contacts[i] = false;
+    }
+    return updateIndexed(player, map, objects, indices, contacts, meta, wrapX, wrapY);
 }
 }

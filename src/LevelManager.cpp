@@ -305,7 +305,7 @@ bool LevelManager::openCoinBox(TileMap& map, int index, const std::vector<Object
     }
     // Opening either reward box gives the player a short upward hop, including
     // side contacts during a slide. Empty boxes never apply another impulse.
-    player.vy = std::min(player.vy, -600.0f);
+    player.externalVerticalImpulse(std::min(player.vy, -600.0f));
     player.onGround = false;
     player.tile12BounceActive = false;
     player.jumpHeld = false;

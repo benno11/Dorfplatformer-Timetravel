@@ -101,6 +101,7 @@
 #include "ObjectWrapping.h"
 #include "LevelParameterObjects.h"
 #include "EditorObjectTools.h"
+#include "GameplayObjectIndex.h"
 #include "FrontendMenu.h"
 #include "ModalBackdrop.h"
 #include "GameSupport.h"
@@ -1908,7 +1909,8 @@ int RunGameApp(int argc, char** argv) {
             {"slide", (int)keybinds.moveDown},
             {"jump", (int)keybinds.jump},
             {"pause", (int)keybinds.pause},
-            {"android_pause_button_enabled", androidPauseButtonEnabled}
+            {"android_pause_button_enabled", androidPauseButtonEnabled},
+            {"fix_jump_cancellation", movementCfg.fixJumpCancellation}
         };
         settings["gameplay"] = {
             {"power_management", powerManagementEnabled},
@@ -1961,6 +1963,7 @@ int RunGameApp(int argc, char** argv) {
         j["key_jump"] = (int)keybinds.jump;
         j["key_pause"] = (int)keybinds.pause;
         j["android_pause_button_enabled"] = androidPauseButtonEnabled;
+        j["fix_jump_cancellation"] = movementCfg.fixJumpCancellation;
         j["ui_layout_version"] = 1;
         j["ui_scale_percent"] = uiScalePercent;
         j["ui_menu_padding"] = uiMenuPadding;
@@ -2109,6 +2112,8 @@ int RunGameApp(int argc, char** argv) {
                     if (c.contains("pause")) keybinds.pause = parseScancode(c["pause"], keybinds.pause);
                     if (c.contains("android_pause_button_enabled") && c["android_pause_button_enabled"].is_boolean())
                         androidPauseButtonEnabled = c["android_pause_button_enabled"].get<bool>();
+                    if (c.contains("fix_jump_cancellation") && c["fix_jump_cancellation"].is_boolean())
+                        movementCfg.fixJumpCancellation = c["fix_jump_cancellation"].get<bool>();
                     if (c.contains("slide")) keybinds.moveDown = parseScancode(c["slide"], keybinds.moveDown);
                     else MigrateLegacySlideBindings(keybinds);
                 }
@@ -2194,6 +2199,8 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("key_pause")) keybinds.pause = parseScancode(j["key_pause"], keybinds.pause);
             if (j.contains("android_pause_button_enabled") && j["android_pause_button_enabled"].is_boolean())
                 androidPauseButtonEnabled = j["android_pause_button_enabled"].get<bool>();
+            if (j.contains("fix_jump_cancellation") && j["fix_jump_cancellation"].is_boolean())
+                movementCfg.fixJumpCancellation = j["fix_jump_cancellation"].get<bool>();
             if (j.contains("key_slide")) keybinds.moveDown = parseScancode(j["key_slide"], keybinds.moveDown);
             else if (j.contains("key_move_down") || j.contains("key_jump")) MigrateLegacySlideBindings(keybinds);
             if (j.contains("ui_scale_percent") && j["ui_scale_percent"].is_number_integer()) {
@@ -2742,6 +2749,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.nativeTextResolutionEnabled = &nativeTextResolutionEnabled;
     frontendCtx.waterEffectsEnabled = &waterEffectsEnabled;
     frontendCtx.androidPauseButtonEnabled = &androidPauseButtonEnabled;
+    frontendCtx.fixJumpCancellation = &movementCfg.fixJumpCancellation;
     frontendCtx.keyMoveLeft = &keybinds.moveLeft;
     frontendCtx.keyMoveRight = &keybinds.moveRight;
     frontendCtx.keyMoveDown = &keybinds.moveDown;
@@ -3004,6 +3012,11 @@ int RunGameApp(int argc, char** argv) {
         TileMap map;
         std::vector<ObjectInstance> objects;
         std::vector<int> objectIds;
+        GameplayObjectIndex objectIndex;
+        std::vector<int> removedObjects;
+        std::vector<SDL_FRect> blockObstacles, platformSolids, splashPlatforms;
+        std::vector<SDL_FPoint> platformDeltas;
+        std::vector<bool> platformCarried;
         std::vector<CameraExclusion::Rect> cameraExclusions;
         CameraExclusion::Controller exclusionCamera;
         std::vector<ShellChraker::State> shellChrakerStates;
@@ -3097,6 +3110,7 @@ int RunGameApp(int argc, char** argv) {
                         static_cast<float>(map.tileSize), static_cast<float>(map.tileSize),
                         id == ObjectIds::DiagonalCameraExclusion ? std::clamp(obj.parameterValue.value_or(0), 0, 3) + 1 : 0});
             }
+            objectIndex.rebuild(objects, objectIds);
         };
         using EndSignPhase = SignpostRendering::Phase;
         struct EndSignRuntimeState {
@@ -3470,8 +3484,7 @@ int RunGameApp(int argc, char** argv) {
             endSignState = EndSignRuntimeState{};
             float nearestAheadDist = 1e30f;
             int fallbackSignIndex = -1;
-            for (int i = 0; i < (int)objects.size(); ++i) {
-                if (i >= (int)objectIds.size() || objectIds[i] != 67) continue;
+            for (int i : objectIndex.signs) {
                 if (fallbackSignIndex < 0) fallbackSignIndex = i;
                 const float dx = objects[i].x - player.x;
                 if (dx >= 0.0f && dx < nearestAheadDist) {
@@ -3766,6 +3779,7 @@ int RunGameApp(int argc, char** argv) {
                 player.h = pj.value("h", player.h);
                 player.onGround = pj.value("onGround", player.onGround);
                 player.jumpHeld = pj.value("jumpHeld", player.jumpHeld);
+                player.jumpAscent = pj.value("jumpAscent", false) && player.vy < 0 && !player.onGround;
                 player.jumpWasDown = pj.value("jumpWasDown", player.jumpWasDown);
                 player.jumpHoldTime = pj.value("jumpHoldTime", player.jumpHoldTime);
                 player.jumpBufferTime = pj.value("jumpBufferTime", player.jumpBufferTime);
@@ -4190,7 +4204,6 @@ int RunGameApp(int argc, char** argv) {
             addFromMap("BG World 6", bgTexWorld6, bgFrameByNameWorld6);
             return out;
         };
-        std::vector<int> objectRenderOrder;
         std::vector<SDL_FRect> solidHitboxes;
         std::vector<SDL_FRect> semiHitboxes;
         std::vector<SDL_FRect> waterHitboxes;
@@ -4239,6 +4252,7 @@ int RunGameApp(int argc, char** argv) {
             int anim = 0;
             float animTime = 0.0f;
             bool jumpHeld = false;
+            bool jumpAscent = false;
             float jumpHoldTime = 0.0f;
             bool jumpWasDown = false;
             float jumpBufferTime = 0.0f;
@@ -4345,6 +4359,7 @@ int RunGameApp(int argc, char** argv) {
                 s.anim = p.value("anim", 0);
                 s.animTime = p.value("anim_time", 0.0f);
                 s.jumpHeld = p.value("jump_held", false);
+                s.jumpAscent = p.value("jump_ascent", false);
                 s.jumpHoldTime = p.value("jump_hold_time", 0.0f);
                 s.jumpWasDown = p.value("jump_was_down", false);
                 s.jumpBufferTime = p.value("jump_buffer_time", 0.0f);
@@ -4403,7 +4418,8 @@ int RunGameApp(int argc, char** argv) {
                 std::clamp(player.y - lastRenderCamY, 0.0f, (float)(kGameplayViewH - player.h)));
             player.anim = ANIM_DEATH;
             player.animTime = 0;
-            player.vx = player.vy = 0;
+            player.vx = 0;
+            player.externalVerticalImpulse(0);
             setFastTravelActiveDir(-1, "death");
             player.hasShield = false;
             player.slideTime = 0.0f;
@@ -4857,7 +4873,8 @@ int RunGameApp(int argc, char** argv) {
                     {"player", {{"x",player.x},{"y",player.y},{"vx",player.vx},{"vy",player.vy},{"w",player.w},{"h",player.h},
                         {"onGround",player.onGround},{"hasShield",player.hasShield},{"inWater",player.inWater},{"drownTimer",player.drownTimer},
                         {"facing",player.facing},{"anim",player.anim},{"animTime",player.animTime},{"slideTime",player.slideTime},
-                        {"slideDirection",player.slideDirection},{"tilePushDirection",player.tilePushDirection},{"tile12BounceActive",player.tile12BounceActive}}},
+                        {"slideDirection",player.slideDirection},{"tilePushDirection",player.tilePushDirection},{"tile12BounceActive",player.tile12BounceActive},
+                        {"jumpAscent",player.jumpAscent}}},
                     {"meta", {{"world",meta.world},{"area",meta.area},{"time",meta.time},{"wrap_x",wrapTriggerXActive},{"wrap_y",wrapTriggerYActive},
                         {"theme_override",meta.themeOverride},{"bouncy_tile_12",meta.bouncyTile12}}},
                     {"checkpoint", {{"active",checkpointActive},{"level_path",checkpointLevelPath},{"tile_x",checkpointTileX},{"tile_y",checkpointTileY}}},
@@ -4978,7 +4995,7 @@ int RunGameApp(int argc, char** argv) {
                 updateFpsAccumFrames = 0;
             }
             if (updateDue && !paused && !deathSequenceActive && !levelCompleteActive && !lowPowerSuspendActive) {
-                const auto activated = LevelParameters::update(player, map, objects, parameterContacts,
+                const auto activated = LevelParameters::updateIndexed(player, map, objects, objectIndex.parameters, parameterContacts,
                     meta, wrapTriggerXActive, wrapTriggerYActive);
                 if (!activated.empty()) {
                     for (int id : activated) {
@@ -4996,8 +5013,8 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
             bool temp1TouchedThisFrame = false;
-            wrapTriggerXActive = UpdateLevelWrapTriggerState(player, objects, objectIds, 62, 69, wrapTriggerXActive);
-            wrapTriggerYActive = UpdateLevelWrapTriggerState(player, objects, objectIds, 63, 70, wrapTriggerYActive);
+            wrapTriggerXActive = UpdateIndexedLevelWrapTriggerState(player, objects, objectIndex.wrapXOn, objectIndex.wrapXOff, wrapTriggerXActive);
+            wrapTriggerYActive = UpdateIndexedLevelWrapTriggerState(player, objects, objectIndex.wrapYOn, objectIndex.wrapYOff, wrapTriggerYActive);
             const bool gameplayWrapX = levelWrapXEnabled();
             const bool gameplayWrapY = isVerticalWrapEnabledAtX(player.x);
             verticalWrapActive = gameplayWrapY;
@@ -5100,10 +5117,9 @@ int RunGameApp(int argc, char** argv) {
                         c.vx *= -0.25f;
                         c.vy *= -0.25f;
                     }
-                    for (int index = 0; index < (int)objects.size(); ++index) {
+                    for (int index : objectIndex.launchers) {
                         const auto& object = objects[index];
-                        const int id = object.id == "31" ? 31 : object.id == "46" ? 46 : 0;
-                        if (!id) continue;
+                        const int id = objectIds[index];
                         float launchY = c.y, launchVy = c.vy;
                         const int direction = CoinLauncher::bounce(id, object.x, object.y,
                             prevX, prevY, c.x, launchY, launchVy,
@@ -5758,6 +5774,7 @@ int RunGameApp(int argc, char** argv) {
                     player.anim = s.anim;
                     player.animTime = s.animTime;
                     player.jumpHeld = s.jumpHeld;
+                    player.jumpAscent = s.jumpAscent && player.vy < 0 && !player.onGround;
                     player.jumpHoldTime = s.jumpHoldTime;
                     player.jumpWasDown = s.jumpWasDown;
                     player.jumpBufferTime = s.jumpBufferTime;
@@ -5931,15 +5948,13 @@ int RunGameApp(int argc, char** argv) {
                 player.vx = ex * ejectSpeed;
                 player.tilePushDirection = 0;
                 player.tile12BounceActive = false;
-                player.vy = verticalDir * ejectSpeed;
+                player.externalVerticalImpulse(verticalDir * ejectSpeed);
                 player.onGround = false;
             };
             if (timeTravelTriggerCooldown <= 0.0f) {
                 int overlapDir = -1;
-                for (int objIndex = 0; objIndex < (int)objects.size(); ++objIndex) {
-                    if (objIndex >= (int)objectIds.size()) continue;
+                for (int objIndex : objectIndex.fastTravel) {
                     const int objId = objectIds[objIndex];
-                    if (objId < 57 || objId > 61) continue;
                     if (fastTravelCooldown > 0.0f) break;
 
                     const auto& obj = objects[objIndex];
@@ -6024,7 +6039,7 @@ int RunGameApp(int argc, char** argv) {
                 player.vx = fastTravelBlendVx;
                 player.tilePushDirection = 0;
                 player.tile12BounceActive = false;
-                player.vy = fastTravelBlendVy;
+                player.externalVerticalImpulse(fastTravelBlendVy);
                 player.onGround = false;
                 if (positionChanged || fastTravelReload) {
                     fastTravelTriggered = true;
@@ -6648,7 +6663,7 @@ int RunGameApp(int argc, char** argv) {
                 player.x = playerSpawnLockX;
                 player.y = playerSpawnLockY;
                 player.vx = 0.0f;
-                player.vy = 0.0f;
+                player.externalVerticalImpulse(0.0f);
                 player.tilePushDirection = 0;
                 player.tile12BounceActive = false;
                 player.jumpHeld = false;
@@ -6673,10 +6688,9 @@ int RunGameApp(int argc, char** argv) {
                 inputDown = false;
             }
             if (!levelCompleteActive) {
-                std::vector<SDL_FRect> blockObstacles;
-                for (size_t i=0; i<objects.size(); ++i) {
-                    if (objectIds[i] == ObjectIds::MovingPlatform)
-                        blockObstacles.push_back({objects[i].x-map.tileSize*0.5f, objects[i].y-map.tileSize*0.5f,
+                blockObstacles.clear();
+                for (int i : objectIndex.platforms) {
+                    blockObstacles.push_back({objects[i].x-map.tileSize*0.5f, objects[i].y-map.tileSize*0.5f,
                             static_cast<float>(map.tileSize), static_cast<float>(map.tileSize)});
                 }
                 const bool crushed = CyclingBlock::advance(cyclingBlocks, dtPrecise, map, player,
@@ -6695,23 +6709,21 @@ int RunGameApp(int argc, char** argv) {
             int platformRider = -1;
             bool platformContact = false;
             if (!fastTravelEnabled && !player.freeMove && playerSpawnLockFrames <= 0) {
-                for (int index = 0; index < (int)objects.size(); ++index) {
-                    if (objectIds[index] != ObjectIds::MovingPlatform) continue;
+                for (int index : objectIndex.platforms) {
                     const auto bounds = MovingPlatform::nearPlayer(objects[index].x, objects[index].y, (float)map.tileSize,
                         player, gameplayWrapX ? mapWrapW : 0, gameplayWrapY ? mapWrapH : 0);
                     if (MovingPlatform::touching(player, bounds)) platformContact = true;
                     if (platformRider < 0 && MovingPlatform::standingOn(player, bounds)) platformRider = index;
                 }
             }
-            MovingPlatform::synchronize(movingPlatformStates, objectIds, platformContact);
-            const auto platformDeltas = MovingPlatform::advanceObjects(objects, movingPlatformStates, objectIds,
-                dt, (float)map.tileSize, gameplayWrapX ? mapWrapW : 0, gameplayWrapY ? mapWrapH : 0);
-            for (int index = 0; index < (int)objects.size(); ++index) {
-                if (objectIds[index] != ObjectIds::MovingPlatform) continue;
-                const auto delta = platformDeltas[index];
-                if (index == platformRider) {
+            if (!objectIndex.platforms.empty()) {
+                MovingPlatform::synchronizeIndexed(movingPlatformStates, objectIndex.platforms, platformContact);
+                MovingPlatform::advanceObjectsIndexed(objects, movingPlatformStates, objectIds, objectIndex.platforms,
+                    platformDeltas, platformCarried, dt, (float)map.tileSize, gameplayWrapX ? mapWrapW : 0, gameplayWrapY ? mapWrapH : 0);
+                if (platformRider >= 0) {
+                    const auto delta = platformDeltas[platformRider];
                     MovingPlatform::carry(player, map, delta);
-                    const auto bounds = MovingPlatform::nearPlayer(objects[index].x, objects[index].y, (float)map.tileSize,
+                    const auto bounds = MovingPlatform::nearPlayer(objects[platformRider].x, objects[platformRider].y, (float)map.tileSize,
                         player, gameplayWrapX ? mapWrapW : 0, gameplayWrapY ? mapWrapH : 0);
                     player.onGround = MovingPlatform::standingOn(player, bounds);
                     if (delta.x != 0 || delta.y != 0) addMovementReason(MR_PLATFORM);
@@ -6721,9 +6733,8 @@ int RunGameApp(int argc, char** argv) {
             const float beforeNormalY = player.y;
             const float beforeNormalVy = player.vy;
                 if (!fastTravelEnabled) {
-                    std::vector<SDL_FRect> platformSolids;
-                    for (int index = 0; index < (int)objects.size(); ++index) {
-                        if (objectIds[index] != ObjectIds::MovingPlatform) continue;
+                    platformSolids.clear();
+                    for (int index : objectIndex.platforms) {
                         platformSolids.push_back(MovingPlatform::nearPlayer(objects[index].x, objects[index].y,
                             (float)map.tileSize, player, gameplayWrapX ? mapWrapW : 0, gameplayWrapY ? mapWrapH : 0));
                     }
@@ -6750,7 +6761,7 @@ int RunGameApp(int argc, char** argv) {
                                 MovingPlatform::settleRider(player, map, bounds);
                         }
                         if (touchedPlatform) {
-                            MovingPlatform::synchronize(movingPlatformStates, objectIds, true);
+                            MovingPlatform::synchronizeIndexed(movingPlatformStates, objectIndex.platforms, true);
                             addMovementReason(MR_PLATFORM);
                         }
                     }
@@ -6765,10 +6776,7 @@ int RunGameApp(int argc, char** argv) {
             if (waterEffectsEnabled) {
                 waterEffects.update(dt);
                 emitWaterInteraction({player.x, player.y, (float)player.w, (float)player.h}, playerWaterState, dt);
-                for (size_t index = 0; index < objects.size(); ++index) {
-                    // Editor triggers and spawn markers have no physical water interaction.
-                    const int id = objectIds[index];
-                    if (id < 0 || (id >= 57 && id <= 63) || id == 69 || id == 70 || id == ObjectIds::CameraExclusion || id == ObjectIds::DiagonalCameraExclusion || LevelParameters::definition(id)) continue;
+                for (int index : objectIndex.water) {
                     emitWaterInteraction({objects[index].x - 16.0f, objects[index].y - 16.0f, 32.0f, 32.0f},
                         objectWaterStates[index], dt);
                 }
@@ -6782,10 +6790,9 @@ int RunGameApp(int argc, char** argv) {
                 for (auto& coin : droppedCoins) coin.waterState = {};
             }
 
-            std::vector<SDL_FRect> splashPlatforms;
+            splashPlatforms.clear();
             if (!waterParticles.empty()) {
-                for (size_t index = 0; index < objects.size(); ++index) {
-                    if (objectIds[index] != ObjectIds::MovingPlatform) continue;
+                for (int index : objectIndex.platforms) {
                     splashPlatforms.push_back({objects[index].x - map.tileSize * 0.5f,
                         objects[index].y - map.tileSize * 0.5f, (float)map.tileSize, (float)map.tileSize});
                 }
@@ -6911,7 +6918,7 @@ int RunGameApp(int argc, char** argv) {
                             player.vx = 0.0f;
                             player.tilePushDirection = 0;
                         }
-                        if (wrappedY) player.vy = 0.0f;
+                        if (wrappedY) player.externalVerticalImpulse(0.0f);
                     } else if (std::fabs(player.y - wrappedPosY) > 0.01f) {
                         player.onGround = false;
                     }
@@ -6991,7 +6998,7 @@ int RunGameApp(int argc, char** argv) {
                         player.vx = pushDir * 520.0f;
                         player.tilePushDirection = 0;
                         player.tile12BounceActive = false;
-                        player.vy = -760.0f;
+                        player.externalVerticalImpulse(-760.0f);
                         player.onGround = false;
                         audio.playLoseSfx();
                         return false;
@@ -7020,8 +7027,7 @@ int RunGameApp(int argc, char** argv) {
                         endSignState = EndSignRuntimeState{};
                         float nearestAheadDist = 1e30f;
                         int fallbackSignIndex = -1;
-                        for (int i = 0; i < (int)objects.size(); ++i) {
-                            if (i >= (int)objectIds.size() || objectIds[i] != 67) continue;
+                        for (int i : objectIndex.signs) {
                             if (fallbackSignIndex < 0) fallbackSignIndex = i;
                             const float dx = wrapDeltaNear(objects[i].x - player.x, mapWrapW, gameplayWrapX);
                             if (dx >= 0.0f && dx < nearestAheadDist) {
@@ -7182,10 +7188,10 @@ int RunGameApp(int argc, char** argv) {
                     }
                     if (player.y < minPlayerY) {
                         player.y = minPlayerY;
-                        if (player.vy < 0.0f) player.vy = 0.0f;
+                        if (player.vy < 0.0f) player.externalVerticalImpulse(0.0f);
                     } else if (player.y > maxPlayerY) {
                         player.y = maxPlayerY;
-                        if (player.vy > 0.0f) player.vy = 0.0f;
+                        if (player.vy > 0.0f) player.externalVerticalImpulse(0.0f);
                         player.onGround = true; // treat boss-screen bottom as floor
                     }
                 }
@@ -7364,7 +7370,7 @@ int RunGameApp(int argc, char** argv) {
                         if (bossState.sourceWorld == 1) {
                             if (bossState.bossPlayerContactCooldown <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
                                 player.y = testBy - (float)player.h;
-                                player.vy = -1000.0f;
+                                player.externalVerticalImpulse(-1000.0f);
                                 player.onGround = false;
                                 playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
                                 bossState.bossPlayerContactCooldown = 0.12f;
@@ -7379,7 +7385,7 @@ int RunGameApp(int argc, char** argv) {
                             const bool stomp = !player.onGround && player.vy > 0.0f;
                             if (stomp && bossState.bossPlayerContactCooldown <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
                                 player.y = testBy - (float)player.h;
-                                player.vy = -1000.0f;
+                                player.externalVerticalImpulse(-1000.0f);
                                 player.onGround = false;
                                 playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
                                 bossState.bossPlayerContactCooldown = 0.12f;
@@ -7462,7 +7468,7 @@ int RunGameApp(int argc, char** argv) {
                             player.vx = (player.facing < 0) ? 320.0f : -320.0f;
                             player.tilePushDirection = 0;
                             player.tile12BounceActive = false;
-                            player.vy = -760.0f;
+                            player.externalVerticalImpulse(-760.0f);
                             player.onGround = false;
                             audio.playLoseSfx();
                         } else {
@@ -7520,26 +7526,9 @@ int RunGameApp(int argc, char** argv) {
                 float testY = obj.y - halfH;
                 return overlapPlayerWithWrappedRect(obj.x - halfW, obj.y - halfH, halfW * 2.0f, halfH * 2.0f, testX, testY);
             };
-            auto eraseGameplayObject = [&](int index) {
-                objects.erase(objects.begin() + index);
-                // Object indices shift when enemies or pickups are removed.
-                std::unordered_map<int, BumperImpact> shiftedBumperImpacts;
-                for (const auto& impact : bumperImpacts) {
-                    if (impact.first != index) {
-                        shiftedBumperImpacts.emplace(impact.first > index ? impact.first - 1 : impact.first,
-                            impact.second);
-                    }
-                }
-                bumperImpacts.swap(shiftedBumperImpacts);
-                if (index < (int)objectWaterStates.size()) objectWaterStates.erase(objectWaterStates.begin() + index);
-                if (index < (int)objectIds.size()) objectIds.erase(objectIds.begin() + index);
-                if (index < (int)parameterContacts.size()) parameterContacts.erase(parameterContacts.begin() + index);
-                if (index < (int)shellChrakerStates.size()) shellChrakerStates.erase(shellChrakerStates.begin() + index);
-                if (index < (int)movingPlatformStates.size()) movingPlatformStates.erase(movingPlatformStates.begin() + index);
-                if (endSignState.objectIndex > index) --endSignState.objectIndex;
-            };
-            for (int objIdx = 0; objIdx < (int)objects.size();) {
-                const int objId = (objIdx < (int)objectIds.size()) ? objectIds[objIdx] : parseObjectId(objects[objIdx].id);
+            removedObjects.clear();
+            for (int objIdx : objectIndex.contacts) {
+                const int objId = objectIds[objIdx];
                 if (objId == ObjectIds::ShellChraker && !paused && !deathSequenceActive && !levelCompleteActive) {
                     auto& state = shellChrakerStates[objIdx];
                     const auto& obj = objects[objIdx];
@@ -7548,7 +7537,7 @@ int RunGameApp(int argc, char** argv) {
                     ShellChraker::update(state, dt, dx, dy, (float)map.tileSize);
                     const auto geometry = ShellChraker::geometry(state, obj.x, obj.y, (float)map.tileSize);
                     auto knockPlayerAway = [&]() {
-                        player.vy = -480.0f;
+                        player.externalVerticalImpulse(-480.0f);
                         player.onGround = false;
                         player.tile12BounceActive = false;
                         player.anim = ANIM_HURT;
@@ -7559,7 +7548,7 @@ int RunGameApp(int argc, char** argv) {
                         const auto& body = geometry.body;
                         if (overlapPlayerWithWrappedRect(body.x, body.y, body.w, body.h, hitX, hitY)) {
                             knockPlayerAway();
-                            eraseGameplayObject(objIdx);
+                            removedObjects.push_back(objIdx);
                             audio.playMessageSfx();
                             continue;
                         }
@@ -7584,7 +7573,7 @@ int RunGameApp(int argc, char** argv) {
                 if (objId == ObjectIds::Pickup && objectOverlapsPlayer(objects[objIdx], 12.0f, 12.0f)) {
                     if (levelManager.coinSourceCollected)
                         levelManager.coinSourceCollected(CampaignCoins::pickup(objects[objIdx].x, objects[objIdx].y));
-                    eraseGameplayObject(objIdx);
+                    removedObjects.push_back(objIdx);
                     levelManager.addCoins(1);
                     audio.playCoinSfx();
                     continue;
@@ -7592,14 +7581,30 @@ int RunGameApp(int argc, char** argv) {
                 if (objId == ObjectIds::Goal && objectOverlapsPlayer(objects[objIdx], 16.0f, 16.0f) && !levelCompleteActive) {
                     startLevelCompleteSequence();
                 }
-                ++objIdx;
+            }
+            if (!removedObjects.empty()) {
+                ObjectRemoval::compact(objects, removedObjects);
+                ObjectRemoval::compact(objectIds, removedObjects);
+                ObjectRemoval::compact(objectWaterStates, removedObjects);
+                ObjectRemoval::compact(parameterContacts, removedObjects);
+                ObjectRemoval::compact(shellChrakerStates, removedObjects);
+                ObjectRemoval::compact(movingPlatformStates, removedObjects);
+                // Shift the few active impact records once, preserving their state.
+                std::unordered_map<int, BumperImpact> shifted;
+                shifted.reserve(bumperImpacts.size());
+                for (const auto& impact : bumperImpacts) {
+                    const int index = ObjectRemoval::remap(impact.first, removedObjects);
+                    if (index >= 0) shifted.emplace(index, impact.second);
+                }
+                bumperImpacts.swap(shifted);
+                endSignState.objectIndex = ObjectRemoval::remap(endSignState.objectIndex, removedObjects);
+                objectIndex.rebuild(objects, objectIds);
             }
             if (deathSequenceActive) goto RENDER_ONLY;
 
             // Spring objects (id 31): bounce player upward on top contact.
-            for (int objIdx = 0; objIdx < (int)objects.size(); ++objIdx) {
+            for (int objIdx : objectIndex.springs) {
                 const auto& obj = objects[objIdx];
-                if (obj.id != "31") continue;
                 const float sx = obj.x - 16.0f;
                 const float sy = obj.y - 16.0f;
                 const float sw = 32.0f;
@@ -7615,16 +7620,15 @@ int RunGameApp(int argc, char** argv) {
                 const bool nearTop = crossedTop || ((py2 >= testSy) && (py2 <= testSy + sh * 0.75f));
                 if (xOverlap && nearTop && player.vy >= 0.0f) {
                     player.y = testSy - (float)player.h;
-                    player.vy = -1800.0f;
+                    player.externalVerticalImpulse(-1800.0f);
                     player.onGround = false;
                     addMovementReason(MR_SPRING);
                     break;
                 }
             }
             // Bumper objects (id 46): vertical bounce, up/down depending approach.
-            for (int objIdx = 0; objIdx < (int)objects.size(); ++objIdx) {
+            for (int objIdx : objectIndex.bumpers) {
                 const auto& obj = objects[objIdx];
-                if (obj.id != "46") continue;
                 const float bx = obj.x - 16.0f + kTriggerHitboxInset;
                 const float by = obj.y - 16.0f + kTriggerHitboxInset;
                 const float bw = kTriggerHitboxSize;
@@ -7676,8 +7680,7 @@ int RunGameApp(int argc, char** argv) {
                 float triggerX = 0.0f;
                 float triggerY = 0.0f;
                 float bestDxNow = 1e30f;
-                for (int i = 0; i < (int)objects.size(); ++i) {
-                    if (i >= (int)objectIds.size() || objectIds[i] != 67) continue;
+                for (int i : objectIndex.signs) {
                     const SDL_Rect fallbackSource{0, 0, 32, 70};
                     // Activation runs before this tick's render camera is computed;
                     // cull against the viewport used for the last rendered frame.
@@ -7744,7 +7747,8 @@ int RunGameApp(int argc, char** argv) {
             nativeMods.tick(dtPrecise, modPlayer, modLevel, modLevelGeneration, &modRun, &tiles);
             levelManager.resetCoinCount(); levelManager.addCoins(modRun.coins);
             livesCount = modRun.lives; scoreCount = modRun.score;
-            player.x = modPlayer.x; player.y = modPlayer.y; player.vx = modPlayer.velocity_x; player.vy = modPlayer.velocity_y;
+            player.x = modPlayer.x; player.y = modPlayer.y; player.vx = modPlayer.velocity_x;
+            if (player.vy != modPlayer.velocity_y) player.externalVerticalImpulse(modPlayer.velocity_y);
             player.onGround = modPlayer.on_ground != 0; player.facing = modPlayer.facing < 0 ? -1 : 1; player.hasShield = modPlayer.has_shield != 0;
         }
         } // gameplay update
@@ -7760,8 +7764,7 @@ int RunGameApp(int argc, char** argv) {
                     std::min((float)kGameplayViewW, (float)std::max({characterAppearance.hairShape[1],
                         characterAppearance.hairShape[2], characterAppearance.hairShape[5]}) * player.w / 16) : 0;
                 CharacterCreator::addHairTileCollisions(hairScene, map, hairPlayer, (float)kGameplayViewH, gameplayWrapX, gameplayWrapY, floorHairReach);
-                for (int index = 0; index < (int)objects.size(); ++index) {
-                    if (objectIds[index] != ObjectIds::MovingPlatform) continue;
+                for (int index : objectIndex.platforms) {
                     const auto bounds = MovingPlatform::nearPlayer(objects[index].x, objects[index].y, (float)map.tileSize,
                         player, gameplayWrapX ? (float)(map.w * map.tileSize) : 0, gameplayWrapY ? (float)(map.h * map.tileSize) : 0);
                     CharacterCreator::addHairWorldBox(hairScene, {bounds.x, bounds.y, bounds.w, bounds.h}, hairPlayer);
@@ -8172,8 +8175,7 @@ int RunGameApp(int argc, char** argv) {
         }
 
 
-        EditorObjects::renderOrder(objects, objectRenderOrder);
-        for (int objIdx : objectRenderOrder) {
+        for (int objIdx : objectIndex.renderOrder) {
             const auto& obj = objects[objIdx];
             const int objId = (objIdx < (int)objectIds.size()) ? objectIds[objIdx] : -1;
             if (objId == ObjectIds::Shield) {
@@ -9267,6 +9269,7 @@ int RunGameApp(int argc, char** argv) {
                     {"frame_index", renderAnimFrameIndex},
                     {"frame_name", renderFrameName},
                     {"jump_held", player.jumpHeld},
+                    {"jump_ascent", player.jumpAscent},
                     {"jump_hold_time", player.jumpHoldTime},
                     {"jump_was_down", player.jumpWasDown},
                     {"jump_buffer_time", player.jumpBufferTime},

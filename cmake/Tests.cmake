@@ -351,6 +351,16 @@ if(BUILD_TESTING AND NOT ANDROID AND NOT IOS)
   target_link_libraries(player_controller_test PRIVATE ${SDL3_LINK_TARGET})
   target_compile_definitions(player_controller_test PRIVATE SDL_ENABLE_OLD_NAMES=1)
   add_test(NAME player_controller_collision COMMAND player_controller_test)
+  add_executable(jump_cancellation_test tests/JumpCancellationTest.cpp src/PlayerController.cpp src/TileMap.cpp)
+  target_include_directories(jump_cancellation_test PRIVATE src)
+  target_link_libraries(jump_cancellation_test PRIVATE ${SDL3_LINK_TARGET})
+  target_compile_definitions(jump_cancellation_test PRIVATE SDL_ENABLE_OLD_NAMES=1)
+  add_test(NAME jump_cancellation COMMAND jump_cancellation_test)
+  add_executable(gameplay_object_index_test tests/GameplayObjectIndexTest.cpp src/TileMap.cpp)
+  target_include_directories(gameplay_object_index_test PRIVATE src)
+  target_link_libraries(gameplay_object_index_test PRIVATE ${SDL3_LINK_TARGET})
+  target_compile_definitions(gameplay_object_index_test PRIVATE SDL_ENABLE_OLD_NAMES=1)
+  add_test(NAME gameplay_object_index COMMAND gameplay_object_index_test)
   add_executable(player_slide_test
     tests/PlayerSlideTest.cpp
     src/GameProgression.cpp

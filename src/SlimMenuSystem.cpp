@@ -335,6 +335,7 @@ bool* boolSettingPtr(const std::string& var, SlimMenuContext& ctx) {
     if (var == "level_select_enabled") return ctx.levelSelectEnabled;
     if (var == "native_text_resolution_enabled") return ctx.nativeTextResolutionEnabled;
     if (var == "water_effects_enabled") return ctx.waterEffectsEnabled;
+    if (var == "fix_jump_cancellation") return ctx.fixJumpCancellation;
 #if defined(__ANDROID__)
     if (var == "android_pause_button_enabled") return ctx.androidPauseButtonEnabled;
 #endif

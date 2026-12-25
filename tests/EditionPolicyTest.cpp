@@ -43,6 +43,7 @@ int main() {
     require(Edition::commandAllowed("copy", "version"), "About values must be copyable in both editions");
     require(Edition::commandAllowed("toggle", "fullscreen"), "Display settings must remain usable");
     require(Edition::commandAllowed("toggle", "android_pause_button_enabled"), "Android pause controls must remain usable");
+    require(Edition::commandAllowed("toggle", "fix_jump_cancellation"), "Jump cancellation choice must remain usable in Lite");
     auto progression = LoadGameProgression();
     require(progression.hardmodeUnlocked == Edition::lite, "Lite must retain an active Hardmode flag");
     require(SaveGameProgression({}, 0), "Cannot save progression");

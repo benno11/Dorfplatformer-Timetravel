@@ -50,3 +50,18 @@ inline bool UpdateLevelWrapTriggerState(const Player& player,
     }
     return active;
 }
+
+// Indexed hot path: disabled triggers still win regardless of object order.
+inline bool UpdateIndexedLevelWrapTriggerState(const Player& player,
+        const std::vector<ObjectInstance>& objects, const std::vector<int>& enable,
+        const std::vector<int>& disable, bool active) {
+    auto touches = [&](const std::vector<int>& indices) {
+        for (int i : indices) {
+            const float left = objects[i].x - 16.0f, top = objects[i].y - 16.0f;
+            if (player.x + player.w > left && player.x < left + 32.0f &&
+                player.y + player.h > top && player.y < top + 32.0f) return true;
+        }
+        return false;
+    };
+    return !touches(disable) && (active || touches(enable));
+}

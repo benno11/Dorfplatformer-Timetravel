@@ -35,7 +35,8 @@
       "slide": 44,
       "jump": 26,
       "pause": 41,
-      "android_pause_button_enabled": true
+      "android_pause_button_enabled": true,
+      "fix_jump_cancellation": false
     },
     "gameplay": {
       "power_management": true,

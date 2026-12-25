@@ -35,7 +35,7 @@ inline bool commandAllowed(const std::string& command, const std::string& arg) {
         for (const auto* setting : {"fullscreen", "vsync_enabled", "camera_clamp_x", "power_management_enabled",
             "low_power_mode_enabled", "native_text_resolution_enabled", "water_effects_enabled", "menu_music_enabled",
             "mute_all_audio", "show_fps_counter", "show_detailed_debugger", "show_hitboxes", "show_player_hitbox",
-            "show_debug_view", "hide_unknown_object_types", "game_log_enabled", "save_logcat_to_file", "android_pause_button_enabled"})
+            "show_debug_view", "hide_unknown_object_types", "game_log_enabled", "save_logcat_to_file", "android_pause_button_enabled", "fix_jump_cancellation"})
             if (arg == setting) return true;
         return false;
     }

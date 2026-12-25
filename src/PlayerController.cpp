@@ -268,6 +268,7 @@ PlayerUpdateResult UpdatePlayerMovement(
         player.vy = 0.0f;
         player.onGround = false;
         player.jumpHeld = false;
+        player.jumpAscent = false;
         player.jumpHoldTime = 0.0f;
         player.jumpWasDown = false;
         player.jumpBufferTime = 0.0f;
@@ -296,7 +297,7 @@ PlayerUpdateResult UpdatePlayerMovement(
         for(int step=0;step<steps && RectHitsSolid(map,player.x,player.y,player.w,player.h);++step) {
             player.x+=dx*travel/steps; player.y+=dy*travel/steps;
         }
-        player.vx=player.vy=0; player.onGround=false;
+        player.vx=0; player.externalVerticalImpulse(0); player.onGround=false;
         player.slideTime=0; player.jumpBufferTime=0;
         player.jumpWasDown=upHeld;
         return PlayerUpdateResult::Normal;
@@ -371,6 +372,7 @@ PlayerUpdateResult UpdatePlayerMovement(
         player.tilePushDirection = 0;
     }
 
+    if (player.onGround || player.vy >= 0.0f) player.jumpAscent = false;
     bool jumpDown = touchJump || gamepadJump || keyHeld(keys, keybinds.jump) || keys[SDL_SCANCODE_UP];
     bool jumpPressed = jumpDown && !player.jumpWasDown;
     bool jumpReleased = !jumpDown && player.jumpWasDown;
@@ -379,7 +381,7 @@ PlayerUpdateResult UpdatePlayerMovement(
     if (jumpPressed) {
         player.jumpBufferTime = 0.15f;
         if (player.tile12BounceActive) {
-            if (player.vy < 0.0f) player.vy = 0.0f;
+            if (player.vy < 0.0f) player.externalVerticalImpulse(0.0f);
             player.tile12BounceActive = false;
         }
     }
@@ -387,6 +389,7 @@ PlayerUpdateResult UpdatePlayerMovement(
     bool bufferedJumpReady = player.jumpBufferTime > 0.0f;
     if ((player.onGround || inWater) && bufferedJumpReady) {
         player.vy = jumpDown ? -jumpSpeed : -std::min(jumpSpeed, jumpCutSpeed);
+        player.jumpAscent = player.vy < 0.0f;
         if (player.onGround) player.onGround = false;
         player.jumpHeld = false;
         player.jumpHoldTime = 0.0f;
@@ -396,10 +399,13 @@ PlayerUpdateResult UpdatePlayerMovement(
 
     player.jumpHeld = false;
 
-    if (jumpReleased && player.vy < -jumpCutSpeed) {
+    // Only input-started jumps may be shortened in the fixed mode. Keep the
+    // exact historical behavior available for players who use air cancellation.
+    const bool mayCutJump = !movement.fixJumpCancellation || player.jumpAscent;
+    if (mayCutJump && jumpReleased && player.vy < -jumpCutSpeed) {
         player.vy = -jumpCutSpeed;
     }
-    if (!inWater && !jumpDown && !player.tile12BounceActive && player.vy < 0.0f) {
+    if (mayCutJump && !inWater && !jumpDown && !player.tile12BounceActive && player.vy < 0.0f) {
         // Early release should create a noticeably shorter hop.
         gravity *= 1.35f;
     }
@@ -412,6 +418,7 @@ PlayerUpdateResult UpdatePlayerMovement(
             if (player.vy > -swimUpSpeed) {
                 player.vy -= (swimRise * dt) * 0.25f;
                 if (player.vy < -swimUpSpeed) player.vy = -swimUpSpeed;
+                if (player.vy < 0.0f) player.jumpAscent = true;
             }
         }else{
             if (!jumpDown){
@@ -503,16 +510,18 @@ PlayerUpdateResult UpdatePlayerMovement(
         // when vy ~= 0 and no actual Y movement occurs this frame.
         player.onGround = rectHasGroundBelow(map, player.x, player.y, player.w, player.h);
     }
+    if (player.onGround || player.vy >= 0.0f) player.jumpAscent = false;
     if (player.onGround && player.jumpBufferTime > 0.0f) {
         // A jump queued before touchdown wins over the automatic tile impulse.
         player.vy = jumpDown ? -jumpSpeed : -std::min(jumpSpeed, jumpCutSpeed);
+        player.jumpAscent = player.vy < 0.0f;
         player.onGround = false;
         player.jumpBufferTime = 0.0f;
         player.tile12BounceActive = false;
     } else if (player.onGround && !inWater && map.bouncyTile12 && standingOnTile12(map, player) && !jumpDown) {
         // v^2 = 2*g*h: start a 1/5-block hop, then use ordinary gravity.
         const float height = 2400.0f; // makes the player bounce higher than the tile itself, but not too high
-        player.vy = -std::sqrt(2.0f * std::max(0.0f, movement.gravityGround) * height);
+        player.externalVerticalImpulse(-std::sqrt(2.0f * std::max(0.0f, movement.gravityGround) * height));
         player.onGround = player.vy == 0.0f;
         player.tile12BounceActive = player.vy < 0.0f;
     } else if (player.onGround) {

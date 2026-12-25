@@ -45,6 +45,13 @@ This is defense in depth, not a proof against arbitrary native-code execution or
 - The parser rejects unsupported versions, duplicate/mismatched opt-in metadata, and experimental markers on ordinary/legacy payloads without exposing partially loaded data. The game itself remains 3.0.2; the 3.1.0 target is centralized in LevelLoader.h. On promotion, retain the ability to load existing 3.1.0 levels when introducing a subsequent experimental format.
 - Online level text retains the format and metadata through existing upload/download; server compatibility continues to use the compiled build ID, not the semantic target version. A compatible build is required to play an experimental level.
 
+## Object handling and optional jump-cancellation fix
+
+- Rebuild ordered object-type indices and stable layer rendering order only when the object list changes, not when objects move. Reuse platform collision and delta scratch storage; skip platform rider searches if the group is stationary. Compact all parallel object-state arrays in one stable pass after pickups/enemy removals, remapping active bumper impacts and end-sign references.
+- Isolated local CPU benchmark (10,000 objects, 500 frames, median of five runs): stable render-order rebuild plus six type scans 65.7 → 0.28 µs/tick using cached indices; removing 500 objects by repeated vector erase 10.93 → 0.056 ms with stable compaction. These measurements exclude the rest of rendering, physics and cache rebuilds on actual object-list changes; they are not FPS results.
+- Controls → **Fix Jump Cancellation** defaults off to preserve existing techniques. When enabled, jump release and short-hop gravity apply only to an input-initiated ascent, not springs, bumpers, knockback, coin-box hops or other external launches. Normal short jumps, swimming, buffered jumps and the deliberate tile-12 press-to-cancel action remain available. Track ascent origin across saves/replays and clear it on external impulses or when the ascent ends.
+- The setting is persisted per player, available on all platforms and in Lite; this is a compatibility fix, not a 3.1.0 level experiment. No level version is changed by the option.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

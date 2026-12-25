@@ -66,6 +66,7 @@ struct SlimMenuContext {
     bool* nativeTextResolutionEnabled = nullptr;
     bool* waterEffectsEnabled = nullptr;
     bool* androidPauseButtonEnabled = nullptr;
+    bool* fixJumpCancellation = nullptr;
     int* musicVolume = nullptr;
     int* sfxVolume = nullptr;
     IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;

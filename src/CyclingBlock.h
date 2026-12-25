@@ -73,7 +73,7 @@ bool step(TileMap& map, Player& player, int direction, SetTile setTile,
             if (playerBlocked(next)) {crushed=true;break;}
         }
         if (!crushed) {
-            player.y=desiredY;player.vy=0;player.onGround=carried||direction<0;
+            player.y=desiredY;player.externalVerticalImpulse(0);player.onGround=carried||direction<0;
         }
     }
     for (const auto& move : moves) setTile(move.to, TileIds::CyclingBlock);
