@@ -19,6 +19,7 @@
 #include "SavedLevels.h"
 #include "LevelLoader.h"
 #include "ModalBackdrop.h"
+#include "SlimFpsCounter.h"
 #include "MenuScriptTemplate.h"
 #include "MenuImage.h"
 #include "ButtonAnimation.h"
@@ -179,6 +180,9 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 struct SlimRuntime {
     ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop, buttonBackdrop;
     Uint64 lastTitleBackdropTicks = 0, lastButtonBackdropTicks = 0;
+    Uint64 fpsSampleTicks = 0;
+    int fpsSampleFrames = 0;
+    double menuFps = 0;
     SDL_Rect buttonBackdropPanel{};
     float buttonBackdropScale = 0;
     bool titleBackdropAttempted = false, buttonBackdropAttempted = false;
@@ -456,6 +460,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "graphics_selection") return ctx.graphics ? ctx.graphics->choiceLabel() : "Automatic";
     if (var == "show_experimental_features" && !ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) return "OFF";
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
+    if (var == "fps_counter_mode") return FpsCounter::label(ctx.fpsCounterMode ? *ctx.fpsCounterMode : FpsCounter::defaultMode);
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
     if (var == "android_final_warning") return AndroidRetirement::currentStage()==2?"true":"false";
@@ -2411,6 +2416,30 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
     else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
     renderMenu(menu, runtime, ctx, selected, prepared ? *prepared : computed);
     runtime.hasRenderedMenu = true;
+    // Scripted menus have only a render rate. Sample actual presented frames,
+    // not the simulation cap or the animation update rate.
+    const Uint64 fpsNow = SDL_GetTicks();
+    if (!runtime.fpsSampleTicks) runtime.fpsSampleTicks = fpsNow;
+    ++runtime.fpsSampleFrames;
+    if (fpsNow-runtime.fpsSampleTicks >= 250) {
+        runtime.menuFps = double(runtime.fpsSampleFrames)*1000.0/double(fpsNow-runtime.fpsSampleTicks);
+        runtime.fpsSampleFrames=0;
+        runtime.fpsSampleTicks=fpsNow;
+    }
+    if (ctx.defaultShowFpsCounter && *ctx.defaultShowFpsCounter && !runtime.difficultyPopupOpen) {
+        const int w=ctx.baseScreenW,h=ctx.baseScreenH;
+        const auto prefs=UiScale::preferences;
+        const int edge=UiScale::safePadding(w,h,20+UiScale::clampEdgePadding(prefs.edge));
+        const int width=std::max(0,(w-2*edge)/4);
+        const auto& activeLayout=prepared?*prepared:computed;
+        // A slide-up sheet reserves the space underneath the overlay.
+        const int bottom=menu.sheetPercent?std::min(h-edge,activeLayout.window.y-8):h-edge;
+        const auto card=FpsCounter::layout({w-edge-width,edge,width,std::max(0,bottom-edge)},
+            UiScale::menuScreenMultiplier(w,h)*UiScale::multiplier(prefs.percent),prefs.menu,1);
+        const ModalBackdrop* blur=runtime.buttonBackdrop.texture()?&runtime.buttonBackdrop:
+            ctx.renderTitleBackground?&runtime.titleBackdrop:ctx.pausedGameplayBackdrop;
+        FpsCounter::draw(ctx.ren,card,FpsCounter::Mode::Render,0,runtime.menuFps,false,blur);
+    }
     if (runtime.difficultyPopupOpen) {
         if (runtime.difficultyBackdrop.capture(ctx.ren,ctx.gameTarget)) runtime.difficultyBackdrop.draw(ctx.ren);
     } else runtime.difficultyBackdrop.reset();
@@ -3266,6 +3295,14 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
+    if (command == "cycle_fps_counter_mode") {
+        if (currentMenu == "settingsdisplay" && ctx.fpsCounterMode) {
+            *ctx.fpsCounterMode = FpsCounter::next(*ctx.fpsCounterMode);
+            if (ctx.saveClientSettings) ctx.saveClientSettings();
+            runtime.vars["__reload_menu"] = "1";
+        }
+        return SlimMenuExit::Continue;
+    }
     if (command == "cycle_ios_background_audio") {
         if (PLATFORMER_IOS && ctx.iosBackgroundAudio) {
             *ctx.iosBackgroundAudio = IosBackgroundAudio::next(*ctx.iosBackgroundAudio);
@@ -3275,7 +3312,8 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "toggle") {
-        (void)toggleBool(arg, ctx);
+        if (toggleBool(arg, ctx) && normalizeVarName(arg) == "show_fps_counter")
+            runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
     if (command == "bind") {

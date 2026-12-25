@@ -3,8 +3,7 @@ center
 # DF Slim Menu: debug settings
 title "Debug Settings"
 include settingssidebar
-if debugger_attached false skip 7
-button "FPS Counter: ${show_fps_counter}" toggle show_fps_counter
+if debugger_attached false skip 6
 button "Detailed Debugger: ${show_detailed_debugger}" toggle show_detailed_debugger
 button "Show Hitboxes: ${show_hitboxes}" toggle show_hitboxes
 button "Player Hitbox: ${show_player_hitbox}" toggle show_player_hitbox

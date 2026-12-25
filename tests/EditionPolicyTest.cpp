@@ -42,6 +42,8 @@ int main() {
     require(Edition::commandAllowed("future_command", "") == !Edition::lite, "Future commands need Lite opt-in");
     require(Edition::commandAllowed("copy", "version"), "About values must be copyable in both editions");
     require(Edition::commandAllowed("toggle", "fullscreen"), "Display settings must remain usable");
+    require(Edition::commandAllowed("toggle", "show_fps_counter"), "FPS counter must remain available in both editions");
+    require(Edition::commandAllowed("cycle_fps_counter_mode", ""), "FPS metric mode must remain available in both editions");
     require(Edition::commandAllowed("toggle", "android_pause_button_enabled"), "Android pause controls must remain usable");
     require(Edition::commandAllowed("toggle", "fix_jump_cancellation"), "Jump cancellation choice must remain usable in Lite");
     auto progression = LoadGameProgression();

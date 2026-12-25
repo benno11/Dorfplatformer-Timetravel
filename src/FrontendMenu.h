@@ -1,6 +1,7 @@
 #pragma once
 #include "IosBackgroundAudio.h"
 #include "GraphicsPolicy.h"
+#include "FpsCounterPolicy.h"
 
 #include <SDL3/SDL.h>
 
@@ -51,6 +52,7 @@ struct FrontendMenuContext {
     int* renderFpsCap = nullptr;
     bool* clampCamX = nullptr;
     bool* defaultShowFpsCounter = nullptr;
+    FpsCounter::Mode* fpsCounterMode = nullptr;
     bool* defaultShowDetailedDebugger = nullptr;
     bool* defaultShowHitboxes = nullptr;
     bool* defaultShowPlayerHitbox = nullptr;

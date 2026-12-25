@@ -59,6 +59,12 @@ This is defense in depth, not a proof against arbitrary native-code execution or
 - Vulkan-capable systems offer individually identified physical GPUs using device UUIDs when supported; the actual SDL Vulkan physical-device handle must match the requested adapter. Linux also offers Mesa PCI adapter preferences for compatible OpenGL drivers (including older Intel/AMD chips); respects an external DRI_PRIME override. When exact adapter selection is not exposed by the renderer, Windows and macOS offer supported GPU preferences rather than pretending to force an adapter. macOS exact Metal selection requires the SDL Metal external-device property; mobile devices normally remain automatic.
 - Linux sandbox access to standard Vulkan/GLVND runtime files and specifically identified NVIDIA device nodes enables GPU acceleration without widening user-file access or altering existing data-execution protections.
 
+## Slim FPS counter and boss teleport recovery
+
+- The FPS counter is now a shared Slim UI panel on the title screen, scripted menus and gameplay, independent of HUD A/B experiments. It follows UI scale, edge padding, menu padding and available screen space; the gameplay panel avoids the pause control and shares the existing reduced-resolution blur. If only the counter needs a gameplay blur, refresh it at 10 Hz so the diagnostic does not require full-frame blur every render.
+- Display Settings exposes the FPS counter without requiring a debugger, with update, render, or both metrics during gameplay. Menus show actual render FPS only. Existing debug/flat visibility settings remain readable and the new mode defaults to both. F6 toggles the gameplay counter for the current level.
+- World 4 damage teleports and World 7 attack relocations use the current locked camera viewport (including camera exclusions), the full boss hitbox and tile/boss-barrier collisions. Random destinations in the preferred region are followed by a bounded search of the visible area. Never commit an invalid or off-screen destination; if there is no legal point, cancel the teleport. World 4 also rechecks the stationary flash position when the viewport or geometry changes.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

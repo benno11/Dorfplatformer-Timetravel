@@ -4,7 +4,9 @@
       "fullscreen": true,
       "vsync": true,
       "ui_scale_percent": 100,
-      "graphics_device": "auto"
+      "graphics_device": "auto",
+      "show_fps_counter": false,
+      "fps_counter_mode": "both"
     },
     "ui": {
       "show_optional_sidebar": false,

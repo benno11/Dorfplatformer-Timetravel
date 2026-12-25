@@ -39,6 +39,7 @@
 #include "TitleMenuText.h"
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
+#include "SlimFpsCounter.h"
 #include "ButtonAnimation.h"
 #include "QuickLaunch.h"
 
@@ -590,6 +591,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.renderFpsCap = ctx.renderFpsCap;
         slim.clampCamX = ctx.clampCamX;
         slim.defaultShowFpsCounter = ctx.defaultShowFpsCounter;
+        slim.fpsCounterMode = ctx.fpsCounterMode;
         slim.defaultShowDetailedDebugger = ctx.defaultShowDetailedDebugger;
         slim.defaultShowHitboxes = ctx.defaultShowHitboxes;
         slim.defaultShowPlayerHitbox = ctx.defaultShowPlayerHitbox;
@@ -886,7 +888,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         SDL_SetRenderClipRect(ctx.ren,nullptr);
         SDL_SetRenderScale(ctx.ren,1,1);
         renderTitleBackground();
-        if(UnifiedMenu::enabled() && (!titleControlBlur.texture()||SDL_GetTicks()-lastTitleControlBlur>=100)) {
+        if((UnifiedMenu::enabled() || defaultShowFpsCounter) && (!titleControlBlur.texture()||SDL_GetTicks()-lastTitleControlBlur>=100)) {
             titleControlBlur.capture(ctx.ren,gameTarget,ModalBackdrop::Profile::SlimButtons);
             lastTitleControlBlur=SDL_GetTicks();
         }
@@ -1177,33 +1179,19 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         }
 #endif
         if (defaultShowFpsCounter) {
-            const std::string fpsText = std::string("FPS: ") + std::to_string(menuFps);
             const auto layout=titleLayout();
             const int gap=TitleMenuLayout::gap(layout), right=titleOutput.width-safeInset()-gap;
-            const int pad=std::max(2,int(std::lround(5.f*layout.canvas)));
+            const int top=safeInset()+gap;
             const auto logo=useNewTitleMenu?TitleMenuLayout::logoBounds(layout,titleMenu.image("logo").width,
                 titleMenu.image("logo").height,titleMenu.number("logo_y")):layout.logo;
-            const int maxH=std::max(1,int(std::lround(44.f*layout.canvas)));
-            int maxW=std::max(1,std::min((titleOutput.width-2*safeInset())/4,right-safeInset()));
-            if(logo.w>0 && safeInset()+gap+maxH>logo.y && safeInset()+gap<logo.y+logo.h)
-                maxW=std::min(maxW,std::max(1,right-logo.x-logo.w-gap));
-
-            const auto fitted=TitleMenuText::fit({0,0,std::max(1,maxW-2*pad),std::max(1,maxH-2*pad)},
-                1.5f*layout.textScale,fpsText);
-            if(fitted.units>0) {
-                SDL_Rect fpsBadge{right-fitted.size.w-2*pad,safeInset()+gap,
-                    fitted.size.w+2*pad,fitted.size.h+2*pad};
-                if(UnifiedMenu::enabled())UnifiedMenu::panel(ctx.ren,fpsBadge);
-                else {
-                    SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
-                    SDL_SetRenderDrawColor(ctx.ren,18,25,36,205);
-                    SDL_RenderFillRect(ctx.ren,&fpsBadge);
-                    SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
-                    SDL_SetRenderDrawColor(ctx.ren,176,198,230,255);
-                    SDL_RenderRect(ctx.ren,&fpsBadge);
-                }
-                TitleMenuText::draw(ctx.ren,{fpsBadge.x+pad,fpsBadge.y+pad,fitted.size.w,fitted.size.h},fpsText,fitted);
-            }
+            const int maxH=std::max(1,std::min(titleOutput.height-top-safeInset(),
+                int(std::lround(60.f*layout.textScale))));
+            int maxW=std::max(0,std::min((titleOutput.width-2*safeInset())/4,right-safeInset()));
+            if(logo.w>0 && top+maxH>logo.y && top<logo.y+logo.h)
+                maxW=std::min(maxW,std::max(0,right-logo.x-logo.w-gap));
+            const auto card=FpsCounter::layout({right-maxW,top,maxW,maxH},
+                layout.textScale,menuPadding(),1);
+            FpsCounter::draw(ctx.ren,card,FpsCounter::Mode::Render,0,menuFps,false,&titleControlBlur);
         }
 
         SDL_SetRenderScale(ctx.ren,1,1);

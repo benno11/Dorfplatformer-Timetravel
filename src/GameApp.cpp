@@ -3,6 +3,8 @@
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
 #include "SlimGameplayStyle.h"
+#include "SlimFpsCounter.h"
+#include "BossTeleport.h"
 #include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
@@ -1685,6 +1687,7 @@ int RunGameApp(int argc, char** argv) {
     bool vsyncEnabled = false;
     bool clampCamX = true;
     bool defaultShowFpsCounter = false;
+    FpsCounter::Mode fpsCounterMode = FpsCounter::defaultMode;
     bool defaultShowDetailedDebugger = false;
     bool defaultShowHitboxes = false;
     bool defaultShowPlayerHitbox = false;
@@ -1872,6 +1875,8 @@ int RunGameApp(int argc, char** argv) {
         settings["display"] = {
             {"fullscreen", savedFullscreen},
             {"graphics_device", graphics.state.saved},
+            {"show_fps_counter", defaultShowFpsCounter},
+            {"fps_counter_mode", FpsCounter::encode(fpsCounterMode)},
             {"water_effects_enabled", waterEffectsEnabled},
             {"vsync", vsyncEnabled},
             {"gameplay_fps_cap",gameplayFpsCap},{"render_fps_cap",renderFpsCap},
@@ -1938,6 +1943,7 @@ int RunGameApp(int argc, char** argv) {
         j["water_effects_enabled"] = waterEffectsEnabled;
         j["clamp_cam_x"] = clampCamX;
         j["show_fps_counter"] = defaultShowFpsCounter;
+        j["fps_counter_mode"] = FpsCounter::encode(fpsCounterMode);
         j["show_detailed_debugger"] = defaultShowDetailedDebugger;
         j["show_hitboxes"] = defaultShowHitboxes;
         j["show_player_hitbox"] = defaultShowPlayerHitbox;
@@ -2089,6 +2095,13 @@ int RunGameApp(int argc, char** argv) {
                     if (d.contains("show_debug_view") && d["show_debug_view"].is_boolean()) defaultShowDebugView = d["show_debug_view"].get<bool>();
                     if (d.contains("hide_unknown_object_types") && d["hide_unknown_object_types"].is_boolean()) defaultHideUnknownObjectTypes = d["hide_unknown_object_types"].get<bool>();
                 }
+                // The FPS counter is a normal display option. Older settings
+                // stored its visibility under debug; the display entry takes precedence.
+                if (s.contains("display") && s["display"].is_object()) {
+                    const auto& d = s["display"];
+                    if (d.contains("show_fps_counter") && d["show_fps_counter"].is_boolean()) defaultShowFpsCounter = d["show_fps_counter"].get<bool>();
+                    if (d.contains("fps_counter_mode") && d["fps_counter_mode"].is_string()) fpsCounterMode = FpsCounter::decode(d["fps_counter_mode"].get<std::string>());
+                }
                 if (s.contains("audio") && s["audio"].is_object()) {
                     const auto& a = s["audio"];
                     if (a.contains("menu_music_enabled") && a["menu_music_enabled"].is_boolean()) menuMusicEnabled = a["menu_music_enabled"].get<bool>();
@@ -2168,6 +2181,7 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("vsync") && j["vsync"].is_boolean()) vsyncEnabled = j["vsync"].get<bool>();
             if (j.contains("clamp_cam_x") && j["clamp_cam_x"].is_boolean()) clampCamX = j["clamp_cam_x"].get<bool>();
             if (j.contains("show_fps_counter") && j["show_fps_counter"].is_boolean()) defaultShowFpsCounter = j["show_fps_counter"].get<bool>();
+            if (j.contains("fps_counter_mode") && j["fps_counter_mode"].is_string()) fpsCounterMode = FpsCounter::decode(j["fps_counter_mode"].get<std::string>());
             if (j.contains("show_detailed_debugger") && j["show_detailed_debugger"].is_boolean()) defaultShowDetailedDebugger = j["show_detailed_debugger"].get<bool>();
             if (j.contains("show_hitboxes") && j["show_hitboxes"].is_boolean()) defaultShowHitboxes = j["show_hitboxes"].get<bool>();
             if (j.contains("show_player_hitbox") && j["show_player_hitbox"].is_boolean()) defaultShowPlayerHitbox = j["show_player_hitbox"].get<bool>();
@@ -2347,7 +2361,6 @@ int RunGameApp(int argc, char** argv) {
         }
     }
     if (!effectiveDebugToolsEnabled()) {
-        defaultShowFpsCounter = false;
         defaultShowDetailedDebugger = false;
         defaultShowHitboxes = false;
         defaultShowPlayerHitbox = false;
@@ -2729,6 +2742,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.gameplayFpsCap=&gameplayFpsCap;frontendCtx.renderFpsCap=&renderFpsCap;
     frontendCtx.clampCamX = &clampCamX;
     frontendCtx.defaultShowFpsCounter = &defaultShowFpsCounter;
+    frontendCtx.fpsCounterMode = &fpsCounterMode;
     frontendCtx.defaultShowDetailedDebugger = &defaultShowDetailedDebugger;
     frontendCtx.defaultShowHitboxes = &defaultShowHitboxes;
     frontendCtx.defaultShowPlayerHitbox = &defaultShowPlayerHitbox;
@@ -4463,6 +4477,7 @@ int RunGameApp(int argc, char** argv) {
         std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> unifiedPauseAtlas(nullptr,SDL_DestroyTexture);
         const auto unifiedPauseFrames=(UnifiedMenu::enabled() || slimGameplayHud)?loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"):std::unordered_map<std::string,Frame>{};
         ModalBackdrop touchControlBackdrop;
+        Uint64 lastFpsBackdropTicks = 0;
         ModalBackdrop playerFlashBackdrop;
         ModalBackdrop endpointSpinBackdrop;
         bool pauseVolumeDirty=false;
@@ -5465,7 +5480,7 @@ int RunGameApp(int argc, char** argv) {
                 if (debugToolsEnabled() && e.key.key == SDLK_p) {
                     showDemoPath = !showDemoPath;
                 }
-                if (debugToolsEnabled() && e.key.key == SDLK_F6) {
+                if (e.key.key == SDLK_F6) {
                     showFpsCounter = !showFpsCounter;
                 }
                 if (debugToolsEnabled() && e.key.key == SDLK_F10) {
@@ -7062,13 +7077,17 @@ int RunGameApp(int argc, char** argv) {
                 const float bossH = bossBaseSize;
                 const float halfW = bossW * 0.5f;
                 const float halfH = bossH * 0.5f;
-                (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
+                // A teleporting World 4 boss is repaired only by the
+                // viewport-aware search below, never the unrestricted ejector.
+                if (bossState.sourceWorld != 4 || bossState.rainbowTimer <= 0.f)
+                    (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
                 const float secretCenterX = (float)(map.w * map.tileSize) * 0.5f;
                 const float secretCenterY = (float)(map.h * map.tileSize) * 0.5f;
                 float arenaLeft = (float)map.tileSize * 2.0f;
                 float arenaTop = (float)map.tileSize * 2.0f;
                 float arenaRight = (float)(map.w * map.tileSize) - (float)map.tileSize * 2.0f;
                 float arenaBottom = (float)(map.h * map.tileSize) - (float)map.tileSize * 2.0f;
+                BossTeleport::Bounds bossViewport{arenaLeft,arenaTop,arenaRight,arenaBottom};
                 if (!isSecretBossLevel && bossState.sourceWorld == 3) {
                     const float playerCenterX = player.x + player.w * 0.5f;
                     const float playerCenterY = player.y + player.h * 0.5f;
@@ -7169,6 +7188,10 @@ int RunGameApp(int argc, char** argv) {
                     const float viewRight = lockCx + kGameplayViewW * 0.5f;
                     const float viewTop = lockCy - kGameplayViewH * 0.5f;
                     const float viewBottom = lockCy + kGameplayViewH * 0.5f;
+                    // Teleports use the same locked viewport as rendering,
+                    // not the full map or an unchecked arena coordinate.
+                    bossViewport={std::round(viewLeft),std::round(viewTop),
+                        std::round(viewLeft)+kGameplayViewW,std::round(viewTop)+kGameplayViewH};
                     const float minPlayerX = viewLeft + 4.0f;
                     const float maxPlayerX = std::max(minPlayerX, viewRight - (float)player.w - 4.0f);
                     const float minPlayerY = viewTop + 4.0f;
@@ -7193,8 +7216,54 @@ int RunGameApp(int argc, char** argv) {
                 }
                 if (arenaLeft > arenaRight) std::swap(arenaLeft, arenaRight);
                 if (arenaTop > arenaBottom) std::swap(arenaTop, arenaBottom);
+                auto visibleBossCenters = [&]() {
+                    auto view=bossViewport;
+                    // Predict the render camera without changing its state. An
+                    // exclusion object may move the locked view away from its target.
+                    if (hasBossCameraLock && !cameraExclusions.empty()) {
+                        auto predictedCamera=exclusionCamera;
+                        const auto resolved=predictedCamera.update(view.left,view.top,kGameplayViewW,kGameplayViewH,cameraExclusions,dt,
+                            gameplayWrapX?static_cast<float>(map.w*map.tileSize):0.f,
+                            verticalWrapActive?static_cast<float>(map.h*map.tileSize):0.f);
+                        if (resolved.resolved) view={resolved.x,resolved.y,resolved.x+kGameplayViewW,resolved.y+kGameplayViewH};
+                    }
+                    if (!gameplayWrapX) {
+                        view.left=std::max(0.f,view.left);
+                        view.right=std::min(static_cast<float>(map.w*map.tileSize),view.right);
+                    }
+                    if (!verticalWrapActive) {
+                        view.top=std::max(0.f,view.top);
+                        view.bottom=std::min(static_cast<float>(map.h*map.tileSize),view.bottom);
+                    }
+                    return BossTeleport::centers(view,bossW,bossH);
+                };
+                auto bossTeleportSolid = [&](float x,float y) { return bossRectHitsSolid(x,y,bossW,bossH); };
+                auto relocateBoss = [&](bool bottomEntry) {
+                    const auto allowed=visibleBossCenters();
+                    auto preferred=BossTeleport::intersect(allowed,
+                        BossTeleport::centers({arenaLeft,arenaTop,arenaRight,arenaBottom},bossW,bossH,0.f));
+                    if (!BossTeleport::valid(preferred)) preferred=allowed;
+                    if (BossTeleport::valid(preferred)) {
+                        if (bottomEntry) preferred.top=preferred.bottom;
+                        else {
+                            preferred.top+=(preferred.bottom-preferred.top)*.5f;
+                            preferred=BossTeleport::inset(preferred,20.f);
+                        }
+                    }
+                    const auto destination=BossTeleport::find(allowed,preferred,{bossState.x,bossState.y},
+                        std::max(1.f,map.tileSize*.25f),bossTeleportSolid,
+                        [] { return float(std::rand())/float(RAND_MAX); });
+                    if (!destination) return false; // No legal position: never jump into a wall or off-screen.
+                    bossState.x=destination->x;
+                    bossState.y=destination->y;
+                    return true;
+                };
                 const bool bossCanMoveAndTakeDamage = !(bossState.sourceWorld == 3 && bossState.phase != 3);
                 const bool world4RainbowActive = (bossState.sourceWorld == 4 && bossState.rainbowTimer > 0.0f);
+                // A resize or changing collision tile during the flash can
+                // invalidate a previously legal destination. Revalidate it.
+                if (world4RainbowActive && BossTeleport::blocked(visibleBossCenters(),
+                    {bossState.x,bossState.y},bossTeleportSolid)) (void)relocateBoss(false);
                 if (bossCanMoveAndTakeDamage && !world4RainbowActive) {
                     if (isSecretBossLevel) {
                         bossState.x = secretCenterX;
@@ -7212,12 +7281,11 @@ int RunGameApp(int argc, char** argv) {
                             bossState.vy = -bossState.vy;
                         }
                         if (bossState.y + halfH < arenaTop) {
-                            const float minX = arenaLeft + halfW;
-                            const float maxX = std::max(minX, arenaRight - halfW);
-                            const float rx = (float)std::rand() / (float)RAND_MAX;
-                            bossState.x = minX + (maxX - minX) * rx;
-                            bossState.y = arenaBottom + halfH + 24.0f;
-                            bossState.vy = -std::fabs(bossState.vy);
+                            // Re-enter from the lowest free on-screen position.
+                            // If no destination exists, move back toward the
+                            // view instead of teleporting through an obstacle.
+                            if (relocateBoss(true)) bossState.vy = -std::fabs(bossState.vy);
+                            else bossState.vy = std::max(1.f,std::fabs(bossState.vy));
                         }
                         (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
                     } else {
@@ -7386,38 +7454,11 @@ int RunGameApp(int argc, char** argv) {
                                 playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
                                 bossState.bossPlayerContactCooldown = 0.12f;
                                 applyBossDamage(1);
-                                if (bossState.sourceWorld == 4) {
+                                if (bossState.active && bossState.sourceWorld == 4) {
                                     bossState.rainbowTimer = 3.0f;
-                                    const float pad = 20.0f;
-                                    const float minX = std::min(arenaLeft + halfW + pad, arenaRight - halfW - pad);
-                                    const float maxX = std::max(arenaLeft + halfW + pad, arenaRight - halfW - pad);
-                                    const float arenaLowerHalf = arenaTop + (arenaBottom - arenaTop) * 0.5f;
-                                    const float minY = std::min(arenaLowerHalf + halfH + pad, arenaBottom - halfH - pad);
-                                    const float maxY = std::max(arenaLowerHalf + halfH + pad, arenaBottom - halfH - pad);
-                                    for (int attempt = 0; attempt < 32; ++attempt) {
-                                        const float rx = (float)std::rand() / (float)RAND_MAX;
-                                        const float ry = (float)std::rand() / (float)RAND_MAX;
-                                        const float tx = minX + (maxX - minX) * rx;
-                                        const float ty = minY + (maxY - minY) * ry;
-                                        if (!bossRectHitsSolid(tx, ty, bossW, bossH)) {
-                                            bossState.x = tx;
-                                            bossState.y = ty;
-                                            break;
-                                        }
-                                        if (attempt == 31) {
-                                            bossState.x = tx;
-                                            bossState.y = ty;
-                                            (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
-                                        }
-                                    }
-                                } else if (bossState.sourceWorld == 7) {
-                                    const float minX = arenaLeft + halfW;
-                                    const float maxX = std::max(minX, arenaRight - halfW);
-                                    const float rx = (float)std::rand() / (float)RAND_MAX;
-                                    bossState.x = minX + (maxX - minX) * rx;
-                                    bossState.y = arenaBottom + halfH + 24.0f;
-                                    bossState.vy = -std::fabs(bossState.vy);
-                                    (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
+                                    (void)relocateBoss(false);
+                                } else if (bossState.active && bossState.sourceWorld == 7) {
+                                    if (relocateBoss(true)) bossState.vy = -std::fabs(bossState.vy);
                                 }
                                 audio.playBumperSfx();
                             } else if (!stomp && playerInvincibleTimer <= 0.0f && player.slideTime <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
@@ -8925,8 +8966,13 @@ int RunGameApp(int argc, char** argv) {
 
         // The HUD and touch controls share one reduced-resolution blur of the
         // completed scene. Capture before any UI (including text) is painted.
-        if(slimGameplayHud) {
+        const bool sharedHudBlur = slimGameplayHud ||
+            (showFpsCounter && !paused && (hasTouchScreenDevice || showTouchPauseButton));
+        const Uint64 fpsBackdropNow = showFpsCounter ? SDL_GetTicks() : 0;
+        if (sharedHudBlur || (showFpsCounter &&
+            (!touchControlBackdrop.texture() || fpsBackdropNow-lastFpsBackdropTicks >= 100))) {
             touchControlBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::TouchControls);
+            lastFpsBackdropTicks = fpsBackdropNow;
         }
 
         // HUD: coin/timer/score
@@ -9202,30 +9248,17 @@ int RunGameApp(int argc, char** argv) {
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine3) / 2 + completeSlideInXForY(bonusStartY + bonusLineGap * 2), bonusStartY + bonusLineGap * 2, bonusScale, bonusLine3);
             }
         }
-        auto formatFpsValue = [&](double value) -> std::string {
-            std::ostringstream oss;
-            oss << std::fixed << std::setprecision(value >= 1000.0 ? 0 : 1) << value;
-            return oss.str();
-        };
         if (showFpsCounter) {
-            const std::string ufpsText = std::string("UFPS: ") + formatFpsValue(updateFpsDisplayValue);
-            const std::string rfpsText = std::string("RFPS: ") + formatFpsValue(renderFpsDisplayValue);
-            const int fpsScale = 2;
-            const int fpsX = screenW - 10 - uiEdgeOffset - std::max(MeasureTextWidth(fpsScale, ufpsText), MeasureTextWidth(fpsScale, rfpsText));
-            if(slimGameplayHud) {
-                UnifiedMenu::ScopedSkin skin(ren,{},&touchControlBackdrop);
-                const int edge=UiScale::safePadding(screenW,screenH,20+uiEdgeOffset);
-                const int width=std::max(1,std::min(slimHudLayout.stats.w,(screenW-2*edge)/3));
-                const int row=std::max(24,slimHudLayout.rowH/2);
-                const int y=showTouchPauseButton&&!paused ? std::max(edge,touchPauseButton.y+touchPauseButton.h+8):edge;
-                const SDL_Rect card{screenW-edge-width,y,width,2*row+8};
-                UnifiedMenu::panel(ren,card);
-                SlimGameplay::centered(ren,{card.x+4,card.y+4,card.w-8,row},ufpsText,2,slimHudLayout.scale);
-                SlimGameplay::centered(ren,{card.x+4,card.y+4+row,card.w-8,row},rfpsText,2,slimHudLayout.scale);
-            } else {
-                DrawGameText(ren, fpsX, 10+uiEdgeOffset, fpsScale, ufpsText);
-                DrawGameText(ren, fpsX, 10+uiEdgeOffset+MeasureTextHeight(fpsScale)+4, fpsScale, rfpsText);
-            }
+            const int edge=UiScale::safePadding(screenW,screenH,20+uiEdgeOffset);
+            const int top=showTouchPauseButton&&!paused ?
+                std::max(edge,int(std::ceil(touchPauseButton.y+touchPauseButton.h))+8):edge;
+            const int width=std::max(0,(screenW-2*edge)/3);
+            // Do not cover the center air meter or mobile controls.
+            const int bottom=std::min(screenH-edge,hudBottomLimit);
+            const auto card=FpsCounter::layout({screenW-edge-width,top,width,std::max(0,bottom-top)},
+                UiScale::menuScreenMultiplier(screenW,screenH)*UiScale::multiplier(uiScalePercent),
+                uiMenuPadding,FpsCounter::rows(fpsCounterMode,true));
+            FpsCounter::draw(ren,card,fpsCounterMode,updateFpsDisplayValue,renderFpsDisplayValue,true,&touchControlBackdrop);
         }
         if (demoState.enabled) {
             DrawGameText(ren, 12, 10, 2, "DEMO");
@@ -9380,7 +9413,7 @@ int RunGameApp(int argc, char** argv) {
         }
 
         // One lightweight snapshot of the scene before drawing any touch buttons.
-        if(!slimGameplayHud) {
+        if(!slimGameplayHud && !showFpsCounter) {
             if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
                 touchControlBackdrop.capture(ren, gameTarget, ModalBackdrop::Profile::TouchControls);
             else touchControlBackdrop.reset();
@@ -9455,7 +9488,7 @@ int RunGameApp(int argc, char** argv) {
 
             int y = 88;
             if (detailedDebugSubmenu == 0) {
-                DrawGameText(ren, 12, y, 2, std::string("UFPS/RFPS: ") + formatFpsValue(updateFpsDisplayValue) + "/" + formatFpsValue(renderFpsDisplayValue)); y += 20;
+                DrawGameText(ren, 12, y, 2, std::string("UFPS/RFPS: ") + FpsCounter::format(updateFpsDisplayValue) + "/" + FpsCounter::format(renderFpsDisplayValue)); y += 20;
                 {
                     std::ostringstream frameMs;
                     frameMs << std::fixed << std::setprecision(3) << (dtPrecise * 1000.0);
@@ -9621,8 +9654,8 @@ int RunGameApp(int argc, char** argv) {
             if (detailedDebugSubmenu == 0) {
                 long rssKB = -1, vmKB = -1;
                 readProcessMemoryKB(rssKB, vmKB);
-                DrawGameText(debugRen, 12, y, 2, std::string("UFPS: ") + formatFpsValue(updateFpsDisplayValue)); y += 20;
-                DrawGameText(debugRen, 12, y, 2, std::string("RFPS: ") + formatFpsValue(renderFpsDisplayValue)); y += 20;
+                DrawGameText(debugRen, 12, y, 2, std::string("UFPS: ") + FpsCounter::format(updateFpsDisplayValue)); y += 20;
+                DrawGameText(debugRen, 12, y, 2, std::string("RFPS: ") + FpsCounter::format(renderFpsDisplayValue)); y += 20;
                 {
                     std::ostringstream frameMs;
                     frameMs << std::fixed << std::setprecision(3) << (dtPrecise * 1000.0);

@@ -13,6 +13,10 @@ endwhen
 button "Fullscreen: ${fullscreen}" toggle fullscreen
 button "Gameplay FPS: ${gameplay_fps_cap}" inc gameplay_fps_cap
 button "Render FPS: ${render_fps_cap}" inc render_fps_cap
+button "FPS Counter: ${show_fps_counter}" toggle show_fps_counter
+when show_fps_counter
+button "Counter: ${fps_counter_mode}" cycle_fps_counter_mode
+endwhen
 text "VSync may limit rendering to the display refresh rate." wrap
 button "VSync: ${vsync_enabled}" toggle vsync_enabled
 button "Native Text Resolution: ${native_text_resolution_enabled}" toggle native_text_resolution_enabled
