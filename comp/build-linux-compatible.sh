@@ -90,7 +90,7 @@ port = port.replace('-Dsystemd-system-service=disabled',
     '-Dlibsystemd=disabled\n        -Dsystemd-system-service=disabled', 1)
 path.write_text(port)
 PYTHON
-"$VCPKG_ROOT/vcpkg" install 'sdl3[wayland,x11]' 'sdl3-image[png,jpeg]' sdl3-ttf 'sdl3-mixer[mpg123]' curl nlohmann-json \
+"$VCPKG_ROOT/vcpkg" install 'sdl3[wayland,x11]' 'sdl3-image[png,jpeg]' sdl3-ttf 'sdl3-mixer[mpg123]' curl nlohmann-json vulkan-headers \
   --triplet x64-linux --vcpkg-root "$VCPKG_ROOT" --clean-after-build \
   --overlay-ports "$overlay_ports"
 cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \

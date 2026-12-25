@@ -449,6 +449,11 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     const std::string var = normalizeVarName(name);
     if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
     if (var == "ui_scale_enabled") return UiScale::kUserScalingEnabled ? "true" : "false";
+    if (var == "graphics_picker_available") return ctx.graphics && ctx.graphics->pickerAvailable() ? "true" : "false";
+    if (var == "graphics_apply_pending") return ctx.graphics && ctx.graphics->canApply() ? "true" : "false";
+    if (var == "graphics_status") return ctx.graphics ? ctx.graphics->status() : "Unavailable";
+    if (var == "graphics_notice") return ctx.graphics ? ctx.graphics->notice : "";
+    if (var == "graphics_selection") return ctx.graphics ? ctx.graphics->choiceLabel() : "Automatic";
     if (var == "show_experimental_features" && !ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) return "OFF";
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
@@ -1584,6 +1589,11 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     v["client_version_id"] = fallbackText(ctx.versionIdString,"dev");
     v["log_path"] = ctx.getLogPath ? ctx.getLogPath() : "";
     v["logcat_status"] = ctx.getLogcatStatus ? ctx.getLogcatStatus() : "";
+    if (name == "settingsgraphics" && ctx.graphics) {
+        for (const auto& option : ctx.graphics->options) {
+            row("graphics_devices", {{"id",option.id},{"name",(option.id == ctx.graphics->pending ? std::string("Selected: ") : "") + option.label}});
+        }
+    }
     if(name=="settingsexperiments") {
         // Capture the revision before building rows. If the background fetch
         // finishes during enumeration, the next frame rebuilds this list.
@@ -2520,6 +2530,13 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if (command == "graphics_select" || command == "graphics_restart") {
+        if (currentMenu != "settingsgraphics" || !ctx.graphics) return SlimMenuExit::Continue;
+        if (command == "graphics_select" && ctx.graphics->select(arg))
+            runtime.vars["__reload_menu"] = "1";
+        if (command == "graphics_restart" && ctx.restartGame && ctx.graphics->apply()) ctx.restartGame();
+        return SlimMenuExit::Continue;
+    }
     if(command=="toggle_feature_experiments" || command=="override_feature_experiment") {
         if(currentMenu!="settingsexperiments") return SlimMenuExit::Continue;
         bool saved=false;

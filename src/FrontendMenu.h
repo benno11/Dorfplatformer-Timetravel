@@ -1,5 +1,6 @@
 #pragma once
 #include "IosBackgroundAudio.h"
+#include "GraphicsPolicy.h"
 
 #include <SDL3/SDL.h>
 
@@ -65,6 +66,7 @@ struct FrontendMenuContext {
     bool* waterEffectsEnabled = nullptr;
     bool* androidPauseButtonEnabled = nullptr;
     bool* fixJumpCancellation = nullptr;
+    GraphicsPolicy::State* graphics = nullptr;
     SDL_Scancode* keyMoveLeft = nullptr;
     SDL_Scancode* keyMoveRight = nullptr;
     SDL_Scancode* keyMoveDown = nullptr;

@@ -3,7 +3,8 @@
     "display": {
       "fullscreen": true,
       "vsync": true,
-      "ui_scale_percent": 100
+      "ui_scale_percent": 100,
+      "graphics_device": "auto"
     },
     "ui": {
       "show_optional_sidebar": false,

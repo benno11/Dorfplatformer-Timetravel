@@ -105,6 +105,7 @@
 #include "FrontendMenu.h"
 #include "ModalBackdrop.h"
 #include "GameSupport.h"
+#include "GraphicsRuntime.h"
 #include "TileRendering.h"
 #include "GeneratedTerrain.h"
 #include "ButtonAnimation.h"
@@ -266,13 +267,25 @@ int RunGameApp(int argc, char** argv) {
         }
     }
     bool saveLogcatToFile = false;
+    GraphicsRuntime graphics;
     const std::string earlySaveRoot = GetAppSaveRootPath();
     try {
         const auto path = earlySaveRoot.empty() ? std::filesystem::path(Edition::lite ? "client_settings_lite.json" : "client_settings.json") :
             std::filesystem::u8path(earlySaveRoot) / "client_settings.json";
         std::ifstream settings(path); nlohmann::json document;
+        const std::filesystem::path legacy = Edition::lite ? "client_settings_lite.json" : "client_settings.json";
+        if (!settings && path != legacy) { settings.clear(); settings.open(legacy); }
         if (settings) {
             settings >> document;
+            // GPU selection is needed before SDL initializes any graphics driver.
+            if (document.is_object()) {
+                const auto display = document.contains("settings") && document["settings"].is_object() ?
+                    document["settings"].value("display", nlohmann::json::object()) : nlohmann::json::object();
+                if (display.is_object() && display.contains("graphics_device") && display["graphics_device"].is_string())
+                    graphics.state.load(display["graphics_device"].get<std::string>());
+                if (document.contains("graphics_device") && document["graphics_device"].is_string())
+                    graphics.state.load(document["graphics_device"].get<std::string>());
+            }
             UiScale::preferences = {
                 UiScale::savedPercent(document.value("ui_scale_percent",100),document.contains("ui_layout_version")),
                 UiScale::clampEdgePadding(document.value("ui_edge_padding",0)),
@@ -283,6 +296,7 @@ int RunGameApp(int argc, char** argv) {
             }
         }
     } catch (...) {}
+    graphics.prepareBeforeVideo();
     GameLog gameLog(earlySaveRoot, enableGameLog);
     const std::string buildUuid = makeBuildUuid();
     auto reportStartupError = [](const char* title, const std::string& msg, SDL_Window* parent) {
@@ -798,30 +812,7 @@ int RunGameApp(int argc, char** argv) {
         return true;
     };
 
-#if defined(_WIN32)
-    auto createRendererWithPreferredDrivers = [](SDL_Window* targetWin) -> SDL_Renderer* {
-        const char* preferredDrivers[] = {"direct3d12", "direct3d11", "direct3d", nullptr, "software"};
-        for (const char* driver : preferredDrivers) {
-            if (driver) SDL_SetHint(SDL_HINT_RENDER_DRIVER, driver);
-            else SDL_ResetHint(SDL_HINT_RENDER_DRIVER);
-            SDL_Renderer* created = SDL_CreateRenderer(targetWin, driver);
-            if (created) {
-                SDL_Log("Renderer created with driver: %s", driver ? driver : "default");
-                return created;
-            }
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "SDL_CreateRenderer(%s) failed: %s",
-                        driver ? driver : "default", SDL_GetError());
-        }
-        return nullptr;
-    };
-    ren = createRendererWithPreferredDrivers(win);
-#else
-    ren = SDL_CreateRenderer(win, nullptr);
-    if (!ren) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "SDL_CreateRenderer(default) failed: %s", SDL_GetError());
-        ren = SDL_CreateRenderer(win, "software");
-    }
-#endif
+    ren = graphics.create(win);
     if (!ren) {
         reportStartupError("Renderer Error", std::string("SDL_CreateRenderer failed: ") + SDL_GetError(), win);
         SDL_DestroyWindow(win);
@@ -863,6 +854,7 @@ int RunGameApp(int argc, char** argv) {
         if (worldTarget) SDL_DestroyTexture(worldTarget);
         if (gameTarget) SDL_DestroyTexture(gameTarget);
         SDL_DestroyRenderer(ren);
+        graphics.release();
         SDL_DestroyWindow(win);
         ShutdownTextRenderer();
         CrashReporter::stop();
@@ -1681,6 +1673,7 @@ int RunGameApp(int argc, char** argv) {
         if (pauseTex) SDL_DestroyTexture(pauseTex);
         if (worldTarget) SDL_DestroyTexture(worldTarget);
         SDL_DestroyRenderer(ren);
+        graphics.release();
         SDL_DestroyWindow(win);
         audio.shutdown();
         ShutdownTextRenderer();
@@ -1878,6 +1871,7 @@ int RunGameApp(int argc, char** argv) {
         };
         settings["display"] = {
             {"fullscreen", savedFullscreen},
+            {"graphics_device", graphics.state.saved},
             {"water_effects_enabled", waterEffectsEnabled},
             {"vsync", vsyncEnabled},
             {"gameplay_fps_cap",gameplayFpsCap},{"render_fps_cap",renderFpsCap},
@@ -1963,6 +1957,7 @@ int RunGameApp(int argc, char** argv) {
         j["key_jump"] = (int)keybinds.jump;
         j["key_pause"] = (int)keybinds.pause;
         j["android_pause_button_enabled"] = androidPauseButtonEnabled;
+        j["graphics_device"] = graphics.state.saved;
         j["fix_jump_cancellation"] = movementCfg.fixJumpCancellation;
         j["ui_layout_version"] = 1;
         j["ui_scale_percent"] = uiScalePercent;
@@ -2750,6 +2745,7 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.waterEffectsEnabled = &waterEffectsEnabled;
     frontendCtx.androidPauseButtonEnabled = &androidPauseButtonEnabled;
     frontendCtx.fixJumpCancellation = &movementCfg.fixJumpCancellation;
+    frontendCtx.graphics = &graphics.state;
     frontendCtx.keyMoveLeft = &keybinds.moveLeft;
     frontendCtx.keyMoveRight = &keybinds.moveRight;
     frontendCtx.keyMoveDown = &keybinds.moveDown;
@@ -10006,6 +10002,7 @@ int RunGameApp(int argc, char** argv) {
     networkRuntime.shutdown();
     networkRuntime.setWindow(nullptr, nullptr);
     SDL_DestroyRenderer(ren);
+    graphics.release();
     SDL_DestroyWindow(win);
     SDL_Log("Shutting down");
     CrashReporter::stop();

@@ -605,6 +605,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.waterEffectsEnabled = ctx.waterEffectsEnabled;
         slim.androidPauseButtonEnabled = ctx.androidPauseButtonEnabled;
         slim.fixJumpCancellation = ctx.fixJumpCancellation;
+        slim.graphics = ctx.graphics;
         slim.musicVolume = ctx.musicVolume;
         slim.sfxVolume = ctx.sfxVolume;
         slim.iosBackgroundAudio = ctx.iosBackgroundAudio;

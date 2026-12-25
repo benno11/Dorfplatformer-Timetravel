@@ -10,6 +10,8 @@
 #include <fstream>
 #include <cerrno>
 #include <cstring>
+#include <algorithm>
+#include <cctype>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -192,6 +194,19 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     // System runtime data only. No home, Documents, Downloads, credentials or arbitrary /tmp access.
     for(auto p:{"/usr","/lib","/lib64","/etc/fonts","/etc/ssl","/etc/pki","/etc/ld.so.cache","/etc/hosts","/etc/resolv.conf","/etc/nsswitch.conf","/etc/localtime","/etc/os-release","/etc/alsa","/var/cache/fontconfig","/sys/devices","/sys/class/drm","/proc/self"})allow(p,read);
     for(auto p:{"/dev/null","/dev/zero","/dev/urandom","/dev/random","/dev/dri","/dev/snd","/dev/shm"})allow(p,read|write);
+    // Keep access to the precise graphics runtime configuration and GPU
+    // device nodes; do not broaden access to the user's files or all of /dev.
+    for(auto p:{"/etc/vulkan/icd.d","/etc/vulkan/implicit_layer.d","/etc/glvnd/egl_vendor.d",
+                "/etc/drirc","/etc/drirc.d","/proc/driver/nvidia/gpus","/proc/driver/nvidia/version"})allow(p,read);
+    for(auto p:{"/dev/nvidiactl","/dev/nvidia-modeset","/dev/nvidia-uvm","/dev/nvidia-uvm-tools"})allow(p,read|write);
+    std::error_code deviceError;
+    for(std::filesystem::directory_iterator it("/dev",deviceError),end;!deviceError&&it!=end;it.increment(deviceError)) {
+        const auto name=it->path().filename().string();
+        if(name.rfind("nvidia",0)!=0||name.size()==6||
+           !std::all_of(name.begin()+6,name.end(),[](unsigned char c){return std::isdigit(c);}))continue;
+        std::error_code typeError;
+        if(it->is_character_file(typeError)&&!typeError)allow(it->path(),read|write);
+    }
     const auto home=std::getenv("HOME");
     if(home) { allow(std::filesystem::path(home)/".config/pulse",read); allow(std::filesystem::path(home)/".config/pipewire",read); }
     // PulseAudio validates its runtime directory even when connecting to an

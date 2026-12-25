@@ -1,5 +1,6 @@
 #pragma once
 #include "IosBackgroundAudio.h"
+#include "GraphicsPolicy.h"
 
 #include <SDL3/SDL.h>
 
@@ -67,6 +68,7 @@ struct SlimMenuContext {
     bool* waterEffectsEnabled = nullptr;
     bool* androidPauseButtonEnabled = nullptr;
     bool* fixJumpCancellation = nullptr;
+    GraphicsPolicy::State* graphics = nullptr;
     int* musicVolume = nullptr;
     int* sfxVolume = nullptr;
     IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;

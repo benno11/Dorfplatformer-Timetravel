@@ -224,6 +224,7 @@ endfunction()
 set(PLATFORMER_GAME_SOURCES
   src/main.cpp
   src/GameApp.cpp
+  src/GraphicsRuntime.cpp
   src/NativeMods.cpp
   src/SandboxPointers.cpp
   src/GameSandbox.cpp
@@ -275,10 +276,21 @@ target_compile_definitions(platformer PRIVATE PLATFORMER_LITE_EDITION=$<BOOL:${P
 if(PLATFORMER_LITE_EDITION AND NOT ANDROID AND NOT WIN32 AND NOT IOS)
   set_target_properties(platformer PROPERTIES OUTPUT_NAME "platformer-lite")
 endif()
-if(APPLE AND IOS)
+if(APPLE)
   enable_language(OBJCXX)
-  target_sources(platformer PRIVATE src/IosBackgroundAudio.mm)
+  target_sources(platformer PRIVATE src/GraphicsPlatformApple.mm)
   set_target_properties(platformer PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+  target_link_libraries(platformer PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+else()
+  # SDL loads Vulkan dynamically. Headers enable exact physical-device selection
+  # without introducing a runtime dependency on Vulkan on older systems.
+  find_path(PLATFORMER_VULKAN_HEADERS_DIR NAMES vulkan/vulkan.h)
+  if(PLATFORMER_VULKAN_HEADERS_DIR)
+    target_include_directories(platformer PRIVATE "${PLATFORMER_VULKAN_HEADERS_DIR}")
+  endif()
+endif()
+if(APPLE AND IOS)
+  target_sources(platformer PRIVATE src/IosBackgroundAudio.mm)
   target_link_libraries(platformer PRIVATE "-framework AVFoundation")
   # Each SDK has its own build tree (comp/ios.sh). Avoid Xcode leaking a
   # literal ${EFFECTIVE_PLATFORM_NAME} into TARGET_BUNDLE_DIR and copy paths.
@@ -929,7 +941,7 @@ else()
   target_sources(platformer PRIVATE src/SandboxPointerRuntime.cpp)
 endif()
 if(WIN32)
-  target_link_libraries(platformer PRIVATE crypt32 bcrypt userenv advapi32 ws2_32)
+  target_link_libraries(platformer PRIVATE crypt32 bcrypt userenv advapi32 ws2_32 dxgi)
   target_compile_definitions(platformer PRIVATE _WIN32_WINNT=0x0A00)
 elseif(APPLE)
   target_link_libraries(platformer PRIVATE "-framework Security" "-framework CoreFoundation")

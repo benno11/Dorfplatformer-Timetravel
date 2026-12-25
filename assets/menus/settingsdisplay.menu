@@ -3,6 +3,13 @@ center
 # DF Slim Menu: display settings
 title "Display Settings"
 include settingssidebar
+text "Renderer: ${graphics_status}" wrap
+when graphics_notice
+text "${graphics_notice}" wrap
+endwhen
+when graphics_picker_available
+button "Select Graphics GPU" menu settingsgraphics
+endwhen
 button "Fullscreen: ${fullscreen}" toggle fullscreen
 button "Gameplay FPS: ${gameplay_fps_cap}" inc gameplay_fps_cap
 button "Render FPS: ${render_fps_cap}" inc render_fps_cap

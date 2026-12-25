@@ -52,6 +52,13 @@ This is defense in depth, not a proof against arbitrary native-code execution or
 - Controls → **Fix Jump Cancellation** defaults off to preserve existing techniques. When enabled, jump release and short-hop gravity apply only to an input-initiated ascent, not springs, bumpers, knockback, coin-box hops or other external launches. Normal short jumps, swimming, buffered jumps and the deliberate tile-12 press-to-cancel action remain available. Track ascent origin across saves/replays and clear it on external impulses or when the ascent ends.
 - The setting is persisted per player, available on all platforms and in Lite; this is a compatibility fix, not a 3.1.0 level experiment. No level version is changed by the option.
 
+## Hardware graphics acceleration and GPU selection
+
+- Choose an available accelerated SDL renderer for each OS (Direct3D, Metal, OpenGL/ES or Vulkan); require usable render targets, reject known software-backed adapters before trying other hardware backends, and report software rendering clearly if no accelerated renderer starts. Existing SDL renderer overrides remain supported.
+- Display Settings reports the active renderer and GPU name when exposed by the driver. **Select Graphics GPU** is shown when selectable adapters are detected or the previously saved adapter is missing. Choices are saved on Apply and Restart, not while browsing; a missing adapter or failed renderer falls back safely.
+- Vulkan-capable systems offer individually identified physical GPUs using device UUIDs when supported; the actual SDL Vulkan physical-device handle must match the requested adapter. Linux also offers Mesa PCI adapter preferences for compatible OpenGL drivers (including older Intel/AMD chips); respects an external DRI_PRIME override. When exact adapter selection is not exposed by the renderer, Windows and macOS offer supported GPU preferences rather than pretending to force an adapter. macOS exact Metal selection requires the SDL Metal external-device property; mobile devices normally remain automatic.
+- Linux sandbox access to standard Vulkan/GLVND runtime files and specifically identified NVIDIA device nodes enables GPU acceleration without widening user-file access or altering existing data-execution protections.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.
