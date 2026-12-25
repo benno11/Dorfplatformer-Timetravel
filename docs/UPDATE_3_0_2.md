@@ -71,6 +71,12 @@ This is defense in depth, not a proof against arbitrary native-code execution or
 - Apply the new surface to title tiles, scripted menus, sliders and scrollbars, quit/rating dialogs, the pause menu and editor controls. Slim gameplay touch controls that use the shared unified renderer inherit it; the original non-unified menu design is unchanged.
 - Reuse one cached scene blur per screen (two contiguous reduced-resolution passes for the unified menu/editor button backdrop); no per-button render targets, atlas loading, or GPU readbacks. Fall back to a more opaque rounded gradient if blur is unavailable.
 
+## Linux offline launcher and desktop installation
+
+- Include the matching Full and Lite game build's complete DFPKG indexes and package archives beside the launcher, with no duplicate legacy ZIPs. Both editions can be installed from the bundle offline through the existing hash-verified, staged package installer.
+- Deliver a portable x64 Python/Tk launcher runtime built against the same glibc 2.31 baseline as the game. Install per-user through `install.sh` with a standard application-menu entry and game icon; uninstall the launcher without touching games, caches in their installation directories, or save data. The game still uses native system graphics/audio/display drivers.
+- Keep stable/pre-release/nightly online update verification separate from the bundled build selection. Never silently change the selected channel or downgrade an existing game.
+
 ## Before stable promotion
 
 - Pass memory-policy and malformed-input tests, including the AddressSanitizer and UndefinedBehaviorSanitizer run in CI.

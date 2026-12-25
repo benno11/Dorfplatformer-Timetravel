@@ -187,6 +187,17 @@ jobs:
       release_tag: ${{ needs.prepare_release.outputs.release_tag }}
       release_name: ${{ needs.prepare_release.outputs.release_name }}
 
+  linux_launcher:
+    name: Offline Linux launcher
+    needs: [prepare_release, desktop]
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/launcher-linux.yml
+    with:
+      release_tag: ${{ needs.prepare_release.outputs.release_tag }}
+      release_name: ${{ needs.prepare_release.outputs.release_name }}
+
   desktop:
     name: Desktop (${{ matrix.triplet }}, ${{ matrix.edition }})
     concurrency:

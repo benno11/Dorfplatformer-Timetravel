@@ -403,7 +403,7 @@ def download_changed(package, missing, stream, base, open_request=request):
     return transferred
 
 
-def ensure_package(package, cache, lookup, base, progress, open_request):
+def ensure_package(package, cache, lookup, base, progress, open_request, local_dir=None):
     """Return a verified complete archive, reconstructing it with cached frames."""
     archive = cache / package["name"]
     if is_link(archive):
@@ -415,16 +415,31 @@ def ensure_package(package, cache, lookup, base, progress, open_request):
     try:
         with tempfile.NamedTemporaryFile(dir=cache, prefix=".incoming-package-", delete=False) as stream:
             temporary = Path(stream.name)
-            missing = []
-            for entry in package["files"]:
-                frame = cached_frame(lookup, entry)
-                if frame is None:
-                    missing.append(entry)
-                else:
-                    stream.seek(entry["offset"])
-                    stream.write(frame)
-            progress(f"{package['category']}: {len(missing)} of {len(package['files'])} file frames need downloading")
-            transferred = download_changed(package, missing, stream, base, open_request) if missing else 0
+            if local_dir is not None:
+                source = local_dir / package["name"]
+                if is_link(source) or not source.is_file() or source.stat().st_size != package["size"]:
+                    raise ValueError(f"Missing or invalid bundled package: {package['name']}")
+                progress(f"{package['category']}: copying bundled package")
+                with source.open("rb") as bundled:
+                    left = package["size"]
+                    while left:
+                        chunk = read_exact(bundled, min(left, 1024 * 1024))
+                        stream.write(chunk)
+                        left -= len(chunk)
+                    if bundled.read(1):
+                        raise ValueError("Oversized bundled package")
+                transferred = 0
+            else:
+                missing = []
+                for entry in package["files"]:
+                    frame = cached_frame(lookup, entry)
+                    if frame is None:
+                        missing.append(entry)
+                    else:
+                        stream.seek(entry["offset"])
+                        stream.write(frame)
+                progress(f"{package['category']}: {len(missing)} of {len(package['files'])} file frames need downloading")
+                transferred = download_changed(package, missing, stream, base, open_request) if missing else 0
             stream.flush()
             os.fsync(stream.fileno())
         if temporary.stat().st_size != package["size"] or file_hash(temporary) != package["sha256"]:
@@ -487,7 +502,7 @@ def is_build_id_correction(config, version, build_id):
             str(version) == "3.0.0" and str(build_id) == "500")
 
 
-def install(index, base, root, source=None, progress=print, open_request=request):
+def install(index, base, root, source=None, progress=print, open_request=request, local_dir=None):
     root = root.resolve()
     versions = root / "versions"
     if is_link(versions):
@@ -515,11 +530,11 @@ def install(index, base, root, source=None, progress=print, open_request=request
         else:
             stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=versions))
             cache = cache_directory(root, create=True)
-            lookup = cached_frames(cache)
+            lookup = cached_frames(cache) if local_dir is None else {}
             transferred = 0
             total = sum(package["size"] for package in index["packages"])
             for package in index["packages"]:
-                archive, downloaded = ensure_package(package, cache, lookup, base, progress, open_request)
+                archive, downloaded = ensure_package(package, cache, lookup, base, progress, open_request, local_dir)
                 transferred += downloaded
                 unpack_package(package, archive, stage)
             config = json.loads((stage / "assets/config.json").read_text(encoding="utf-8-sig"))
@@ -534,6 +549,28 @@ def install(index, base, root, source=None, progress=print, open_request=request
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
         lock.rmdir()
+
+
+def bundled_index(directory, edition, verify=False):
+    """Read an edition-specific index shipped with the Linux launcher."""
+    directory = Path(directory)
+    if is_link(directory) or is_link(directory / INDEX):
+        raise ValueError("Linked bundle files are not supported")
+    index = json.loads((directory / INDEX).read_text(encoding="utf-8-sig"))
+    validate(index, "linux-x64", edition, "")
+    if verify:
+        for package in index["packages"]:
+            archive = directory / package["name"]
+            if (is_link(archive) or not archive.is_file() or
+                archive.stat().st_size != package["size"] or file_hash(archive) != package["sha256"]):
+                raise ValueError(f"Missing or corrupted bundled package: {package['name']}")
+    return index
+
+
+def install_bundled(directory, root, edition, progress=print):
+    """Install from the adjacent package files without any network fallback."""
+    index = bundled_index(directory, edition, verify=True)
+    return install(index, "", root, progress=progress, local_dir=Path(directory))
 
 
 def install_url(installer, root, expected_id="", source=None, progress=print):

@@ -8,18 +8,31 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import df_packages as packages
+import desktop_install
 
-DATA = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "Benno111"
+DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+DATA = DATA_HOME / "Benno111"
+APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+BUNDLES = APP_DIR / "packages"
 PANEL = DATA / "DFLauncherPanelLinux"
 CHANNELS = ("stable", "prerelease", "nightly")
 EDITIONS = {"Full game": "full", "Lite edition": "lite"}
-BUILD_ID = (Path(__file__).with_name("launcher-build.txt").read_text().strip()
-            if Path(__file__).with_name("launcher-build.txt").is_file() else "development")
+BUILD_ID = ((APP_DIR / "launcher-build.txt").read_text().strip()
+            if (APP_DIR / "launcher-build.txt").is_file() else "development")
+
+
+def verify_bundles():
+    indexes = [packages.bundled_index(BUNDLES / edition, edition, verify=True)
+               for edition in EDITIONS.values()]
+    if len({(i["version"], str(i["version_id"])) for i in indexes}) != 1:
+        raise ValueError("Full and Lite bundles must come from the same game build.")
+    return indexes[0]
 
 
 def storage(edition):
@@ -154,6 +167,7 @@ class Launcher(tk.Tk):
         self.channel = tk.StringVar(value="stable")
         self.channel_status = tk.StringVar(value="Channel not checked.")
         self.status = tk.StringVar()
+        self.bundle_status = tk.StringVar()
         self.save_path = tk.StringVar()
         self.busy = False
         self.events = queue.Queue()
@@ -189,6 +203,9 @@ class Launcher(tk.Tk):
         ttk.Label(page, text="Package architecture").pack(anchor="w")
         ttk.Label(page, text="x64 (Linux)").pack(anchor="w", pady=(4, 8))
         self.buttons(("Check for updates", lambda: self.update("check")), ("Install / update", lambda: self.update("install")))
+        if BUNDLES.is_dir():
+            ttk.Label(page, textvariable=self.bundle_status, wraplength=650).pack(anchor="w", pady=(2, 4))
+            self.buttons(("Install bundled build (offline)", lambda: self.update("bundled")),)
         self.buttons(("Clean package cache", self.clean_packages),)
         ttk.Separator(page).pack(fill="x", pady=12)
         ttk.Label(page, text="Save directory", font=("TkDefaultFont", 15)).pack(anchor="w")
@@ -233,6 +250,12 @@ class Launcher(tk.Tk):
         saved = read(prefs(edition) / "update-channel.txt", "stable")
         self.channel.set(saved if saved in CHANNELS else "stable")
         self.channel_status.set("Channel not checked.")
+        if BUNDLES.is_dir():
+            try:
+                index = packages.bundled_index(BUNDLES / edition, edition)
+                self.bundle_status.set(f"Bundled: {index['version']} (build {index['version_id']})")
+            except Exception:
+                self.bundle_status.set("Bundled package index missing or invalid.")
         self.refresh()
 
     def refresh(self):
@@ -275,7 +298,16 @@ class Launcher(tk.Tk):
     def launch(self):
         _, root = self.selection()
         directory = root / "versions" / self.selected()
-        subprocess.Popen([str(directory / "platformer")], cwd=directory, start_new_session=True)
+        env = os.environ.copy()
+        if getattr(sys, "frozen", False):
+            # The frozen Python runtime injects its own library path. Do not
+            # let those libraries override the game's native graphics/audio stack.
+            original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+            if original is None:
+                env.pop("LD_LIBRARY_PATH", None)
+            else:
+                env["LD_LIBRARY_PATH"] = original
+        subprocess.Popen([str(directory / "platformer")], cwd=directory, env=env, start_new_session=True)
         self.status.set("Started selected build.")
 
     def remove(self, all_builds):
@@ -328,18 +360,23 @@ class Launcher(tk.Tk):
     def update(self, action):
         edition, root = self.selection()
         channel = self.channel.get()
-        if action == "install" and game_running(root):
+        if action in ("install", "bundled") and game_running(root):
             raise ValueError("Close the game before installing an update")
         self.busy = True
         for control, _ in self.controls:
             control.configure(state="disabled")
-        self.status.set("Checking published update channel…")
+        self.status.set("Verifying bundled game packages…" if action == "bundled" else "Checking published update channel…")
 
         def progress(message):
             self.events.put(("progress", message))
 
         def work():
             try:
+                if action == "bundled":
+                    directory = BUNDLES / edition
+                    final = packages.install_bundled(directory, root, edition, progress)
+                    progress(f"Installed bundled build {final.name} offline.")
+                    return
                 version, build, url = check(channel, edition)
                 self.events.put(("channel", f"{channel}: {version} (build {build})"))
                 if action == "save":
@@ -387,5 +424,32 @@ class Launcher(tk.Tk):
         self.after(100, self.poll)
 
 
+def main():
+    args = sys.argv[1:]
+    try:
+        if args == ["--verify-bundle"]:
+            index = verify_bundles()
+            print(f"Verified both editions: {index['version']} (build {index['version_id']})")
+        elif args == ["--install-launcher"]:
+            verify_bundles()
+            destination = desktop_install.install(APP_DIR, DATA_HOME)
+            print(f"Launcher installed in {destination}. Open Dorfplatformer Timetravel Launcher from your application menu.")
+        elif args == ["--uninstall-launcher"]:
+            desktop_install.uninstall(DATA_HOME)
+            print("Launcher removed. Installed game versions and saves were kept.")
+        elif args == ["--smoke-test"]:
+            app = Launcher()
+            app.update_idletasks()
+            app.destroy()
+        elif not args:
+            Launcher().mainloop()
+        else:
+            raise ValueError("Unknown launcher option.")
+        return 0
+    except Exception as error:
+        print(f"Launcher error: {error}", file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
-    Launcher().mainloop()
+    sys.exit(main())
