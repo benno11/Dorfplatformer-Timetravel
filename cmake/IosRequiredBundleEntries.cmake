@@ -60,6 +60,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/settingsextras.menu"
   "assets/menus/settingsextrasx.menu"
   "assets/menus/settingsgeneral.menu"
+  "assets/menus/settingsgraphics.menu"
   "assets/menus/settingsexperiments.menu"
   "assets/menus/settingslogging.menu"
   "assets/menus/settingsmods.menu"
