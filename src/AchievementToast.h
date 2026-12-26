@@ -1,5 +1,6 @@
 #pragma once
 #include "TextRenderer.h"
+#include "UnifiedMenuStyle.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -24,14 +25,18 @@ inline void draw(SDL_Renderer* renderer,int canvasW,int canvasH,const std::strin
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     const int width=std::min(380,canvasW-32);
     const SDL_Rect card{canvasW-width-16,canvasH-96,width,80};
-    // Soft layered shadow, a fine neutral border, and a warm white surface.
-    for(int spread=6;spread>=1;--spread)
-        roundedFill(renderer,{card.x-spread,card.y+3-spread,card.w+2*spread,card.h+2*spread},10+spread,{0,0,0,static_cast<Uint8>(spread==1?14:5)});
-    roundedFill(renderer,card,10,{211,216,222,255});
-    roundedFill(renderer,{card.x+1,card.y+1,card.w-2,card.h-2},9,{250,251,252,255});
+    const bool transparent=UnifiedMenu::enabled();
+    // Legacy notifications keep their card; unified notifications are text and glyph only.
+    if (!transparent) {
+        for(int spread=6;spread>=1;--spread)
+            roundedFill(renderer,{card.x-spread,card.y+3-spread,card.w+2*spread,card.h+2*spread},10+spread,{0,0,0,static_cast<Uint8>(spread==1?14:5)});
+        roundedFill(renderer,card,10,{211,216,222,255});
+        roundedFill(renderer,{card.x+1,card.y+1,card.w-2,card.h-2},9,{250,251,252,255});
+    }
     const SDL_Rect badge{card.x+14,card.y+23,34,34};
-    roundedFill(renderer,badge,17,{224,244,231,255});
-    SDL_SetRenderDrawColor(renderer,37,133,77,255);
+    if (!transparent) roundedFill(renderer,badge,17,{224,244,231,255});
+    const SDL_Color check=transparent?SDL_Color{133,255,170,255}:SDL_Color{37,133,77,255};
+    SDL_SetRenderDrawColor(renderer,check.r,check.g,check.b,check.a);
     for(int stroke=0;stroke<3;++stroke){
         SDL_RenderLine(renderer,badge.x+9.0f,badge.y+17.0f+stroke,badge.x+14.0f,badge.y+22.0f+stroke);
         SDL_RenderLine(renderer,badge.x+14.0f,badge.y+22.0f+stroke,badge.x+25.0f,badge.y+11.0f+stroke);
@@ -39,7 +44,7 @@ inline void draw(SDL_Renderer* renderer,int canvasW,int canvasH,const std::strin
     const int textX=card.x+62, available=card.w-76;
     std::string heading="ACHIEVEMENT UNLOCKED";
     if(MeasureTextWidth(1,heading)>available)heading="UNLOCKED";
-    DrawTextColored(renderer,textX,card.y+17,1,heading,{102,112,125,255});
+    DrawTextColored(renderer,textX,card.y+17,1,heading,transparent?UnifiedMenu::muted:SDL_Color{102,112,125,255});
     int scale=MeasureTextWidth(2,title)<=available ? 2 : 1;
     std::string label=title;
     while(!label.empty() && MeasureTextWidth(scale,label)>available){
@@ -50,7 +55,7 @@ inline void draw(SDL_Renderer* renderer,int canvasW,int canvasH,const std::strin
         std::string clipped=label+"...";
         if(MeasureTextWidth(scale,clipped)<=available){label=std::move(clipped);break;}
     }
-    DrawTextColored(renderer,textX,card.y+39,scale,label,{32,40,51,255});
+    DrawTextColored(renderer,textX,card.y+39,scale,label,transparent?UnifiedMenu::textColor:SDL_Color{32,40,51,255});
     SDL_SetRenderDrawColor(renderer,r,g,b,a);
     SDL_SetRenderDrawBlendMode(renderer,blend);
 }

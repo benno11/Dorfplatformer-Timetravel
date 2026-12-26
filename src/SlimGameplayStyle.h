@@ -35,18 +35,10 @@ inline void centered(SDL_Renderer* ren,SDL_Rect r,const std::string& value,int s
     DrawTextColored(ren,r.x+(r.w-MeasureTextWidth(size,value))/2,r.y+(r.h-MeasureTextHeight(size))/2,size,value,ink);
 }
 inline void intro(SDL_Renderer* ren,int w,int h,UiScale::Preferences prefs,double t,
-                  const std::string& title,const std::string& area,const ModalBackdrop& backdrop) {
-    if(backdrop.texture())backdrop.drawRegion(ren,{0,0,float(w),float(h)},255,true);
-    UnifiedMenu::PaintState paint(ren);
-    SDL_SetRenderDrawColor(ren,12,17,25,155);
-    SDL_FRect screen{0,0,float(w),float(h)};
-    SDL_RenderFillRect(ren,&screen);
-    UnifiedMenu::ScopedSkin skin(ren,&backdrop);
+                  const std::string& title,const std::string& area) {
     const auto layout=introLayout(w,h,prefs,t);
     // The title and area badges enter from opposite edges; the top accent
     // follows the original third stage. Same text window and outer fade.
-    UnifiedMenu::panel(ren,layout.title);
-    UnifiedMenu::panel(ren,layout.area);
     SDL_Rect accent=inner(layout.title,6);
     accent.h=std::max(1,accent.h/24);
     accent.w=int(accent.w*stage(t,.08,.60));
@@ -99,7 +91,6 @@ inline void stat(SDL_Renderer* ren,SDL_Rect r,UnifiedMenu::Icon icon,const std::
 }
 inline void stats(SDL_Renderer* ren,const HudLayout& l,int coins,const std::string& timer,
                   bool showScore,const std::string& score,bool showLives,int lives) {
-    UnifiedMenu::panel(ren,l.stats);
     SDL_Rect row=inner(l.stats,l.pad);
     row.h=l.rowH;
     stat(ren,row,UnifiedMenu::Icon::Coin,"COINS",std::to_string(coins),l.scale);
@@ -110,17 +101,15 @@ inline void stats(SDL_Renderer* ren,const HudLayout& l,int coins,const std::stri
         stat(ren,row,UnifiedMenu::Icon::Trophy,"SCORE",score,l.scale);
     }
     if(showLives) {
-        UnifiedMenu::panel(ren,l.lives);
         stat(ren,inner(l.lives,l.pad),UnifiedMenu::Icon::Heart,"LIVES",std::to_string(lives),l.scale);
     }
 }
 inline void air(SDL_Renderer* ren,const HudLayout& l,const std::string& label,float fraction,SDL_Color ink) {
-    UnifiedMenu::panel(ren,l.air);
     auto r=inner(l.air,l.pad);
     const int barH=std::max(1,r.h/4);
     centered(ren,{r.x,r.y,r.w,std::max(1,r.h-barH-3)},label,3,l.scale,ink);
     SDL_FRect track{float(r.x),float(r.y+r.h-barH),float(r.w),float(barH)};
-    UnifiedMenu::bevel(ren,track,UnifiedMenu::trackColor);
+    UnifiedMenu::rounded(ren,track,0,{0,0,0,0},UnifiedMenu::borderColor);
     track=UnifiedMenu::inset(track,std::min(2.f,track.h/4));
     track.w*=std::clamp(fraction,0.f,1.f);
     UnifiedMenu::rounded(ren,track,0,ink);

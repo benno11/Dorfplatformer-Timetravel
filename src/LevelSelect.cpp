@@ -329,7 +329,7 @@ std::string buildNamedLocalLevelPath(const std::string& name) {
 
 NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
     ModalBackdrop promptBlur;
-    if(UnifiedMenu::enabled())promptBlur.captureCurrent(ren);
+    if(UnifiedMenu::enabled())promptBlur.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     EditorCanvas canvas(ren);
     ScopedTextScale logicalText(1.f);
     const int menuPad=UiScale::preferences.menu;
@@ -539,11 +539,10 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         SDL_SetRenderScale(ren,1,1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if(UnifiedMenu::enabled())promptBlur.draw(ren);
+        if(UnifiedMenu::enabled())promptBlur.drawOriginal(ren);
         UnifiedMenu::ScopedSkin promptSkin(ren,&promptBlur);
         const auto outer=fixed.frame;
-        if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,outer);
-        else {
+        if (!UnifiedMenu::enabled()) {
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         SDL_RenderFillRect(ren, &outer);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
@@ -626,8 +625,7 @@ public:
     ~EditorSkin() { if (texture) SDL_DestroyTexture(texture); }
     void draw(SDL_Renderer* ren, const SDL_Rect& rect, bool active = false, bool panel = false) {
         if (UnifiedMenu::enabled()) {
-            if (panel) UnifiedMenu::panel(ren,rect);
-            else UnifiedMenu::button(ren,rect,active,false,255,false);
+            if (!panel) UnifiedMenu::button(ren,rect,active,false,255,false);
             return;
         }
         auto frame = frames.find(panel ? "window" : "button_genreaic");
@@ -649,7 +647,7 @@ public:
 
 bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
     ModalBackdrop configBlur;
-    if(UnifiedMenu::enabled())configBlur.captureCurrent(ren);
+    if(UnifiedMenu::enabled())configBlur.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     ScopedTextScale logicalText(1.f);
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorconfig.menu"));
 
@@ -734,7 +732,7 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
         }
         SDL_SetRenderDrawColor(ren, 20, 29, 42, 255);
         SDL_RenderClear(ren);
-        if(UnifiedMenu::enabled())configBlur.draw(ren);
+        if(UnifiedMenu::enabled())configBlur.drawOriginal(ren);
         UnifiedMenu::ScopedSkin configSkin(ren,&configBlur);
         skin.draw(ren,fixed.frame,false,true);
         DrawGameText(ren, 320 - MeasureTextWidth(3, menuScript.title) / 2, transform({0,24,1,1}).y, 3, menuScript.title);
@@ -1958,18 +1956,20 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
 
         if (paused) {
             if (pauseSceneActive) {
-                const bool blurred=editorPauseBlur.capture(ren,editorPauseScene);
+                const bool blurred=editorPauseBlur.capture(ren,editorPauseScene,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal);
                 canvas.prepare();
-                if (!blurred || !editorPauseBlur.draw(ren)) {
+                if (UnifiedMenu::enabled() || !blurred || !editorPauseBlur.draw(ren)) {
                     SDL_SetTextureBlendMode(editorPauseScene,SDL_BLENDMODE_NONE);
                     SDL_RenderTexture(ren,editorPauseScene,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
                 }
             }
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
-            SDL_Rect dim{0, 0, winW, winH};
-            SDL_RenderFillRect(ren, &dim);
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            if (!UnifiedMenu::enabled()) {
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
+                SDL_Rect dim{0, 0, winW, winH};
+                SDL_RenderFillRect(ren, &dim);
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            }
 
             UnifiedMenu::ScopedSkin editorPauseSkin(ren,&editorPauseBlur);
             skin.draw(ren,fixedPause.frame,false,true);
@@ -2095,8 +2095,8 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
     const std::string& requestedTitle, const std::string& requestedLabel, bool password, SDL_Texture* background) {
     ModalBackdrop inputBlur;
     if(UnifiedMenu::enabled()) {
-        if(background)inputBlur.capture(ren,background);
-        else inputBlur.captureCurrent(ren);
+        if(background)inputBlur.capture(ren,background,ModalBackdrop::Profile::GlassButtons,true);
+        else inputBlur.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     }
     EditorCanvas canvas(ren);
     ScopedTextScale logicalText(1.f);
@@ -2242,7 +2242,7 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_SetRenderScale(ren,1,1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if(UnifiedMenu::enabled())inputBlur.draw(ren);
+        if(UnifiedMenu::enabled())inputBlur.drawOriginal(ren);
         UnifiedMenu::ScopedSkin inputSkin(ren,&inputBlur);
         if (blurred) {
             SDL_RenderTexture(ren, blurred, static_cast<const SDL_FRect*>(nullptr), nullptr);
@@ -2291,8 +2291,8 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
 GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink, SDL_Texture* background) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorresize.menu"));
     ModalBackdrop backdrop;
-    if(background)backdrop.capture(ren,background);
-    else if(UnifiedMenu::enabled())backdrop.captureCurrent(ren);
+    if(background)backdrop.capture(ren,background,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled());
+    else if(UnifiedMenu::enabled())backdrop.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     else backdrop.capture(ren,SDL_GetRenderTarget(ren));
     EditorCanvas canvas(ren);
     EditorSkin skin(ren);
@@ -2452,10 +2452,10 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
         SDL_SetRenderScale(ren, 1, 1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if (auto* texture = backdrop.texture()) {
+        if (UnifiedMenu::enabled()) backdrop.drawOriginal(ren);
+        else if (auto* texture = backdrop.texture()) {
             const SDL_Rect dst = computePresentRect(winW, winH, backdrop.sourceWidth(), backdrop.sourceHeight());
-            if(UnifiedMenu::enabled())backdrop.draw(ren);
-            else SDL_RenderTexture(ren,texture,static_cast<const SDL_Rect*>(nullptr),&dst);
+            SDL_RenderTexture(ren,texture,static_cast<const SDL_Rect*>(nullptr),&dst);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 92);
             const SDL_Rect dim{0, 0, winW, winH};

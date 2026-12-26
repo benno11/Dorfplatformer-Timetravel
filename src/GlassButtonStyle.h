@@ -5,20 +5,17 @@
 
 namespace GlassButton {
 struct Material {
-    SDL_Color top, bottom, edge;
+    SDL_Color fill, edge;
 };
 // Dark translucent ink maintains light-text contrast even on a bright level;
 // the colored, blurred scene remains visible underneath.
 inline constexpr Material material(bool focused, bool destructive, bool disabled, bool blurred) {
-    Material m = disabled ? Material{{48,53,60,165},{29,33,39,192},{164,174,183,100}} :
-        destructive ? (focused ? Material{{113,64,74,144},{56,31,42,170},{255,220,220,248}} :
-                                Material{{91,52,60,126},{43,27,34,160},{246,178,180,185}}) :
-        focused ? Material{{81,107,130,142},{34,53,70,166},{239,249,255,255}} :
-                  Material{{52,62,74,128},{22,30,42,158},{205,222,239,160}};
-    if (!blurred) {
-        m.top.a = std::max<Uint8>(m.top.a,214);
-        m.bottom.a = std::max<Uint8>(m.bottom.a,234);
-    }
+    Material m = disabled ? Material{{39,43,50,179},{164,174,183,100}} :
+        destructive ? (focused ? Material{{85,48,58,157},{255,220,220,248}} :
+                                Material{{67,40,47,143},{246,178,180,185}}) :
+        focused ? Material{{57,80,100,154},{239,249,255,255}} :
+                  Material{{37,46,58,143},{205,222,239,160}};
+    if (!blurred) m.fill.a = std::max<Uint8>(m.fill.a,224);
     return m;
 }
 inline float radius(SDL_FRect r) {
@@ -26,7 +23,7 @@ inline float radius(SDL_FRect r) {
 }
 
 // A small fixed triangle fan. Reuse its outline for both the blur mask and
-// the gradient face, so no rectangular blur leaks beyond rounded corners.
+// the flat face, so no rectangular blur leaks beyond rounded corners.
 inline constexpr int arcPoints=7, perimeter=4*arcPoints;
 inline constexpr std::array<SDL_FPoint,arcPoints> quarter{{
     {0,-1},{.258819f,-.965926f},{.5f,-.866025f},{.707107f,-.707107f},
@@ -61,10 +58,7 @@ inline Mesh mesh(SDL_FRect r,float cornerRadius) {
     result.outline.back()=result.outline.front();
     return result;
 }
-inline SDL_FColor shade(SDL_Color top,SDL_Color bottom,float t,Uint8 alpha) {
-    t=std::clamp(t,0.f,1.f);
-    auto channel=[&](Uint8 a,Uint8 b){return (a+(b-a)*t)/255.f;};
-    return {channel(top.r,bottom.r),channel(top.g,bottom.g),channel(top.b,bottom.b),
-        channel(top.a,bottom.a)*(alpha/255.f)};
+inline SDL_FColor tint(SDL_Color fill,Uint8 alpha) {
+    return {fill.r/255.f,fill.g/255.f,fill.b/255.f,fill.a/255.f*(alpha/255.f)};
 }
 }

@@ -67,9 +67,15 @@ This is defense in depth, not a proof against arbitrary native-code execution or
 
 ## Unified menu frosted-glass buttons
 
-- Replace the old generic button atlas/nine-grid in the unified menu experiment with a shared native rounded glass control. The button composites the scene blur only inside its rounded shape, overlays a translucent dark gradient, and keeps text/icons and the focus outline crisp. Focused, destructive and disabled states retain distinct treatment; no layout or input hitboxes change.
+- Replace the old generic button atlas/nine-grid in the unified menu experiment with a shared native rounded glass control. The button composites the scene blur only inside its rounded shape, overlays a flat translucent dark tint, and keeps text/icons and the focus outline crisp. Focused, destructive and disabled states retain distinct treatment; no layout or input hitboxes change.
 - Apply the new surface to title tiles, scripted menus, sliders and scrollbars, quit/rating dialogs, the pause menu and editor controls. Slim gameplay touch controls that use the shared unified renderer inherit it; the original non-unified menu design is unchanged.
-- Reuse one cached scene blur per screen (two contiguous reduced-resolution passes for the unified menu/editor button backdrop); no per-button render targets, atlas loading, or GPU readbacks. Fall back to a more opaque rounded gradient if blur is unavailable.
+- Reuse one cached scene blur per screen (two contiguous reduced-resolution passes for the unified menu/editor button backdrop); no per-button render targets, atlas loading, or GPU readbacks. Fall back to a more opaque uniform rounded tint if blur is unavailable.
+
+## Background-free unified interface
+
+- Render the unified button material with one flat color and opacity per interaction state, without gradients. Keep the rounded scene-blur mask, crisp outlines and icons.
+- Remove menu, dialog, editor sidebar and notification panel surfaces, together with the unified full-screen overlay dimming and background blur. Reuse an unmodified scene snapshot where a dialog must redraw its parent; only controls sample the frosted texture. Retain the original menu background artwork and legacy menu treatment outside the experiment.
+- Slim gameplay HUD, intro labels and FPS counter have no panel backing; gauge and scroll tracks retain a thin outline and actual progress fill. The FPS counter no longer triggers a blur capture.
 
 ## Linux offline launcher and desktop installation
 

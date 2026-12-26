@@ -31,11 +31,16 @@ int main() {
     const auto disabled=GlassButton::material(true,false,true,true);
     const auto destructiveFace=GlassButton::material(false,true,false,true);
     const auto fallback=GlassButton::material(false,false,false,false);
-    assert(normal.top.a<200&&normal.bottom.a<200&&fallback.top.a>normal.top.a);
+    assert(normal.fill.a<200&&fallback.fill.a>normal.fill.a);
     assert(focus.edge.a>normal.edge.a&&disabled.edge.a<normal.edge.a);
-    assert(destructiveFace.top.r>destructiveFace.top.g);
-    const auto fadedFace=GlassButton::shade(normal.top,normal.bottom,.5f,0);
+    assert(destructiveFace.fill.r>destructiveFace.fill.g);
+    const auto fadedFace=GlassButton::tint(normal.fill,0);
     assert(fadedFace.a==0);
+    const auto fullTint=GlassButton::tint(normal.fill,255);
+    const auto halfTint=GlassButton::tint(normal.fill,128);
+    assert(fullTint.r==halfTint.r&&fullTint.g==halfTint.g&&fullTint.b==halfTint.b);
+    assert(halfTint.a<fullTint.a);
+    assert(focus.fill.r>normal.fill.r&&disabled.fill.a>normal.fill.a);
     for(float width:{1.f,24.f,72.f,300.f})for(float height:{1.f,20.f,60.f,300.f}) {
         const SDL_FRect bounds{13,27,width,height};
         const auto radius=GlassButton::radius(bounds);

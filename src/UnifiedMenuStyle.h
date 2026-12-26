@@ -16,15 +16,12 @@ inline bool activeSession=false;
 inline void setEnabled(bool value) { activeSession=value; }
 inline bool enabled() { return activeSession; }
 
-// Panel surfaces retain the existing Slim treatment. Buttons use the
-// shared texture-independent frosted glass material below.
-inline constexpr SDL_Color panelColor{48,55,64,200};
+// Flat frosted glass controls; containers have no surface of their own.
 inline constexpr SDL_Color borderColor{174,180,185,225};
 inline constexpr SDL_Color accent{211,226,240,240};
 inline constexpr SDL_Color textColor{248,248,248,255};
 inline constexpr SDL_Color muted{185,185,185,255};
 inline constexpr SDL_Color danger{245,142,151,255};
-inline constexpr SDL_Color trackColor{27,31,36,195};
 inline SDL_Color faded(SDL_Color c,Uint8 alpha) { c.a=Uint8(unsigned(c.a)*alpha/255);return c; }
 inline SDL_FRect rect(const SDL_Rect& r) { return {float(r.x),float(r.y),float(r.w),float(r.h)}; }
 inline SDL_FRect inset(SDL_FRect r,float n) { return {r.x+n,r.y+n,std::max(0.f,r.w-2*n),std::max(0.f,r.h-2*n)}; }
@@ -67,22 +64,7 @@ public:
     ScopedSkin(const ScopedSkin&)=delete;
     ScopedSkin& operator=(const ScopedSkin&)=delete;
 };
-inline void frost(SDL_Renderer* ren,SDL_FRect r,Uint8 alpha) {
-    if(skinState.renderer==ren && skinState.backdrop)
-        skinState.backdrop->drawRegion(ren,inset(r,std::min(2.f,std::min(r.w,r.h)*.12f)),alpha,true);
-}
-inline void bevel(SDL_Renderer* ren,SDL_FRect r,SDL_Color fill,Uint8 alpha=255) {
-    if(!ren||r.w<=0||r.h<=0)return;
-    const float b=std::min(3.f,std::min(r.w,r.h)*.15f);
-    frost(ren,r,alpha);
-    rounded(ren,r,0,faded(fill,alpha),faded(borderColor,alpha));
-    rounded(ren,inset(r,b),0,SDL_Color{0,0,0,0},faded(SDL_Color{22,22,22,230},alpha));
-}
-inline void panel(SDL_Renderer* ren,SDL_FRect r,Uint8 alpha=255) {
-    bevel(ren,r,panelColor,alpha);
-}
-inline void panel(SDL_Renderer* ren,const SDL_Rect& r,Uint8 alpha=255) {panel(ren,rect(r),alpha);}
-// One blurred texture sample, one translucent gradient, one sharp outline.
+// One blurred texture sample, one flat translucent tint, one sharp outline.
 // No atlas, per-button render targets or texture file loads.
 inline void button(SDL_Renderer* ren,SDL_FRect r,bool focused=false,bool destructive=false,Uint8 alpha=255,
                    bool disabled=false) {
@@ -96,8 +78,8 @@ inline void button(SDL_Renderer* ren,SDL_FRect r,bool focused=false,bool destruc
             GlassButton::indices.data(),int(GlassButton::indices.size()),alpha);
     }
     const auto face=GlassButton::material(focused,destructive,disabled,blurred);
-    for(auto& vertex:shape.vertices)
-        vertex.color=GlassButton::shade(face.top,face.bottom,(vertex.position.y-r.y)/r.h,alpha);
+    const auto ink=GlassButton::tint(face.fill,alpha);
+    for(auto& vertex:shape.vertices)vertex.color=ink;
     SDL_RenderGeometry(ren,nullptr,shape.vertices.data(),int(shape.vertices.size()),
         GlassButton::indices.data(),int(GlassButton::indices.size()));
     const auto edge=faded(face.edge,alpha);
@@ -320,7 +302,7 @@ inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::strin
     DrawTextColored(ren,r.x+(r.w-MeasureTextWidth(scale,value))/2,r.y+r.h-MeasureTextHeight(scale)-std::max(2,r.h/12),scale,value,faded(textColor,alpha));
 }
 inline void sliderTrack(SDL_Renderer* ren,SDL_FRect track,float fraction,Uint8 alpha=255) {
-    bevel(ren,track,trackColor,alpha);
+    rounded(ren,track,0,{0,0,0,0},faded(borderColor,alpha));
     track=inset(track,std::min(1.f,track.h*.15f));
     track.w*=std::clamp(fraction,0.f,1.f);
     if(track.w>0)rounded(ren,track,0,faded(accent,alpha));
@@ -329,7 +311,7 @@ inline void sliderThumb(SDL_Renderer* ren,SDL_FRect r,bool focused,Uint8 alpha=2
     button(ren,r,focused,false,alpha);
 }
 inline void scrollbar(SDL_Renderer* ren,const SDL_Rect& track,const SDL_Rect& thumb) {
-    bevel(ren,rect(track),trackColor);
+    rounded(ren,rect(track),0,{0,0,0,0},borderColor);
     button(ren,thumb);
 }
 

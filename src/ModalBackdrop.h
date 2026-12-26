@@ -10,6 +10,8 @@
 class ModalBackdrop {
     SDL_Texture* scratch_ = nullptr;
     SDL_Texture* blurred_ = nullptr;
+    SDL_Texture* original_ = nullptr; // Only retained by dialogs that must redraw a clean scene.
+    bool originalValid_ = false;
     int w_ = 0, h_ = 0, divisor_ = 0;
     bool valid_ = false;
     static bool target(SDL_Renderer* renderer, SDL_Texture* texture) {
@@ -63,10 +65,11 @@ public:
     void reset() {
         if(scratch_)SDL_DestroyTexture(scratch_);
         if(blurred_)SDL_DestroyTexture(blurred_);
-        scratch_=blurred_=nullptr;w_=h_=divisor_=0;valid_=false;
+        if(original_)SDL_DestroyTexture(original_);
+        scratch_=blurred_=original_=nullptr;w_=h_=divisor_=0;valid_=originalValid_=false;
     }
-    bool capture(SDL_Renderer* renderer,SDL_Texture* source,Profile profile=Profile::Modal) {
-        valid_=false;
+    bool capture(SDL_Renderer* renderer,SDL_Texture* source,Profile profile=Profile::Modal,bool retainOriginal=false) {
+        valid_=originalValid_=false;
         float w=0,h=0;
         if(!renderer||!source||!SDL_GetTextureSize(source,&w,&h)||w<1||h<1)return false;
         // Touch controls are updated each frame: use one much smaller blur
@@ -80,6 +83,10 @@ public:
             if(!scratch_||!blurred_){reset();return false;}
             SDL_SetTextureScaleMode(scratch_,SDL_SCALEMODE_LINEAR);
             SDL_SetTextureScaleMode(blurred_,SDL_SCALEMODE_LINEAR);
+        }
+        if(retainOriginal && !original_) {
+            original_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,w_,h_);
+            if(original_)SDL_SetTextureBlendMode(original_,SDL_BLENDMODE_NONE);
         }
         auto* oldTarget=SDL_GetRenderTarget(renderer);
         const bool viewportSet=SDL_RenderViewportSet(renderer),clipped=SDL_RenderClipEnabled(renderer);
@@ -102,6 +109,8 @@ public:
         // passes grow a dense Gaussian-like kernel instead.
         const int passes=profile==Profile::GlassButtons?2:profile!=Profile::Modal?1:
             std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
+        if(retainOriginal && original_)
+            originalValid_=target(renderer,original_) && SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         bool success=target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         for(int pass=0;pass<passes && success;++pass) {
@@ -118,21 +127,26 @@ public:
         SDL_SetTextureScaleMode(source,oldScale);
         SDL_SetTextureBlendMode(source,oldBlend);
         SDL_SetTextureAlphaMod(source,oldAlpha);
+        originalValid_=originalValid_&&restored;
         valid_=success&&restored;
         return valid_;
     }
     // For standalone dialogs whose caller is already presenting to the
     // window, capture once on entry; never read back each UI frame.
-    bool captureCurrent(SDL_Renderer* renderer,Profile profile=Profile::Modal) {
-        if(auto* source=SDL_GetRenderTarget(renderer))return capture(renderer,source,profile);
+    bool captureCurrent(SDL_Renderer* renderer,Profile profile=Profile::Modal,bool retainOriginal=false) {
+        if(auto* source=SDL_GetRenderTarget(renderer))return capture(renderer,source,profile,retainOriginal);
         auto* surface=SDL_RenderReadPixels(renderer,nullptr);
         if(!surface)return false;
         auto* texture=SDL_CreateTextureFromSurface(renderer,surface);
         SDL_DestroySurface(surface);
         if(!texture)return false;
-        const bool ok=capture(renderer,texture,profile);
+        const bool ok=capture(renderer,texture,profile,retainOriginal);
         SDL_DestroyTexture(texture);
         return ok;
+    }
+    bool drawOriginal(SDL_Renderer* renderer) const {
+        return originalValid_ && original_ && renderer &&
+            SDL_RenderTexture(renderer,original_,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
     }
     SDL_Texture* texture() const { return valid_ ? blurred_ : nullptr; }
     int sourceWidth() const { return w_; }

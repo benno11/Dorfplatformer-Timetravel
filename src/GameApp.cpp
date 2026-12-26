@@ -2531,20 +2531,7 @@ int RunGameApp(int argc, char** argv) {
         const Frame& bgFrame = bgIt->second;
         const Frame& leftFrame = leftIt->second;
         const Frame& topFrame = topIt->second;
-        ModalBackdrop introBackdrop;
-        if(slimLevelIntro) {
-            // Use the original intro artwork as a backdrop, not a stale frame
-            // from a previous scene, and blur it only once per transition.
-            CancelNativeTextOverlay(ren);
-            SDL_SetRenderTarget(ren,gameTarget);
-            SDL_SetRenderDrawColor(ren,0,0,0,255);
-            SDL_RenderClear(ren);
-            const int artW=std::max(1,bgFrame.rotated?bgFrame.rect.h:bgFrame.rect.w);
-            const int artH=std::max(1,bgFrame.rotated?bgFrame.rect.w:bgFrame.rect.h);
-            const int width=int(std::lround(double(artW)*kBaseScreenH/artH));
-            renderFrame(ren,introCardTex,bgFrame,SDL_Rect{std::max(0,kBaseScreenW-width),0,width,kBaseScreenH});
-            introBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::SlimButtons);
-        }
+        if(slimLevelIntro) CancelNativeTextOverlay(ren);
         const Uint64 introStartNs = SDL_GetTicksNS();
         const double introDurationSec = SlimGameplay::introSeconds;
         auto lerp = [](double a, double b, double t) {
@@ -2581,8 +2568,12 @@ int RunGameApp(int argc, char** argv) {
             SDL_RenderClear(ren);
 
             if(slimLevelIntro) {
+                const int artW=std::max(1,bgFrame.rotated?bgFrame.rect.h:bgFrame.rect.w);
+                const int artH=std::max(1,bgFrame.rotated?bgFrame.rect.w:bgFrame.rect.h);
+                const int width=int(std::lround(double(artW)*kBaseScreenH/artH));
+                renderFrame(ren,introCardTex,bgFrame,SDL_Rect{std::max(0,kBaseScreenW-width),0,width,kBaseScreenH});
                 SlimGameplay::intro(ren,kBaseScreenW,kBaseScreenH,UiScale::preferences,t,
-                    currentFancyLevelName,currentAreaIdText,introBackdrop);
+                    currentFancyLevelName,currentAreaIdText);
             } else {
                 auto frameW = [](const Frame& f) { return f.rotated ? f.rect.h : f.rect.w; };
                 auto frameH = [](const Frame& f) { return f.rotated ? f.rect.w : f.rect.h; };
@@ -4475,7 +4466,6 @@ int RunGameApp(int argc, char** argv) {
         PauseAudioSliders pauseAudioSliders(ren);
         ModalBackdrop pauseBackdrop;
         ModalBackdrop touchControlBackdrop;
-        Uint64 lastFpsBackdropTicks = 0;
         ModalBackdrop playerFlashBackdrop;
         ModalBackdrop endpointSpinBackdrop;
         bool pauseVolumeDirty=false;
@@ -5661,7 +5651,7 @@ int RunGameApp(int argc, char** argv) {
             settingsCtx.gameTarget = gameTarget;
             // Keep the last gameplay frame, not the already-dimmed pause UI.
             // A settings request may arrive before the first rendered pause frame.
-            if (!pauseBackdrop.texture()) pauseBackdrop.capture(ren, worldTarget);
+            if (!pauseBackdrop.texture()) pauseBackdrop.capture(ren,worldTarget,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled());
             settingsCtx.pausedGameplayBackdrop = &pauseBackdrop;
             settingsCtx.menuSession.reset();
             // Restoring while a live level is paused could overwrite restored slots.
@@ -5744,7 +5734,7 @@ int RunGameApp(int argc, char** argv) {
                     if (FeatureExperiments::enabled(FeatureExperiments::slimGameOver) && gameTarget &&
                         !ReadTextFile("assets/menus/gameover.menu").empty()) {
                         ModalBackdrop gameOverBackdrop;
-                        gameOverBackdrop.capture(ren, gameTarget);
+                        gameOverBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::Modal,UnifiedMenu::enabled());
                         SlimMenuContext gameOver{};
                         gameOver.win=win; gameOver.ren=ren; gameOver.gameTarget=gameTarget;
                         gameOver.baseScreenW=kBaseScreenW; gameOver.baseScreenH=kBaseScreenH;
@@ -8961,16 +8951,11 @@ int RunGameApp(int argc, char** argv) {
         SDL_RenderTexture(ren, worldTarget, nullptr, &worldDst);
         SDL_SetTextureColorMod(worldTarget, 255, 255, 255);
 
-        // The HUD and touch controls share one reduced-resolution blur of the
-        // completed scene. Capture before any UI (including text) is painted.
-        const bool sharedHudBlur = slimGameplayHud ||
-            (showFpsCounter && !paused && (hasTouchScreenDevice || showTouchPauseButton));
-        const Uint64 fpsBackdropNow = showFpsCounter ? SDL_GetTicks() : 0;
-        if (sharedHudBlur || (showFpsCounter &&
-            (!touchControlBackdrop.texture() || fpsBackdropNow-lastFpsBackdropTicks >= 100))) {
+        // Only glass touch buttons need a scene blur; text HUD/FPS never
+        // allocate or refresh one. Sample before any HUD is painted.
+        if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
             touchControlBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::TouchControls);
-            lastFpsBackdropTicks = fpsBackdropNow;
-        }
+        else touchControlBackdrop.reset();
 
         // HUD: coin/timer/score
         int hudSeconds = levelCompleteActive ? levelCompleteSnapshotSeconds : (int)levelTimerSeconds;
@@ -8990,7 +8975,6 @@ int RunGameApp(int argc, char** argv) {
         const auto slimHudLayout=SlimGameplay::hudLayout(screenW,screenH,UiScale::preferences,
             Edition::scoresEnabled?3:2,levelCompleteUiLerp,hudBottomLimit);
         if(slimGameplayHud) {
-            UnifiedMenu::ScopedSkin skin(ren,&touchControlBackdrop);
             SlimGameplay::stats(ren,slimHudLayout,levelManager.coinCount(),timerText.str(),
                 Edition::scoresEnabled,std::to_string(scoreCount),livesSystemEnabled,livesCount);
         } else {
@@ -9017,7 +9001,6 @@ int RunGameApp(int argc, char** argv) {
             const SDL_Color color = airSeconds <= 5 ? SDL_Color{255, 85, 75, 255} :
                 airSeconds <= 15 ? SDL_Color{255, 195, 75, 255} : SDL_Color{100, 220, 255, 255};
             if(slimGameplayHud) {
-                UnifiedMenu::ScopedSkin skin(ren,&touchControlBackdrop);
                 SlimGameplay::air(ren,slimHudLayout,airLabel,fraction,color);
             } else {
                 DrawTextColored(ren, (screenW - MeasureTextWidth(2, airLabel)) / 2, hudTopY, 2, airLabel, color);
@@ -9054,13 +9037,16 @@ int RunGameApp(int argc, char** argv) {
             auto scaleRectCentered = [&](const SDL_Rect& in) -> SDL_Rect {
                 return UiScale::scaleRectCentered(in, uiButtonScale);
             };
-            if (pauseBackdrop.capture(ren,gameTarget))
-                pauseBackdrop.draw(ren, pausePanelAlpha);
+            const bool transparentPause=UnifiedMenu::enabled();
+            if (pauseBackdrop.capture(ren,gameTarget,transparentPause?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,transparentPause) && !transparentPause)
+                pauseBackdrop.draw(ren,pausePanelAlpha);
             BeginNativeTextOverlay(ren, kBaseScreenW, kBaseScreenH, nativeTextPresentDst);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(ren, 10, 10, 14, pauseOverlayAlpha);
-            SDL_Rect overlay{0, 0, screenW, screenH};
-            SDL_RenderFillRect(ren, &overlay);
+            if (!transparentPause) {
+                SDL_SetRenderDrawColor(ren, 10, 10, 14, pauseOverlayAlpha);
+                SDL_Rect overlay{0, 0, screenW, screenH};
+                SDL_RenderFillRect(ren, &overlay);
+            }
 
             UnifiedMenu::ScopedSkin pauseSkin(ren,&pauseBackdrop);
             bool hasPanel = pauseTex && pauseFrames.count(pauseMenuScript.text("panel_sprite")) != 0;
@@ -9083,7 +9069,6 @@ int RunGameApp(int argc, char** argv) {
                 auto fixedPanel=UiScale::fixedWindow(screenW,screenH,panelWidth,panelHeight,pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
                 fixedPanel.y+=pauseSlideY;
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::panel(ren,fixedPanel,pausePanelAlpha);
                     DrawTextColored(ren,screenW/2-MeasureTextWidth(3,pauseMenuScript.title)/2,
                         panelDst.y+std::max(1,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
                         UnifiedMenu::faded(UnifiedMenu::textColor,pausePanelAlpha));
@@ -9141,8 +9126,7 @@ int RunGameApp(int argc, char** argv) {
                 panel.y += pauseSlideY;
                 auto outerPause=UiScale::fixedWindow(screenW,screenH,int(pauseMenuScript.number("fallback_width")),int(pauseMenuScript.number("fallback_height")),pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
                 outerPause.y+=pauseSlideY;
-                if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,outerPause,pausePanelAlpha);
-                else {
+                if (!UnifiedMenu::enabled()) {
                 SDL_SetRenderDrawColor(ren, 30, 30, 38, (Uint8)std::clamp((int)std::lround(230.0f * pauseEase), 0, 230));
                 SDL_RenderFillRect(ren, &outerPause);
                 SDL_SetRenderDrawColor(ren, 80, 90, 110, pausePanelAlpha);
@@ -9252,7 +9236,7 @@ int RunGameApp(int argc, char** argv) {
             const auto card=FpsCounter::layout({screenW-edge-width,top,width,std::max(0,bottom-top)},
                 UiScale::menuScreenMultiplier(screenW,screenH)*UiScale::multiplier(uiScalePercent),
                 uiMenuPadding,FpsCounter::rows(fpsCounterMode,true));
-            FpsCounter::draw(ren,card,fpsCounterMode,updateFpsDisplayValue,renderFpsDisplayValue,true,&touchControlBackdrop);
+            FpsCounter::draw(ren,card,fpsCounterMode,updateFpsDisplayValue,renderFpsDisplayValue,true);
         }
         if (demoState.enabled) {
             DrawGameText(ren, 12, 10, 2, "DEMO");
@@ -9404,13 +9388,6 @@ int RunGameApp(int argc, char** argv) {
                     DrawGameText(ren, textX, textY, idScale, idText);
                 }
             }
-        }
-
-        // One lightweight snapshot of the scene before drawing any touch buttons.
-        if(!slimGameplayHud && !showFpsCounter) {
-            if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
-                touchControlBackdrop.capture(ren, gameTarget, ModalBackdrop::Profile::TouchControls);
-            else touchControlBackdrop.reset();
         }
 
         if (!paused) {

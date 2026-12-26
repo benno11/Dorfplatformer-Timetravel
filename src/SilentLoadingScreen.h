@@ -29,10 +29,9 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
     SDL_SetRenderViewport(renderer, nullptr); SDL_SetRenderClipRect(renderer, nullptr); SDL_SetRenderScale(renderer, 1, 1);
     int width=0, height=0; SDL_GetCurrentRenderOutputSize(renderer, &width, &height);
     SDL_SetRenderDrawColor(renderer, 20, 26, 34, 255); SDL_RenderClear(renderer);
-    ModalBackdrop loadingBlur;
-    if(UnifiedMenu::enabled() && target && loadingBlur.capture(renderer,target,ModalBackdrop::Profile::SlimButtons))
-        loadingBlur.draw(renderer);
-    UnifiedMenu::ScopedSkin loadingSkin(renderer,&loadingBlur);
+    // Keep an existing scene intact; startup without a scene uses the clear color.
+    if(UnifiedMenu::enabled() && target)
+        SDL_RenderTexture(renderer,target,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
     const auto prefs=UiScale::preferences;
     const int edge=UiScale::safePadding(width,height,prefs.edge);
     const int pad=prefs.menu;
@@ -47,8 +46,7 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
         const auto content=UnifiedMenu::rect(fixed.content);
         const float w=content.w;
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        if(UnifiedMenu::enabled()) UnifiedMenu::panel(renderer,panel);
-        else {
+        if(!UnifiedMenu::enabled()) {
         SDL_SetRenderDrawColor(renderer, 8, 12, 19, 110);
         SDL_FRect shadow{panel.x+3*unit,panel.y+4*unit,panel.w,panel.h};
         SDL_RenderFillRect(renderer,&shadow);
