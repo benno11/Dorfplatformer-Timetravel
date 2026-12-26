@@ -76,20 +76,9 @@ PYTHON
 # Empty statements after the labels preserve behavior on the older compiler.
 cp -R "$VCPKG_ROOT/ports/pipewire" "$overlay_ports/"
 cp comp/patches/pipewire-c99-labels.patch "$overlay_ports/pipewire/"
-python3 - "$overlay_ports/pipewire/portfile.cmake" <<'PYTHON'
-import sys
-from pathlib import Path
-path = Path(sys.argv[1])
-port = path.read_text()
-marker = '    HEAD_REF master\n)'
-if marker not in port:
-    raise RuntimeError('PipeWire port layout changed; review the C99 compatibility patch')
-port = port.replace(marker, '    HEAD_REF master\n    PATCHES pipewire-c99-labels.patch\n)', 1)
-# Client audio support does not need systemd journal integration.
-port = port.replace('-Dsystemd-system-service=disabled',
-    '-Dlibsystemd=disabled\n        -Dsystemd-system-service=disabled', 1)
-path.write_text(port)
-PYTHON
+# GitLab-generated archive bytes can change independently of the release.
+# Fetch and verify the exact upstream release commit through its Git mirror.
+python3 comp/prepare-linux-pipewire.py "$overlay_ports/pipewire"
 "$VCPKG_ROOT/vcpkg" install 'sdl3[wayland,x11]' 'sdl3-image[png,jpeg]' sdl3-ttf 'sdl3-mixer[mpg123]' curl nlohmann-json vulkan-headers \
   --triplet x64-linux --vcpkg-root "$VCPKG_ROOT" --clean-after-build \
   --overlay-ports "$overlay_ports"

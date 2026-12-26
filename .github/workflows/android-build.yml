@@ -69,6 +69,7 @@ jobs:
         shell: bash
         run: |
           python3 -m unittest discover -s comp -p test_native_nx.py
+          python3 -m unittest discover -s comp -p test_linux_pipewire_port.py
           g++ -std=c++17 -O2 -Wl,-z,noexecstack,-z,separate-code -Isrc tests/DataExecutionProtectionTest.cpp -o /tmp/data_execution_protection_test
           /tmp/data_execution_protection_test
           python3 comp/check-native-nx.py /tmp/data_execution_protection_test
@@ -303,7 +304,7 @@ jobs:
             .ci/vcpkg/buildtrees
             .ci/vcpkg/packages
             .ci/vcpkg/installed
-          key: vcpkg-glibc231-v1-${{ runner.os }}-${{ matrix.triplet }}-${{ hashFiles('CMakeLists.txt', '.github/workflows/android-build.yml', 'comp/build-linux-compatible.sh', 'comp/patches/**') }}
+          key: vcpkg-glibc231-v1-${{ runner.os }}-${{ matrix.triplet }}-${{ hashFiles('CMakeLists.txt', '.github/workflows/android-build.yml', 'comp/build-linux-compatible.sh', 'comp/prepare-linux-pipewire.py', 'comp/patches/**') }}
 
       - name: Bootstrap vcpkg
         if: runner.os == 'Windows'

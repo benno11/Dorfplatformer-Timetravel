@@ -61,6 +61,10 @@ SDL audio/display/input backends remain enabled.
 PipeWire is built without optional systemd journal integration. A small C17
 compatibility patch adds empty statements after switch labels in its AVB
 module, preserving all audio backends while supporting Ubuntu 20.04’s GCC 9.
+The PipeWire 1.6.7 overlay fetches the verified upstream Git commit
+`3b2cb4fb037bf6033b87d3c87ee917b2f686d309` from the official GitHub mirror
+instead of the mutable GitLab-generated tarball. Integrity checking remains
+mandatory; upgrading the pinned dependency requires reviewing the source and patch.
 
 Linux CI pins vcpkg to `ba33ef1a2fb3c6519e819cd767bb8fd1677f1323`,
 the dependency set validated with this toolchain. Update that pin only after
