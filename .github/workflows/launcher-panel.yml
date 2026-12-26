@@ -104,38 +104,6 @@ jobs:
           overwrite_files: true
           fail_on_unmatched_files: true
           files: dist/launcher-panel/installer/*.exe
-  linux_panel:
-    needs: stamp
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test and package Linux launcher
-        shell: bash
-        run: |
-          python3 -m unittest discover -s comp -p test_df_packages.py
-          python3 -m py_compile launcher-linux/launcher.py
-          mkdir -p dist/linux-panel/DorfplatformerLauncher
-          cp launcher-linux/launcher.py comp/df_packages.py launcher-linux/README.md dist/linux-panel/DorfplatformerLauncher/
-          echo "${{ needs.stamp.outputs.build_id }}" > dist/linux-panel/DorfplatformerLauncher/launcher-build.txt
-          chmod +x dist/linux-panel/DorfplatformerLauncher/launcher.py
-          tar -czf dist/df-launcher-linux-x64.tar.gz -C dist/linux-panel DorfplatformerLauncher
-      - uses: actions/upload-artifact@v4
-        with:
-          name: df-launcher-linux-x64
-          path: dist/df-launcher-linux-x64.tar.gz
-          if-no-files-found: error
-      - name: Attach Linux launcher to game draft
-        if: inputs.release_tag != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ inputs.release_name }}
-          tag_name: ${{ inputs.release_tag }}
-          target_commitish: ${{ github.sha }}
-          draft: true
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: dist/df-launcher-linux-x64.tar.gz
-
   publish_launcher_updates:
     # Only complete main builds advance the independent launcher feed.
     if: github.ref == 'refs/heads/main'

@@ -18,7 +18,7 @@ public:
     bool setLevelPath(const std::string& path);
     const std::string& levelPath() const;
 
-    void reloadLevel(TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta, Player& player,
+    bool reloadLevel(TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta, Player& player,
                      bool preserveButtons = false);
     void resetButtonsForLevelStart(TileMap& map);
     void applyLevelConfig(const LevelMeta& meta);
@@ -51,6 +51,7 @@ public:
     void clearButtonAreasForDebug();
 
 private:
+    bool reloadLevelImpl(TileMap&, std::vector<ObjectInstance>&, LevelMeta&, Player&, bool);
     static std::vector<int> loadLevelNumberList(const std::string& path);
     static int parseLevelIndexFromPath(const std::string& levelPath);
     static int nextLevelId(int currentLevelId);

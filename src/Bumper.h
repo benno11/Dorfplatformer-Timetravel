@@ -42,11 +42,11 @@ inline bool bounce(Player& player, const TileMap& map, float targetY, float laun
     }
     const float probeY = player.y + (launchVy < 0 ? -2.0f : 2.0f);
     if (RectHitsSolid(map, player.x, probeY, player.w, player.h)) {
-        player.vy = 0;
+        player.externalVerticalImpulse(0);
         player.onGround = launchVy > 0;
         return false;
     }
-    player.vy = launchVy;
+    player.externalVerticalImpulse(launchVy);
     player.onGround = false;
     return true;
 }

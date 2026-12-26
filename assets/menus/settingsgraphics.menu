@@ -1,0 +1,17 @@
+cut 8 8
+center
+title "Graphics GPU"
+include settingssidebar
+text "Currently active: ${graphics_status}" wrap
+when graphics_notice
+text "${graphics_notice}" wrap
+endwhen
+text "GPU on restart: ${graphics_selection}" wrap
+foreach graphics_devices
+button "${row.name}" graphics_select "${row.id}"
+endfor
+when graphics_apply_pending
+button "Apply and Restart" graphics_restart
+endwhen
+snap center bottom
+button "Back" menu settingsdisplay

@@ -5,6 +5,10 @@
 #endif
 #include <cassert>
 void CancelNativeTextOverlay(SDL_Renderer*) {}
+static float textMultiplier=1.f;
+void SetTextScaleMultiplier(float value) {textMultiplier=value;}
+float GetTextScaleMultiplier() {return textMultiplier;}
+int MeasureTextHeight(int scale) {return scale*10;}
 int MeasureTextWidth(int scale, const std::string& text) { return scale * 6 * static_cast<int>(text.size()); }
 void DrawGameText(SDL_Renderer* renderer, int x, int y, int scale, const std::string& text) {
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
@@ -86,43 +90,61 @@ int main() {
         assert(visible);
     }
     SDL_DestroySurface(output);
-    // Draw a synthetic atlas cell using the same nine-grid path as the
-    // original generic button. The center stretches but the six-pixel
-    // dark border does not, and texture state must not leak to other sprites.
-    auto* atlasSurface=SDL_CreateSurface(24,24,SDL_PIXELFORMAT_RGBA8888);
-    assert(atlasSurface);
-    SDL_FillSurfaceRect(atlasSurface,nullptr,SDL_MapSurfaceRGBA(atlasSurface,24,24,24,255));
-    SDL_Rect face{6,6,12,12};
-    SDL_FillSurfaceRect(atlasSurface,&face,SDL_MapSurfaceRGBA(atlasSurface,119,119,119,255));
-    auto* atlas=SDL_CreateTextureFromSurface(renderer,atlasSurface);
-    SDL_DestroySurface(atlasSurface);
-    assert(atlas);
-    SDL_SetTextureScaleMode(atlas,SDL_SCALEMODE_NEAREST);
-    SDL_SetTextureColorMod(atlas,21,42,63);
-    SDL_SetTextureAlphaMod(atlas,123);
-    SDL_SetTextureBlendMode(atlas,SDL_BLENDMODE_NONE);
-    SDL_SetRenderDrawColor(renderer,0,0,0,255);SDL_RenderClear(renderer);
-    const UnifiedMenu::ButtonArtwork art{atlas,{0,0,24,24},UnifiedMenu::ButtonShape::Row};
-    assert(UnifiedMenu::drawButtonArtwork(renderer,SDL_FRect{10,10,180,40},art,
-        SDL_Color{255,255,255,255},255));
-    SDL_GetTextureColorMod(atlas,&r,&g,&b);
-    assert(r==21&&g==42&&b==63);
-    SDL_GetTextureAlphaMod(atlas,&a);assert(a==123);
-    SDL_BlendMode restoredBlend{};SDL_GetTextureBlendMode(atlas,&restoredBlend);
-    assert(restoredBlend==SDL_BLENDMODE_NONE);
-    output=SDL_RenderReadPixels(renderer,nullptr);assert(output);
-    Uint8 edgeR=0,centerR=0;
-    assert(SDL_ReadSurfacePixel(output,12,30,&edgeR,&g,&b,&a));
-    assert(SDL_ReadSurfacePixel(output,17,30,&centerR,&g,&b,&a));
-    assert(edgeR<50&&centerR>90); // border remains 6 px in a 180px row
-    SDL_DestroySurface(output);
-    using UnifiedMenu::ButtonShape;
-    for(const auto shape:{ButtonShape::Title,ButtonShape::Pause}) {
-        UnifiedMenu::button(renderer,SDL_Rect{20,60,48,48},true,false,255,false,{atlas,{0,0,24,24},shape});
-        // Missing textures must use the matching generic silhouette instead.
-        UnifiedMenu::button(renderer,SDL_Rect{80,60,48,48},false,false,255,false,{nullptr,{},shape});
+    // Exercise the new native glass button on a synthetic scene. It must
+    // preserve rounded corners, sample the actual blur, retain scene color,
+    // fade cleanly and avoid leaking renderer/texture state.
+    {
+        SDL_SetRenderTarget(renderer,target);
+        SDL_SetRenderScale(renderer,1,1);
+        SDL_SetRenderViewport(renderer,nullptr);SDL_SetRenderClipRect(renderer,nullptr);
+        SDL_SetRenderDrawColor(renderer,180,30,20,255);SDL_RenderClear(renderer);
+        SDL_SetRenderDrawColor(renderer,20,30,180,255);
+        const SDL_FRect right{80,0,80,90};
+        SDL_RenderFillRect(renderer,&right);
+        ModalBackdrop blur;
+        assert(blur.capture(renderer,target,ModalBackdrop::Profile::GlassButtons));
+        assert(blur.texture());
+        SDL_SetTextureBlendMode(blur.texture(),SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(renderer,7,8,9,10);
+        SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+        SDL_SetRenderScale(renderer,2,2);
+        // 2x UI scaling: scene transition is at layout x=40, not x=80.
+        {
+            UnifiedMenu::ScopedSkin skin(renderer,&blur);
+            UnifiedMenu::button(renderer,SDL_FRect{10,8,60,28});
+        }
+        SDL_GetRenderScale(renderer,&sx,&sy);assert(sx==2&&sy==2);
+        SDL_GetRenderDrawColor(renderer,&r,&g,&b,&a);assert(r==7&&g==8&&b==9&&a==10);
+        SDL_BlendMode blend{};SDL_GetRenderDrawBlendMode(renderer,&blend);assert(blend==SDL_BLENDMODE_NONE);
+        SDL_GetTextureBlendMode(blur.texture(),&blend);assert(blend==SDL_BLENDMODE_NONE);
+        SDL_SetRenderScale(renderer,1,1);
+        output=SDL_RenderReadPixels(renderer,nullptr);assert(output);
+        // Physical corner (20,16) is outside the rounded mask.
+        assert(SDL_ReadSurfacePixel(output,20,16,&r,&g,&b,&a));assert(r==180&&g==30&&b==20);
+        Uint8 leftR=0,leftB=0,rightR=0,rightB=0,mixedR=0,mixedB=0;
+        assert(SDL_ReadSurfacePixel(output,42,44,&leftR,&g,&leftB,&a));
+        assert(SDL_ReadSurfacePixel(output,118,44,&rightR,&g,&rightB,&a));
+        assert(leftR>leftB&&rightB>rightR);
+        assert(SDL_ReadSurfacePixel(output,79,44,&mixedR,&g,&mixedB,&a));
+        assert(mixedR>45&&mixedB>45); // red/blue boundary is softened by the true blur
+        SDL_DestroySurface(output);
+
+        SDL_SetRenderDrawColor(renderer,12,34,56,255);SDL_RenderClear(renderer);
+        {
+            UnifiedMenu::ScopedSkin skin(renderer,&blur);
+            UnifiedMenu::button(renderer,SDL_FRect{20,16,120,56},false,false,0);
+        }
+        output=SDL_RenderReadPixels(renderer,nullptr);assert(output);
+        assert(SDL_ReadSurfacePixel(output,80,44,&r,&g,&b,&a));assert(r==12&&g==34&&b==56);
+        SDL_DestroySurface(output);
+        // Missing blur targets still draw a readable rounded control.
+        UnifiedMenu::button(renderer,SDL_FRect{20,16,120,56},true,false);
+        output=SDL_RenderReadPixels(renderer,nullptr);assert(output);
+        assert(SDL_ReadSurfacePixel(output,20,16,&r,&g,&b,&a));assert(r==12&&g==34&&b==56);
+        assert(SDL_ReadSurfacePixel(output,80,44,&r,&g,&b,&a));assert(r!=12||g!=34||b!=56);
+        SDL_DestroySurface(output);
+        SDL_SetRenderTarget(renderer,nullptr);
     }
-    SDL_DestroyTexture(atlas);
     UnifiedMenu::setEnabled(false);
     SDL_DestroyTexture(target);SDL_DestroyRenderer(renderer);SDL_DestroySurface(surface);SDL_Quit();
 }

@@ -3,7 +3,10 @@
     "display": {
       "fullscreen": true,
       "vsync": true,
-      "ui_scale_percent": 100
+      "ui_scale_percent": 100,
+      "graphics_device": "auto",
+      "show_fps_counter": false,
+      "fps_counter_mode": "both"
     },
     "ui": {
       "show_optional_sidebar": false,
@@ -35,7 +38,8 @@
       "slide": 44,
       "jump": 26,
       "pause": 41,
-      "android_pause_button_enabled": true
+      "android_pause_button_enabled": true,
+      "fix_jump_cancellation": false
     },
     "gameplay": {
       "power_management": true,

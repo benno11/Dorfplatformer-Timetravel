@@ -26,13 +26,33 @@ struct LevelMeta {
     bool bouncyTile12 = false;
     std::vector<int> entitySpawnPos;
     std::vector<int> entitySpawnType;
+    bool useInDevelopmentFeatures = false; // Per-level opt-in, never a player A/B assignment.
 };
 
+enum class LevelLoadError { None, ReadFailed, InvalidFormat, MemoryError, InternalError, UnsupportedVersion };
+// Diagnostics belong to the calling thread, so background preview loads
+// cannot overwrite a gameplay failure. Messages use static storage.
+LevelLoadError lastLevelLoadError() noexcept;
+const char* levelLoadErrorMessage(LevelLoadError error) noexcept;
+void reportLevelLoadFailure(LevelLoadError error) noexcept;
 bool loadLevelBNNLVL(const std::string& path, TileMap& map, std::vector<ObjectInstance>& objects, LevelMeta& meta);
 std::string SerializeLevelMetaHeader(const LevelMeta& meta);
 
 std::string SerializeLevelObjects(const std::vector<ObjectInstance>& objects);
 
+// Ordinary levels retain the stable file format. Experimental levels opt into a
+// deliberately incompatible format so older games cannot silently play them.
 inline constexpr int kCurrentLevelFormatVersion = 4;
+inline constexpr int kInDevelopmentLevelFormatVersion = 5;
+inline constexpr char kInDevelopmentGameVersion[] = "3.1.0";
+inline bool LevelAllowsInDevelopmentFeatures(const LevelMeta& meta) noexcept {
+    return meta.useInDevelopmentFeatures;
+}
+inline int LevelFormatForMeta(const LevelMeta& meta) noexcept {
+    return LevelAllowsInDevelopmentFeatures(meta) ? kInDevelopmentLevelFormatVersion : kCurrentLevelFormatVersion;
+}
+inline const char* LevelRequiredGameVersion(const LevelMeta& meta) noexcept {
+    return LevelAllowsInDevelopmentFeatures(meta) ? kInDevelopmentGameVersion : "";
+}
 bool LevelNeedsUpgrade(const LevelMeta& meta);
 std::string SerializeLevelBNNLVL(const TileMap& map, const std::vector<ObjectInstance>& objects, const LevelMeta& meta);

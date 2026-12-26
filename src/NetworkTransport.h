@@ -1,6 +1,4 @@
 #pragma once
-#include "ModalBackdrop.h"
-
 #include "AsyncNetwork.h"
 #include <SDL3/SDL.h>
 #include <atomic>
@@ -43,7 +41,6 @@ public:
 private:
     NetworkRuntime& runtime;
     SDL_Texture* snapshot = nullptr;
-    ModalBackdrop snapshotBlur;
     Uint64 started = 0;
     bool captured = false;
 };

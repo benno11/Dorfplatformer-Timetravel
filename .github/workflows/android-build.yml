@@ -65,6 +65,24 @@ jobs:
           g++ -std=c++17 -Isrc -Ithird_party tests/GameProgressionTest.cpp src/GameProgression.cpp -o /tmp/game_progression_test
           /tmp/game_progression_test
 
+      - name: Verify native NX and writable/executable mapping protection
+        shell: bash
+        run: |
+          python3 -m unittest discover -s comp -p test_native_nx.py
+          g++ -std=c++17 -O2 -Wl,-z,noexecstack,-z,separate-code -Isrc tests/DataExecutionProtectionTest.cpp -o /tmp/data_execution_protection_test
+          /tmp/data_execution_protection_test
+          python3 comp/check-native-nx.py /tmp/data_execution_protection_test
+
+      - name: Test level memory safety and Linux video selection
+        shell: bash
+        run: |
+          g++ -std=c++17 -Isrc tests/LevelLoadSafetyPolicyTest.cpp -o /tmp/level_load_safety_policy_test
+          /tmp/level_load_safety_policy_test
+          g++ -std=c++17 -O2 -Isrc -Ideps/android/include tests/RenderOrderTest.cpp -o /tmp/render_order_test
+          /tmp/render_order_test
+          g++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wl,--gc-sections -DSDL_ENABLE_OLD_NAMES=1 -DLEVEL_LOADER_STANDALONE_TEST=1 -Isrc -Ithird_party -Ideps/android/include tests/LevelLoadSafetyTest.cpp src/LevelLoader.cpp src/TileMap.cpp -o /tmp/level_load_safety_test
+          /tmp/level_load_safety_test
+
       - name: Test title layout, staged updates and build ID selection
         shell: bash
         run: |
@@ -78,6 +96,8 @@ jobs:
           /tmp/feature_experiments_test
           g++ -std=c++17 -Isrc -Ideps/android/include tests/UnifiedMenuStyleTest.cpp -o /tmp/unified_menu_style_test
           /tmp/unified_menu_style_test
+          # Catch stale UI API references before any platform-specific builds start.
+          g++ -std=c++17 -DHAVE_CURL=0 -DSDL_ENABLE_OLD_NAMES=1 -Isrc -Ithird_party -Ideps/android/include -fsyntax-only src/NetworkTransport.cpp
           g++ -std=c++17 -Isrc tests/LocalServerSettingsTest.cpp -o /tmp/local_server_settings_test
           /tmp/local_server_settings_test
           cc -c third_party/monocypher/monocypher.c -o /tmp/integrated_server_crypto.o
@@ -165,6 +185,17 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/launcher-panel.yml
+    with:
+      release_tag: ${{ needs.prepare_release.outputs.release_tag }}
+      release_name: ${{ needs.prepare_release.outputs.release_name }}
+
+  linux_launcher:
+    name: Offline Linux launcher
+    needs: [prepare_release, desktop]
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/launcher-linux.yml
     with:
       release_tag: ${{ needs.prepare_release.outputs.release_tag }}
       release_name: ${{ needs.prepare_release.outputs.release_name }}
@@ -300,9 +331,9 @@ jobs:
             }
             $env:SDL3_mixer_DIR = Join-Path $localMixerPrefix "cmake"
             $env:CMAKE_PREFIX_PATH = if ($env:CMAKE_PREFIX_PATH) { "$localMixerPrefix;$env:CMAKE_PREFIX_PATH" } else { $localMixerPrefix }
-            & $vcpkgExe install sdl3 "sdl3-image[png,jpeg]" sdl3-ttf curl nlohmann-json --triplet "${{ matrix.triplet }}" --vcpkg-root $vcpkgRoot
+            & $vcpkgExe install sdl3 "sdl3-image[png,jpeg]" sdl3-ttf curl nlohmann-json vulkan-headers --triplet "${{ matrix.triplet }}" --vcpkg-root $vcpkgRoot
           } else {
-            & $vcpkgExe install sdl3 "sdl3-image[png,jpeg]" sdl3-ttf "sdl3-mixer[mpg123]" curl nlohmann-json --triplet "${{ matrix.triplet }}" --vcpkg-root $vcpkgRoot
+            & $vcpkgExe install sdl3 "sdl3-image[png,jpeg]" sdl3-ttf "sdl3-mixer[mpg123]" curl nlohmann-json vulkan-headers --triplet "${{ matrix.triplet }}" --vcpkg-root $vcpkgRoot
           }
 
       - name: Configure
@@ -385,6 +416,23 @@ jobs:
             Write-Host "[INFO] Skipping binary layout rewrite on Windows: llvm-bolt targets ELF binaries, not PE/COFF executables."
           }
 
+      - name: Verify Windows native DEP and PE images
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build-ci -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { throw "NX test configuration failed" }
+          cmake --build build-ci --target data_execution_protection_test
+          if ($LASTEXITCODE -ne 0) { throw "NX test compilation failed" }
+          & "./build-ci/data_execution_protection_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Native DEP verification failed" }
+          $app = "dist/windows-installer/app"
+          $root = "dist/windows-installer/root"
+          $images = @("$app/platformer.exe", "$app/platformer.dll", "$app/sheet_config.exe", "$app/df-tray.exe", "$root/df-launcher.exe")
+          if (Test-Path "$app/df-updater.exe") { $images += "$app/df-updater.exe" }
+          python3 comp/check-native-nx.py @images
+          if ($LASTEXITCODE -ne 0) { throw "Windows NX binary audit failed" }
+
       - name: Verify Linux runtime compatibility
         if: runner.os == 'Linux'
         shell: bash
@@ -392,8 +440,10 @@ jobs:
           binary=platformer
           if [ "$PLATFORMER_LITE_EDITION" = ON ]; then binary=platformer-lite; fi
           python3 comp/check-linux-libc.py --maximum 2.31 "build-ci/$binary"
+          python3 comp/check-native-nx.py "build-ci/$binary"
           if [ -f build-ci/sheet_config ]; then
             python3 comp/check-linux-libc.py --maximum 2.31 build-ci/sheet_config
+            python3 comp/check-native-nx.py build-ci/sheet_config
           fi
 
       - name: Package desktop release
@@ -671,6 +721,7 @@ jobs:
             echo "No APKs were produced for ${EDITION}." >&2
             exit 1
           fi
+          python3 comp/check-native-nx.py --android-splits "${apks[@]}"
           mkdir -p release
           for apk in "${apks[@]}"; do
             asset_name="$(basename "$apk")"

@@ -1,5 +1,7 @@
 #pragma once
 #include "IosBackgroundAudio.h"
+#include "GraphicsPolicy.h"
+#include "FpsCounterPolicy.h"
 
 #include <SDL3/SDL.h>
 
@@ -52,6 +54,7 @@ struct SlimMenuContext {
     int* renderFpsCap = nullptr;
     bool* clampCamX = nullptr;
     bool* defaultShowFpsCounter = nullptr;
+    FpsCounter::Mode* fpsCounterMode = nullptr;
     bool* defaultShowDetailedDebugger = nullptr;
     bool* defaultShowHitboxes = nullptr;
     bool* defaultShowPlayerHitbox = nullptr;
@@ -66,6 +69,8 @@ struct SlimMenuContext {
     bool* nativeTextResolutionEnabled = nullptr;
     bool* waterEffectsEnabled = nullptr;
     bool* androidPauseButtonEnabled = nullptr;
+    bool* fixJumpCancellation = nullptr;
+    GraphicsPolicy::State* graphics = nullptr;
     int* musicVolume = nullptr;
     int* sfxVolume = nullptr;
     IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;

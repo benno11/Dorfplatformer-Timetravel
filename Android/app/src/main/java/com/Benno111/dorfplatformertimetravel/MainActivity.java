@@ -197,17 +197,24 @@ public class MainActivity extends SDLActivity {
                 Log.i(TAG, "NET: Java GET fail code=" + code + " url=" + url);
                 return "";
             }
-            BufferedInputStream in = new BufferedInputStream(conn.getInputStream());
+            // Bound GET bodies before ByteArrayOutputStream grows; JNI
+            // recognizes this marker as a recoverable level memory error.
+            final int maxBytes = 32 * 1024 * 1024;
+            if (conn.getContentLength() > maxBytes) return "DF_HTTP_MEMORY_LIMIT_EXCEEDED";
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                out.write(buf, 0, n);
+            try (BufferedInputStream in = new BufferedInputStream(conn.getInputStream())) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (n > maxBytes - out.size()) return "DF_HTTP_MEMORY_LIMIT_EXCEEDED";
+                    out.write(buf, 0, n);
+                }
             }
-            in.close();
             byte[] bytes = out.toByteArray();
             Log.i(TAG, "NET: Java GET ok code=" + code + " bytes=" + bytes.length + " url=" + url);
             return new String(bytes, StandardCharsets.UTF_8);
+        } catch (OutOfMemoryError error) {
+            return "DF_HTTP_MEMORY_LIMIT_EXCEEDED";
         } catch (Throwable t) {
             Log.i(TAG, "NET: Java GET exception url=" + url, t);
             return "";

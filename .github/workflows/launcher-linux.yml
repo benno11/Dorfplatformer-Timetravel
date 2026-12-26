@@ -1,0 +1,71 @@
+name: Build offline Linux launcher
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        default: ''
+      release_name:
+        type: string
+        default: ''
+      game_run_id:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      game_run_id:
+        description: 'Successful Build Game run ID containing Full and Lite x64 Linux incremental packages'
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  linux_panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test offline package and desktop installation contracts
+        run: |
+          python3 -m unittest discover -s comp -p test_df_packages.py
+          PYTHONPATH=comp:launcher-linux python3 -m unittest discover -s launcher-linux -p 'test_*.py'
+          python3 -m py_compile launcher-linux/launcher.py launcher-linux/desktop_install.py
+          bash -n comp/build-linux-launcher.sh
+          sh -n launcher-linux/install.sh launcher-linux/uninstall.sh
+      - name: Download matching Full game packages
+        uses: actions/download-artifact@v4
+        with:
+          name: platformer-packages-x64-linux-full
+          path: dist/linux-packages/full
+          run-id: ${{ inputs.game_run_id || github.run_id }}
+          github-token: ${{ inputs.game_run_id != '' && github.token || '' }}
+      - name: Download matching Lite game packages
+        uses: actions/download-artifact@v4
+        with:
+          name: platformer-packages-x64-linux-lite
+          path: dist/linux-packages/lite
+          run-id: ${{ inputs.game_run_id || github.run_id }}
+          github-token: ${{ inputs.game_run_id != '' && github.token || '' }}
+      - name: Build and verify self-contained offline launcher
+        shell: bash
+        run: |
+          docker run --rm -e LAUNCHER_BUILD_ID="$(date -u +%Y%m%d%H%M)" \
+            -v "$GITHUB_WORKSPACE:/src" -w /src ubuntu:20.04 bash comp/build-linux-launcher.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: df-launcher-linux-x64
+          path: dist/df-launcher-linux-x64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+      - name: Attach offline Linux launcher to game draft
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ inputs.release_name }}
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: dist/df-launcher-linux-x64.tar.gz

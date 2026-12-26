@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include "TextRenderer.h"
 #include "ModalBackdrop.h"
+#include "GlassButtonStyle.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,17 +16,12 @@ inline bool activeSession=false;
 inline void setEnabled(bool value) { activeSession=value; }
 inline bool enabled() { return activeSession; }
 
-// A single beveled, slightly translucent Slim-style material. All shapes use
-// the same button nine-grid and ink; layout determines only the bounds.
-inline constexpr SDL_Color panelColor{48,55,64,200};
-inline constexpr SDL_Color buttonColor{119,119,119,210};
-inline constexpr SDL_Color focusColor{151,151,151,225};
+// Flat frosted glass controls; containers have no surface of their own.
 inline constexpr SDL_Color borderColor{174,180,185,225};
 inline constexpr SDL_Color accent{211,226,240,240};
 inline constexpr SDL_Color textColor{248,248,248,255};
 inline constexpr SDL_Color muted{185,185,185,255};
 inline constexpr SDL_Color danger{245,142,151,255};
-inline constexpr SDL_Color trackColor{27,31,36,195};
 inline SDL_Color faded(SDL_Color c,Uint8 alpha) { c.a=Uint8(unsigned(c.a)*alpha/255);return c; }
 inline SDL_FRect rect(const SDL_Rect& r) { return {float(r.x),float(r.y),float(r.w),float(r.h)}; }
 inline SDL_FRect inset(SDL_FRect r,float n) { return {r.x+n,r.y+n,std::max(0.f,r.w-2*n),std::max(0.f,r.h-2*n)}; }
@@ -43,106 +39,56 @@ struct PaintState {
 inline void rounded(SDL_Renderer* ren,SDL_FRect r,float radius,SDL_Color fill,SDL_Color edge={0,0,0,0}) {
     if(!ren || r.w<=0 || r.h<=0) return;
     PaintState paint(ren);
-    radius=std::clamp(radius,0.f,std::min(r.w,r.h)*.5f);
-    constexpr int steps=5, count=4*(steps+1);
-    std::array<SDL_FPoint,count+1> points{};
-    std::array<SDL_Vertex,count+1> verts{};
-    std::array<int,count*3> indices{};
-    const SDL_FPoint centers[]={{r.x+r.w-radius,r.y+radius},{r.x+r.w-radius,r.y+r.h-radius},
-        {r.x+radius,r.y+r.h-radius},{r.x+radius,r.y+radius}};
-    verts[0].position={r.x+r.w*.5f,r.y+r.h*.5f}; verts[0].color=color(fill);
-    for(int i=0;i<count;++i) {
-        const int corner=i/(steps+1),segment=i%(steps+1);
-        const float angle=(corner-1+float(segment)/steps)*1.57079632679f;
-        points[i]={centers[corner].x+std::cos(angle)*radius,centers[corner].y+std::sin(angle)*radius};
-        verts[i+1].position=points[i];verts[i+1].color=color(fill);
-        indices[3*i]=0;indices[3*i+1]=i+1;indices[3*i+2]=(i+1)%count+1;
+    auto shape=GlassButton::mesh(r,radius);
+    if(fill.a) {
+        for(auto& vertex:shape.vertices)vertex.color=color(fill);
+        SDL_RenderGeometry(ren,nullptr,shape.vertices.data(),int(shape.vertices.size()),
+            GlassButton::indices.data(),int(GlassButton::indices.size()));
     }
-    points.back()=points.front();
-    SDL_RenderGeometry(ren,nullptr,verts.data(),int(verts.size()),indices.data(),int(indices.size()));
-    if(edge.a) { SDL_SetRenderDrawColor(ren,edge.r,edge.g,edge.b,edge.a);SDL_RenderLines(ren,points.data(),int(points.size())); }
-}
-// Borrowed atlas view. Every unified button uses the original Slim generic
-// button, never the main-menu tile or pause artwork.
-struct ButtonArtwork {
-    SDL_Texture* texture=nullptr;
-    SDL_Rect source{};
-};
-template<class Frames>
-inline ButtonArtwork artwork(SDL_Texture* texture,const Frames& frames) {
-    auto found=frames.find("button_genreaic");
-    if(found==frames.end())found=frames.find("button_genreaic.png");
-    if(!texture||found==frames.end()||found->second.rotated)return {};
-    return {texture,found->second.rect};
+    if(edge.a) {
+        SDL_SetRenderDrawColor(ren,edge.r,edge.g,edge.b,edge.a);
+        SDL_RenderLines(ren,shape.outline.data(),int(shape.outline.size()));
+    }
 }
 // Draw all of a screen's surfaces from one cached scene blur. Scoped state
 // also handles nested popup screens without retaining destroyed textures.
-struct SkinState { SDL_Renderer* renderer=nullptr; ButtonArtwork button{}; const ModalBackdrop* backdrop=nullptr; };
+struct SkinState { SDL_Renderer* renderer=nullptr; const ModalBackdrop* backdrop=nullptr; };
 inline SkinState skinState{};
 class ScopedSkin {
     SkinState previous;
 public:
-    ScopedSkin(SDL_Renderer* renderer,ButtonArtwork art={},const ModalBackdrop* backdrop=nullptr):previous(skinState) {
-        skinState={renderer,art,backdrop};
+    explicit ScopedSkin(SDL_Renderer* renderer,const ModalBackdrop* backdrop=nullptr):previous(skinState) {
+        skinState={renderer,backdrop};
     }
     ~ScopedSkin(){skinState=previous;}
     ScopedSkin(const ScopedSkin&)=delete;
     ScopedSkin& operator=(const ScopedSkin&)=delete;
 };
-inline void frost(SDL_Renderer* ren,SDL_FRect r,Uint8 alpha) {
-    if(skinState.renderer==ren && skinState.backdrop)
-        skinState.backdrop->drawRegion(ren,inset(r,std::min(2.f,std::min(r.w,r.h)*.12f)),alpha,true);
-}
-inline void bevel(SDL_Renderer* ren,SDL_FRect r,SDL_Color fill,Uint8 alpha=255) {
-    if(!ren||r.w<=0||r.h<=0)return;
-    const float b=std::min(3.f,std::min(r.w,r.h)*.15f);
-    frost(ren,r,alpha);
-    rounded(ren,r,0,faded(fill,alpha),faded(borderColor,alpha));
-    rounded(ren,inset(r,b),0,SDL_Color{0,0,0,0},faded(SDL_Color{22,22,22,230},alpha));
-}
-inline void panel(SDL_Renderer* ren,SDL_FRect r,Uint8 alpha=255) {
-    bevel(ren,r,panelColor,alpha);
-}
-inline void panel(SDL_Renderer* ren,const SDL_Rect& r,Uint8 alpha=255) {panel(ren,rect(r),alpha);}
-inline SDL_Color buttonTint(bool focused,bool destructive,bool disabled) {
-    const Uint8 brightness=disabled?145:(focused?255:224);
-    if(destructive&&!disabled)return {brightness,Uint8(brightness*9/10),Uint8(brightness*9/10),255};
-    return {brightness,brightness,brightness,255};
-}
-inline bool drawButtonArtwork(SDL_Renderer* ren,SDL_FRect r,const ButtonArtwork& art,SDL_Color tint,Uint8 alpha) {
-    if(!art.texture || art.source.w<=0 || art.source.h<=0)return false;
-    Uint8 red=255,green=255,blue=255,oldAlpha=255;
-    SDL_BlendMode blend=SDL_BLENDMODE_BLEND;
-    SDL_GetTextureColorMod(art.texture,&red,&green,&blue);
-    SDL_GetTextureAlphaMod(art.texture,&oldAlpha);
-    SDL_GetTextureBlendMode(art.texture,&blend);
-    SDL_SetTextureBlendMode(art.texture,SDL_BLENDMODE_BLEND);
-    SDL_SetTextureColorMod(art.texture,tint.r,tint.g,tint.b);
-    SDL_SetTextureAlphaMod(art.texture,faded(buttonColor,alpha).a);
-    const auto src=rect(art.source);
-    const float border=std::min({6.f,src.w*.49f,src.h*.49f});
-    const float scale=std::min(1.f,std::min(r.w,r.h)/(2*border));
-    const bool drawn=SDL_RenderTexture9Grid(ren,art.texture,&src,border,border,border,border,scale,&r);
-    SDL_SetTextureColorMod(art.texture,red,green,blue);
-    SDL_SetTextureAlphaMod(art.texture,oldAlpha);
-    SDL_SetTextureBlendMode(art.texture,blend);
-    return drawn;
-}
+// One blurred texture sample, one flat translucent tint, one sharp outline.
+// No atlas, per-button render targets or texture file loads.
 inline void button(SDL_Renderer* ren,SDL_FRect r,bool focused=false,bool destructive=false,Uint8 alpha=255,
-                   bool disabled=false,ButtonArtwork art={}) {
-    if(!ren||r.w<=0||r.h<=0)return;
-    if(!art.texture && skinState.renderer==ren)art=skinState.button;
-    const auto tint=buttonTint(focused,destructive,disabled);
-    if(art.texture)frost(ren,r,alpha);
-    if(!drawButtonArtwork(ren,r,art,tint,alpha)) {
-        const auto face=focused?focusColor:buttonColor;
-        bevel(ren,r,SDL_Color{Uint8(unsigned(face.r)*tint.r/255),Uint8(unsigned(face.g)*tint.g/255),Uint8(unsigned(face.b)*tint.b/255),face.a},alpha);
+                   bool disabled=false) {
+    if(!ren||r.w<=0||r.h<=0||!alpha)return;
+    PaintState paint(ren);
+    auto shape=GlassButton::mesh(r,GlassButton::radius(r));
+    bool blurred=false;
+    if(skinState.renderer==ren && skinState.backdrop) {
+        auto sampled=shape.vertices;
+        blurred=skinState.backdrop->drawMaskedGeometry(ren,sampled.data(),int(sampled.size()),
+            GlassButton::indices.data(),int(GlassButton::indices.size()),alpha);
     }
-    if(focused&&!disabled)rounded(ren,inset(r,1.f),0,SDL_Color{0,0,0,0},faded(textColor,alpha));
+    const auto face=GlassButton::material(focused,destructive,disabled,blurred);
+    const auto ink=GlassButton::tint(face.fill,alpha);
+    for(auto& vertex:shape.vertices)vertex.color=ink;
+    SDL_RenderGeometry(ren,nullptr,shape.vertices.data(),int(shape.vertices.size()),
+        GlassButton::indices.data(),int(GlassButton::indices.size()));
+    const auto edge=faded(face.edge,alpha);
+    SDL_SetRenderDrawColor(ren,edge.r,edge.g,edge.b,edge.a);
+    SDL_RenderLines(ren,shape.outline.data(),int(shape.outline.size()));
 }
 inline void button(SDL_Renderer* ren,const SDL_Rect& r,bool focused=false,bool destructive=false,Uint8 alpha=255,
-                   bool disabled=false,ButtonArtwork art={}) {
-    button(ren,rect(r),focused,destructive,alpha,disabled,art);
+                   bool disabled=false) {
+    button(ren,rect(r),focused,destructive,alpha,disabled);
 }
 enum class Icon { Play, Settings, Edit, Back, Forward, Close, Check, ToggleOn, ToggleOff,
     Refresh, Search, Save, Folder, Globe, User, Trophy, Speaker, Music, Display, Controller,
@@ -342,8 +288,8 @@ inline void label(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::stri
     const int x=layout.text.x+(alignLeft?0:std::max(0,(layout.text.w-MeasureTextWidth(scale,visible))/2));
     DrawTextColored(ren,x,r.y+std::max(0,(r.h-MeasureTextHeight(scale))/2),scale,visible,faded(disabled?muted:textColor,alpha));
 }
-inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::string& value,bool focused=false,Uint8 alpha=255,ButtonArtwork art={}) {
-    button(ren,r,focused,destructive(glyph),alpha,false,art);
+inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::string& value,bool focused=false,Uint8 alpha=255) {
+    button(ren,r,focused,destructive(glyph),alpha);
     const auto ink=faded(buttonInk(glyph),alpha);
     if(r.w<60||r.h<46) {
         const int size=std::max(0,int(std::min(r.w,r.h)*.70f));
@@ -356,7 +302,7 @@ inline void tile(SDL_Renderer* ren,const SDL_Rect& r,Icon glyph,const std::strin
     DrawTextColored(ren,r.x+(r.w-MeasureTextWidth(scale,value))/2,r.y+r.h-MeasureTextHeight(scale)-std::max(2,r.h/12),scale,value,faded(textColor,alpha));
 }
 inline void sliderTrack(SDL_Renderer* ren,SDL_FRect track,float fraction,Uint8 alpha=255) {
-    bevel(ren,track,trackColor,alpha);
+    rounded(ren,track,0,{0,0,0,0},faded(borderColor,alpha));
     track=inset(track,std::min(1.f,track.h*.15f));
     track.w*=std::clamp(fraction,0.f,1.f);
     if(track.w>0)rounded(ren,track,0,faded(accent,alpha));
@@ -365,7 +311,7 @@ inline void sliderThumb(SDL_Renderer* ren,SDL_FRect r,bool focused,Uint8 alpha=2
     button(ren,r,focused,false,alpha);
 }
 inline void scrollbar(SDL_Renderer* ren,const SDL_Rect& track,const SDL_Rect& thumb) {
-    bevel(ren,rect(track),trackColor);
+    rounded(ren,rect(track),0,{0,0,0,0},borderColor);
     button(ren,thumb);
 }
 

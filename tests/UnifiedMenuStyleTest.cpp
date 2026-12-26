@@ -26,10 +26,34 @@ int main() {
     assert(forAction("decrease")==Icon::Minus);
     assert(forAction("unknown")==Icon::Forward);
     assert(destructive(Icon::Trash)&&destructive(Icon::Close)&&!destructive(Icon::Back));
-    const auto normal=buttonTint(false,false,false);
-    const auto focus=buttonTint(true,false,false);
-    const auto disabled=buttonTint(true,false,true);
-    assert(normal.r==normal.g&&normal.g==normal.b&&focus.r>normal.r&&disabled.r<normal.r);
+    const auto normal=GlassButton::material(false,false,false,true);
+    const auto focus=GlassButton::material(true,false,false,true);
+    const auto disabled=GlassButton::material(true,false,true,true);
+    const auto destructiveFace=GlassButton::material(false,true,false,true);
+    const auto fallback=GlassButton::material(false,false,false,false);
+    assert(normal.fill.a<200&&fallback.fill.a>normal.fill.a);
+    assert(focus.edge.a>normal.edge.a&&disabled.edge.a<normal.edge.a);
+    assert(destructiveFace.fill.r>destructiveFace.fill.g);
+    const auto fadedFace=GlassButton::tint(normal.fill,0);
+    assert(fadedFace.a==0);
+    const auto fullTint=GlassButton::tint(normal.fill,255);
+    const auto halfTint=GlassButton::tint(normal.fill,128);
+    assert(fullTint.r==halfTint.r&&fullTint.g==halfTint.g&&fullTint.b==halfTint.b);
+    assert(halfTint.a<fullTint.a);
+    assert(focus.fill.r>normal.fill.r&&disabled.fill.a>normal.fill.a);
+    for(float width:{1.f,24.f,72.f,300.f})for(float height:{1.f,20.f,60.f,300.f}) {
+        const SDL_FRect bounds{13,27,width,height};
+        const auto radius=GlassButton::radius(bounds);
+        assert(radius>=0&&radius<=std::min(width,height)*.5f);
+        const auto shape=GlassButton::mesh(bounds,radius);
+        assert(shape.outline.front().x==shape.outline.back().x);
+        assert(shape.outline.front().y==shape.outline.back().y);
+        for(const auto& v:shape.vertices) {
+            assert(v.position.x>=bounds.x-.001f&&v.position.x<=bounds.x+width+.001f);
+            assert(v.position.y>=bounds.y-.001f&&v.position.y<=bounds.y+height+.001f);
+        }
+        for(const int index:GlassButton::indices)assert(index>=0&&index<int(shape.vertices.size()));
+    }
     const auto play=buttonInk(Icon::Play);
     const auto quit=buttonInk(Icon::Close);
     assert(play.g>play.r&&play.g>play.b&&quit.r>quit.g&&quit.r>quit.b);

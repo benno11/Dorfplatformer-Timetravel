@@ -290,7 +290,7 @@ std::string writeLocalLevelFile(const std::vector<unsigned short>& rowMajorGrid,
         }
     }
     // All rewrite paths, including Resize, protect old sources before upgrading.
-    if (LevelNeedsUpgrade(config) && std::filesystem::exists(outPath)) {
+    if ((LevelNeedsUpgrade(config) || (!config.legacyEncoding && config.formatVersion != LevelFormatForMeta(config))) && std::filesystem::exists(outPath)) {
         std::string localBackup, error;
         std::string& backup = upgradeBackup ? *upgradeBackup : localBackup;
         if (backup.empty() && !LocalLevelEdits::backupForUpgrade(outPath.string(), backup, error)) return {};
@@ -329,20 +329,13 @@ std::string buildNamedLocalLevelPath(const std::string& name) {
 
 NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
     ModalBackdrop promptBlur;
-    if(UnifiedMenu::enabled())promptBlur.captureCurrent(ren);
+    if(UnifiedMenu::enabled())promptBlur.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     EditorCanvas canvas(ren);
     ScopedTextScale logicalText(1.f);
     const int menuPad=UiScale::preferences.menu;
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editornew.menu"));
 
     NewLevelPromptResult out;
-    std::unique_ptr<SDL_Texture,decltype(&SDL_DestroyTexture)> newButtonTexture(nullptr,SDL_DestroyTexture);
-    UnifiedMenu::ButtonArtwork newButtonArt{};
-    if(UnifiedMenu::enabled()) {
-        newButtonTexture.reset(loadTextureSafe(ren,"assets/Sheets/DF_Menus-uhd.png"));
-        if(newButtonTexture) SDL_SetTextureScaleMode(newButtonTexture.get(),SDL_SCALEMODE_NEAREST);
-        newButtonArt=UnifiedMenu::artwork(newButtonTexture.get(),loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist"));
-    }
     bool running = true;
     int selectedRow = 0; // 0 name, 1 width, 2 height, 3 create, 4 cancel
     bool promptTextInputActive = false;
@@ -546,11 +539,10 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         SDL_SetRenderScale(ren,1,1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if(UnifiedMenu::enabled())promptBlur.draw(ren);
-        UnifiedMenu::ScopedSkin promptSkin(ren,newButtonArt,&promptBlur);
+        if(UnifiedMenu::enabled())promptBlur.drawOriginal(ren);
+        UnifiedMenu::ScopedSkin promptSkin(ren,&promptBlur);
         const auto outer=fixed.frame;
-        if (UnifiedMenu::enabled()) UnifiedMenu::panel(ren,outer);
-        else {
+        if (!UnifiedMenu::enabled()) {
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         SDL_RenderFillRect(ren, &outer);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
@@ -561,7 +553,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
 
         auto drawRow = [&](const SDL_Rect& r, bool selected, const std::string& text) {
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ren,r,selected,false,255,false,newButtonArt);
+                UnifiedMenu::button(ren,r,selected,false,255,false);
                 UnifiedMenu::label(ren,r,r.x==rowName.x&&r.y==rowName.y?UnifiedMenu::Icon::Edit:UnifiedMenu::Icon::Grid,text,2,255,true);
                 return;
             }
@@ -573,7 +565,7 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         };
         auto drawAdjustButton = [&](const SDL_Rect& r, const char* label) {
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ren,r,false,false,255,false,newButtonArt);
+                UnifiedMenu::button(ren,r,false,false,255,false);
                 UnifiedMenu::label(ren,r,*label=='+'?UnifiedMenu::Icon::Plus:UnifiedMenu::Icon::Minus,label);
                 return;
             }
@@ -592,9 +584,9 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         drawAdjustButton(rowHPlus, "+");
 
         if (UnifiedMenu::enabled()) {
-            UnifiedMenu::button(ren,createBtn,selectedRow==3,false,255,false,newButtonArt);
+            UnifiedMenu::button(ren,createBtn,selectedRow==3,false,255,false);
             UnifiedMenu::label(ren,createBtn,UnifiedMenu::Icon::Plus,menuScript.control("create").label);
-            UnifiedMenu::button(ren,cancelBtn,selectedRow==4,true,255,false,newButtonArt);
+            UnifiedMenu::button(ren,cancelBtn,selectedRow==4,true,255,false);
             UnifiedMenu::label(ren,cancelBtn,UnifiedMenu::Icon::Close,menuScript.control("cancel").label);
         } else {
         SDL_SetRenderDrawColor(ren, selectedRow == 3 ? 70 : 55, selectedRow == 3 ? 110 : 85, selectedRow == 3 ? 90 : 65, 255);
@@ -625,16 +617,15 @@ class EditorSkin {
     std::unordered_map<std::string, Frame> frames;
 public:
     explicit EditorSkin(SDL_Renderer* ren) {
+        if (UnifiedMenu::enabled()) return;
         texture = loadTextureSafe(ren, "assets/Sheets/DF_Menus-uhd.png");
         frames = loadPlistFrames("assets/Sheets/DF_Menus-uhd.plist");
         if (texture) SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     }
     ~EditorSkin() { if (texture) SDL_DestroyTexture(texture); }
-    UnifiedMenu::ButtonArtwork buttonArt() const { return UnifiedMenu::artwork(texture,frames); }
     void draw(SDL_Renderer* ren, const SDL_Rect& rect, bool active = false, bool panel = false) {
         if (UnifiedMenu::enabled()) {
-            if (panel) UnifiedMenu::panel(ren,rect);
-            else UnifiedMenu::button(ren,rect,active,false,255,false,UnifiedMenu::artwork(texture,frames));
+            if (!panel) UnifiedMenu::button(ren,rect,active,false,255,false);
             return;
         }
         auto frame = frames.find(panel ? "window" : "button_genreaic");
@@ -656,7 +647,7 @@ public:
 
 bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
     ModalBackdrop configBlur;
-    if(UnifiedMenu::enabled())configBlur.captureCurrent(ren);
+    if(UnifiedMenu::enabled())configBlur.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     ScopedTextScale logicalText(1.f);
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorconfig.menu"));
 
@@ -674,23 +665,25 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
     SDL_SetRenderViewport(ren, nullptr);
     SDL_SetRenderClipRect(ren, nullptr);
     SDL_SetRenderScale(ren, 1.0f, 1.0f);
-    const SDL_Rect baseRows[] = {{80, 92, 480, 52}, {80, 154, 480, 52}, {80, 216, 480, 52},
-        {80, 278, 480, 52}, {80, 386, 232, 50}, {328, 386, 232, 50}};
+    constexpr int settingCount = 5, rowCount = settingCount + 2;
+    const SDL_Rect baseRows[rowCount] = {{80, 76, 480, 48}, {80, 130, 480, 48}, {80, 184, 480, 48},
+        {80, 238, 480, 48}, {80, 292, 480, 48}, {80, 386, 232, 50}, {328, 386, 232, 50}};
     const auto fixed=UiScale::fixedWindow(640,480,544,448,1.f,UiScale::multiplier(UiScale::preferences.percent),UiScale::preferences.edge,UiScale::preferences.menu);
     const float scale=fixed.contentScale;
     auto transform=[&](SDL_Rect r) {return SDL_Rect{int(320+(r.x-320)*scale),int(240+(r.y-240)*scale),std::max(1,int(r.w*scale)),std::max(1,int(r.h*scale))};};
-    SDL_Rect rows[6]; for(int n=0;n<6;++n) rows[n]=transform(baseRows[n]);
+    SDL_Rect rows[rowCount]; for(int n=0;n<rowCount;++n) rows[n]=transform(baseRows[n]);
     ScopedTextScale configText(scale);
     auto adjust = [&](int row, int direction) {
         int* value = row == 0 ? &draft.world : (row == 1 ? &draft.area : &draft.time);
         const int maximum = row == 0 ? 7 : (row == 1 ? 3 : 4);
         if (row < 3) *value = (*value + direction + maximum + 1) % (maximum + 1);
         else if (row == 3) draft.bouncyTile12 = !draft.bouncyTile12;
+        else if (row == 4) draft.useInDevelopmentFeatures = !draft.useInDevelopmentFeatures;
     };
     auto activate = [&](int row, int direction) {
         selected = row;
-        if (row < 4) adjust(row, direction);
-        else { applied = row == 4; running = false; }
+        if (row < settingCount) adjust(row, direction);
+        else { applied = row == settingCount; running = false; }
     };
     while (running) {
         SDL_Event e;
@@ -699,22 +692,22 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
             if (e.type == SDL_EVENT_KEY_DOWN) {
                 const auto key = e.key.key;
                 if (key == SDLK_ESCAPE || key == SDLK_AC_BACK) { running = false; break; }
-                if (key == SDLK_UP) selected = (selected + 5) % 6;
-                if (key == SDLK_DOWN || key == SDLK_TAB) selected = (selected + 1) % 6;
+                if (key == SDLK_UP) selected = (selected + rowCount - 1) % rowCount;
+                if (key == SDLK_DOWN || key == SDLK_TAB) selected = (selected + 1) % rowCount;
                 if (key == SDLK_LEFT || key == SDLK_RIGHT) {
-                    if (selected < 4) adjust(selected, key == SDLK_LEFT ? -1 : 1);
-                    else selected = selected == 4 ? 5 : 4;
+                    if (selected < settingCount) adjust(selected, key == SDLK_LEFT ? -1 : 1);
+                    else selected = selected == settingCount ? settingCount + 1 : settingCount;
                 }
                 if (!e.key.repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)) activate(selected, 1);
             }
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 const auto button = e.gbutton.button;
                 if (button == SDL_GAMEPAD_BUTTON_EAST || button == SDL_GAMEPAD_BUTTON_BACK) { running = false; break; }
-                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP) selected = (selected + 5) % 6;
-                if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) selected = (selected + 1) % 6;
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP) selected = (selected + rowCount - 1) % rowCount;
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) selected = (selected + 1) % rowCount;
                 if (button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
-                    if (selected < 4) adjust(selected, button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? -1 : 1);
-                    else selected = selected == 4 ? 5 : 4;
+                    if (selected < settingCount) adjust(selected, button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? -1 : 1);
+                    else selected = selected == settingCount ? settingCount + 1 : settingCount;
                 }
                 if (button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_START) activate(selected, 1);
             }
@@ -731,7 +724,7 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
             if (e.type == SDL_EVENT_FINGER_CANCELED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) touching = false;
             if (clicked) {
                 SDL_Point point{x, y};
-                for (int row = 0; row < 6; ++row) if (SDL_PointInRect(&point, &rows[row])) {
+                for (int row = 0; row < rowCount; ++row) if (SDL_PointInRect(&point, &rows[row])) {
                     activate(row, row < 3 && x < rows[row].x + 70 ? -1 : 1);
                     break;
                 }
@@ -739,22 +732,24 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
         }
         SDL_SetRenderDrawColor(ren, 20, 29, 42, 255);
         SDL_RenderClear(ren);
-        if(UnifiedMenu::enabled())configBlur.draw(ren);
-        UnifiedMenu::ScopedSkin configSkin(ren,skin.buttonArt(),&configBlur);
+        if(UnifiedMenu::enabled())configBlur.drawOriginal(ren);
+        UnifiedMenu::ScopedSkin configSkin(ren,&configBlur);
         skin.draw(ren,fixed.frame,false,true);
         DrawGameText(ren, 320 - MeasureTextWidth(3, menuScript.title) / 2, transform({0,24,1,1}).y, 3, menuScript.title);
         const int values[] = {draft.world, draft.area, draft.time};
         const char* names[] = {menuScript.text("world").c_str(), menuScript.text("area").c_str(), menuScript.text("time").c_str()};
-        for (int row = 0; row < 6; ++row) {
+        for (int row = 0; row < rowCount; ++row) {
             SDL_SetRenderDrawColor(ren, selected == row ? 65 : 39, selected == row ? 96 : 59, selected == row ? 130 : 82, 255);
             skin.draw(ren, rows[row], selected == row);
             SDL_SetRenderDrawColor(ren, selected == row ? 230 : 130, 205, 235, 255);
             if (!UnifiedMenu::enabled()) SDL_RenderRect(ren, &rows[row]);
+            const bool toggleOn = row == 3 ? draft.bouncyTile12 : LevelAllowsInDevelopmentFeatures(draft);
             const std::string label = row < 3 ? std::string(names[row]) + ": " + (values[row] ? std::to_string(values[row]) : menuScript.text("auto")) :
-                (row == 3 ? std::string(menuScript.text("bounce")) + (draft.bouncyTile12 ? "ON" : "OFF") : (row == 4 ? menuScript.control("apply").label : menuScript.control("cancel").label));
+                row < settingCount ? menuScript.text(row == 3 ? "bounce" : "in_development") + (toggleOn ? "ON" : "OFF") :
+                menuScript.control(row == settingCount ? "apply" : "cancel").label;
             if (UnifiedMenu::enabled() && row>=3) UnifiedMenu::label(ren,rows[row],
-                row==3?(draft.bouncyTile12?UnifiedMenu::Icon::ToggleOn:UnifiedMenu::Icon::ToggleOff):
-                    row==4?UnifiedMenu::Icon::Check:UnifiedMenu::Icon::Close,label);
+                row < settingCount ? (toggleOn ? UnifiedMenu::Icon::ToggleOn : UnifiedMenu::Icon::ToggleOff) :
+                    row == settingCount ? UnifiedMenu::Icon::Check : UnifiedMenu::Icon::Close,label);
             else DrawGameText(ren, rows[row].x + (rows[row].w - MeasureTextWidth(2, label)) / 2, rows[row].y + (rows[row].h-MeasureTextHeight(2))/2, 2, label);
             if (row < 3) {
                 if(UnifiedMenu::enabled()) {
@@ -766,7 +761,10 @@ bool RunLevelConfigMenu(SDL_Window* win, SDL_Renderer* ren, LevelMeta& config) {
                 }
             }
         }
-        DrawGameText(ren, transform({80,345,1,1}).x, transform({80,345,1,1}).y, 1, menuScript.text("instructions"));
+        const std::string versionLabel = menuScript.text("game_version") +
+            (LevelAllowsInDevelopmentFeatures(draft) ? std::string(LevelRequiredGameVersion(draft)) + " (in development)" : menuScript.text("stable_compatibility"));
+        DrawGameText(ren, transform({80,348,1,1}).x, transform({80,348,1,1}).y, 1, versionLabel);
+        DrawGameText(ren, transform({80,366,1,1}).x, transform({80,366,1,1}).y, 1, menuScript.text("instructions"));
         AudioSystem::pumpEventSfx();
         SDL_RenderPresent(ren); IosAppSleep::framePresented();
         SDL_Delay(16);
@@ -811,7 +809,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             placedObjects = loadedObjects;
             editorConfig = loadedMeta;
         } else {
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Level editor", "This level could not be loaded. The original file was not changed.", win);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Level editor", levelLoadErrorMessage(lastLevelLoadError()), win);
             return {};
         }
     } else {
@@ -904,7 +902,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         if (path.empty()) { statusText = "SAVE FAILED - RETRY IN MENU"; statusUntil = SDL_GetTicks() + 5000; return false; }
         saveTargetPath = savedPath = path;
         upgradePending = false;
-        editorConfig.formatVersion = kCurrentLevelFormatVersion;
+        editorConfig.formatVersion = LevelFormatForMeta(editorConfig);
         editorConfig.legacyEncoding = false;
         savedSnapshot = snapshot();
         nextAutosave = SDL_GetTicks() + 15000;
@@ -1806,10 +1804,10 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         SDL_RenderDrawRect(ren, &border);
 
         if(UnifiedMenu::enabled()&&pauseSceneActive&&(!editorControlBlur.texture()||SDL_GetTicks()-lastEditorControlBlur>=100)) {
-            editorControlBlur.capture(ren,editorPauseScene,ModalBackdrop::Profile::SlimButtons);
+            editorControlBlur.capture(ren,editorPauseScene,ModalBackdrop::Profile::GlassButtons);
             lastEditorControlBlur=SDL_GetTicks();
         }
-        UnifiedMenu::ScopedSkin editorSkin(ren,skin.buttonArt(),&editorControlBlur);
+        UnifiedMenu::ScopedSkin editorSkin(ren,&editorControlBlur);
         skin.draw(ren,SDL_Rect{panelX-6,margin-6,sideW+12,winH-margin*2+12},false,true);
         const int helpScale = 1;
         DrawGameText(ren, panelX + 4, objectConfigBtn.y - 40, helpScale,
@@ -1958,20 +1956,22 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
 
         if (paused) {
             if (pauseSceneActive) {
-                const bool blurred=editorPauseBlur.capture(ren,editorPauseScene);
+                const bool blurred=editorPauseBlur.capture(ren,editorPauseScene,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal);
                 canvas.prepare();
-                if (!blurred || !editorPauseBlur.draw(ren)) {
+                if (UnifiedMenu::enabled() || !blurred || !editorPauseBlur.draw(ren)) {
                     SDL_SetTextureBlendMode(editorPauseScene,SDL_BLENDMODE_NONE);
                     SDL_RenderTexture(ren,editorPauseScene,(const SDL_FRect*)nullptr,(const SDL_FRect*)nullptr);
                 }
             }
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
-            SDL_Rect dim{0, 0, winW, winH};
-            SDL_RenderFillRect(ren, &dim);
-            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            if (!UnifiedMenu::enabled()) {
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 180);
+                SDL_Rect dim{0, 0, winW, winH};
+                SDL_RenderFillRect(ren, &dim);
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            }
 
-            UnifiedMenu::ScopedSkin editorPauseSkin(ren,skin.buttonArt(),&editorPauseBlur);
+            UnifiedMenu::ScopedSkin editorPauseSkin(ren,&editorPauseBlur);
             skin.draw(ren,fixedPause.frame,false,true);
             ScopedTextScale editorPauseText(fixedPause.contentScale);
             DrawGameText(ren, pausePanel.x + (pausePanel.w - MeasureTextWidth(3, menuScript.title)) / 2, pausePanel.y + pauseU(16), 3, menuScript.title);
@@ -2095,8 +2095,8 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
     const std::string& requestedTitle, const std::string& requestedLabel, bool password, SDL_Texture* background) {
     ModalBackdrop inputBlur;
     if(UnifiedMenu::enabled()) {
-        if(background)inputBlur.capture(ren,background);
-        else inputBlur.captureCurrent(ren);
+        if(background)inputBlur.capture(ren,background,ModalBackdrop::Profile::GlassButtons,true);
+        else inputBlur.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     }
     EditorCanvas canvas(ren);
     ScopedTextScale logicalText(1.f);
@@ -2242,8 +2242,8 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
         SDL_SetRenderScale(ren,1,1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if(UnifiedMenu::enabled())inputBlur.draw(ren);
-        UnifiedMenu::ScopedSkin inputSkin(ren,skin.buttonArt(),&inputBlur);
+        if(UnifiedMenu::enabled())inputBlur.drawOriginal(ren);
+        UnifiedMenu::ScopedSkin inputSkin(ren,&inputBlur);
         if (blurred) {
             SDL_RenderTexture(ren, blurred, static_cast<const SDL_FRect*>(nullptr), nullptr);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -2291,8 +2291,8 @@ std::string RunLocalLevelRenamePrompt(SDL_Window* win, SDL_Renderer* ren, const 
 GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int currentW, int currentH, bool allowShrink, SDL_Texture* background) {
     const auto menuScript = MenuScript::view(ReadTextFile("assets/menus/editorresize.menu"));
     ModalBackdrop backdrop;
-    if(background)backdrop.capture(ren,background);
-    else if(UnifiedMenu::enabled())backdrop.captureCurrent(ren);
+    if(background)backdrop.capture(ren,background,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled());
+    else if(UnifiedMenu::enabled())backdrop.captureCurrent(ren,ModalBackdrop::Profile::GlassButtons,true);
     else backdrop.capture(ren,SDL_GetRenderTarget(ren));
     EditorCanvas canvas(ren);
     EditorSkin skin(ren);
@@ -2452,17 +2452,17 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
         SDL_SetRenderScale(ren, 1, 1);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if (auto* texture = backdrop.texture()) {
+        if (UnifiedMenu::enabled()) backdrop.drawOriginal(ren);
+        else if (auto* texture = backdrop.texture()) {
             const SDL_Rect dst = computePresentRect(winW, winH, backdrop.sourceWidth(), backdrop.sourceHeight());
-            if(UnifiedMenu::enabled())backdrop.draw(ren);
-            else SDL_RenderTexture(ren,texture,static_cast<const SDL_Rect*>(nullptr),&dst);
+            SDL_RenderTexture(ren,texture,static_cast<const SDL_Rect*>(nullptr),&dst);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(ren, 0, 0, 0, 92);
             const SDL_Rect dim{0, 0, winW, winH};
             SDL_RenderFillRect(ren, &dim);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
         }
-        UnifiedMenu::ScopedSkin growSkin(ren,skin.buttonArt(),&backdrop);
+        UnifiedMenu::ScopedSkin growSkin(ren,&backdrop);
         SDL_SetRenderDrawColor(ren,30,34,44,255);
         skin.draw(ren,fixed.frame,false,true);
         SDL_SetRenderScale(ren,scale,scale);

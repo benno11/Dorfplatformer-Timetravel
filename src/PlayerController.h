@@ -28,6 +28,7 @@ struct MovementConfig {
     float maxRiseSpeed = 3600.0f;
     float maxFallSpeed = 3600.0f;
     float maxFallSpeedInWater = 420.0f;
+    bool fixJumpCancellation = false; // Preserve legacy air-cancel techniques by default.
 };
 
 struct KeyboardBindings {

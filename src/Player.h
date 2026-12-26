@@ -28,4 +28,6 @@ struct Player {
     int facing = 1; // 1 = right, -1 = left
     int anim = 0;
     float animTime = 0.0f;
+    bool jumpAscent = false; // True only during an ascent started by jump input.
+    void externalVerticalImpulse(float velocity) noexcept { vy = velocity; jumpAscent = false; }
 };

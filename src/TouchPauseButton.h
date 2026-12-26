@@ -44,10 +44,10 @@ inline bool pressed(const SDL_Event& event, SDL_Window* window, const SDL_Rect& 
     return SDL_PointInRect(&point, &button);
 }
 inline void draw(SDL_Renderer* renderer, const SDL_Rect& button, const std::string& label, SDL_Texture* icon = nullptr,
-                 const ModalBackdrop* backdrop = nullptr,bool slimGameplay=false,UnifiedMenu::ButtonArtwork art={}) {
+                 const ModalBackdrop* backdrop = nullptr,bool slimGameplay=false) {
     const SDL_FRect rect{float(button.x), float(button.y), float(button.w), float(button.h)};
     if(UnifiedMenu::enabled() || slimGameplay) {
-        UnifiedMenu::ScopedSkin skin(renderer,art,backdrop);
+        UnifiedMenu::ScopedSkin skin(renderer,backdrop);
         UnifiedMenu::button(renderer,rect);
         const int size=std::max(1,std::min(button.w,button.h)-16);
         UnifiedMenu::icon(renderer,UnifiedMenu::Icon::Pause,SDL_Rect{button.x+(button.w-size)/2,button.y+(button.h-size)/2,size,size});

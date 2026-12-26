@@ -19,6 +19,7 @@
 #include "SavedLevels.h"
 #include "LevelLoader.h"
 #include "ModalBackdrop.h"
+#include "SlimFpsCounter.h"
 #include "MenuScriptTemplate.h"
 #include "MenuImage.h"
 #include "ButtonAnimation.h"
@@ -179,6 +180,9 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 struct SlimRuntime {
     ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop, buttonBackdrop;
     Uint64 lastTitleBackdropTicks = 0, lastButtonBackdropTicks = 0;
+    Uint64 fpsSampleTicks = 0;
+    int fpsSampleFrames = 0;
+    double menuFps = 0;
     SDL_Rect buttonBackdropPanel{};
     float buttonBackdropScale = 0;
     bool titleBackdropAttempted = false, buttonBackdropAttempted = false;
@@ -335,6 +339,7 @@ bool* boolSettingPtr(const std::string& var, SlimMenuContext& ctx) {
     if (var == "level_select_enabled") return ctx.levelSelectEnabled;
     if (var == "native_text_resolution_enabled") return ctx.nativeTextResolutionEnabled;
     if (var == "water_effects_enabled") return ctx.waterEffectsEnabled;
+    if (var == "fix_jump_cancellation") return ctx.fixJumpCancellation;
 #if defined(__ANDROID__)
     if (var == "android_pause_button_enabled") return ctx.androidPauseButtonEnabled;
 #endif
@@ -448,8 +453,14 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     const std::string var = normalizeVarName(name);
     if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
     if (var == "ui_scale_enabled") return UiScale::kUserScalingEnabled ? "true" : "false";
+    if (var == "graphics_picker_available") return ctx.graphics && ctx.graphics->pickerAvailable() ? "true" : "false";
+    if (var == "graphics_apply_pending") return ctx.graphics && ctx.graphics->canApply() ? "true" : "false";
+    if (var == "graphics_status") return ctx.graphics ? ctx.graphics->status() : "Unavailable";
+    if (var == "graphics_notice") return ctx.graphics ? ctx.graphics->notice : "";
+    if (var == "graphics_selection") return ctx.graphics ? ctx.graphics->choiceLabel() : "Automatic";
     if (var == "show_experimental_features" && !ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION)) return "OFF";
     if (var == "platform") return PLATFORMER_IOS ? "ios" : toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown");
+    if (var == "fps_counter_mode") return FpsCounter::label(ctx.fpsCounterMode ? *ctx.fpsCounterMode : FpsCounter::defaultMode);
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
     if (var == "android_final_warning") return AndroidRetirement::currentStage()==2?"true":"false";
@@ -1583,6 +1594,11 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
     v["client_version_id"] = fallbackText(ctx.versionIdString,"dev");
     v["log_path"] = ctx.getLogPath ? ctx.getLogPath() : "";
     v["logcat_status"] = ctx.getLogcatStatus ? ctx.getLogcatStatus() : "";
+    if (name == "settingsgraphics" && ctx.graphics) {
+        for (const auto& option : ctx.graphics->options) {
+            row("graphics_devices", {{"id",option.id},{"name",(option.id == ctx.graphics->pending ? std::string("Selected: ") : "") + option.label}});
+        }
+    }
     if(name=="settingsexperiments") {
         // Capture the revision before building rows. If the background fetch
         // finishes during enumeration, the next frame rebuilds this list.
@@ -1870,7 +1886,7 @@ bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* n
 // Preserve the existing window art but let the blurred originating scene show
 // through the whole panel, while keeping the menu art readable.
 void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& panel) {
-    if(UnifiedMenu::enabled()){UnifiedMenu::panel(ren,panel);return;}
+    if(UnifiedMenu::enabled())return;
     constexpr Uint8 panelOpacity = 224; // About 88% opaque; keep the frosted scene subtle.
     bool textured = false;
     if (runtime.menuTexture) {
@@ -1956,8 +1972,7 @@ void renderMenuExit(SlimRuntime& runtime, const SlimMenuContext& ctx, bool focus
     const SDL_Rect animatedRect = runtime.buttonAnimations.drawRect(-1, exitRect, focused,
         ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, enabled);
     if(UnifiedMenu::enabled()) {
-        UnifiedMenu::button(ctx.ren,animatedRect,focused,true,255,!enabled,
-            UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
+        UnifiedMenu::button(ctx.ren,animatedRect,focused,true,255,!enabled);
         const int size=std::max(1,int(std::min(animatedRect.w,animatedRect.h)*.62f));
         UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Close,SDL_Rect{animatedRect.x+(animatedRect.w-size)/2,animatedRect.y+(animatedRect.h-size)/2,size,size},
             UnifiedMenu::buttonInk(UnifiedMenu::Icon::Close,!enabled));
@@ -2013,13 +2028,15 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
     SDL_SetRenderLogicalPresentation(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, SDL_LOGICAL_PRESENTATION_STRETCH);
     SDL_SetRenderViewport(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
-    SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, 100);
-    const SDL_Rect canvas{0, 0, ctx.baseScreenW, ctx.baseScreenH};
-    SDL_RenderFillRect(ctx.ren, &canvas);
-    SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
+    if (!UnifiedMenu::enabled()) {
+        SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(ctx.ren, 0, 0, 0, 100);
+        const SDL_Rect canvas{0, 0, ctx.baseScreenW, ctx.baseScreenH};
+        SDL_RenderFillRect(ctx.ren, &canvas);
+        SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
+    }
     const auto layout = difficultyLayout(ctx);
-    UnifiedMenu::ScopedSkin popupSkin(ctx.ren,UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames),&runtime.difficultyBackdrop);
+    UnifiedMenu::ScopedSkin popupSkin(ctx.ren,&runtime.difficultyBackdrop);
     ScopedTextScale popupText(layout.scale);
     drawTranslucentMenuPanel(runtime, ctx.ren, layout.panel);
     auto centered = [&](const std::string& text, int y, int scale) {
@@ -2033,8 +2050,7 @@ void renderDifficultyPopup(SlimRuntime& runtime, const SlimMenuContext& ctx) {
         const bool focused = i == runtime.difficultyFocus;
         const auto rect = runtime.buttonAnimations.drawRect(10000 + i, layout.buttons[i], focused,
             ctx.win, ctx.baseScreenW, ctx.baseScreenH, 1.0f, !runtime.difficultySaving);
-        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,rect,chosen||focused,i==11,255,runtime.difficultySaving,
-            UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
+        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,rect,chosen||focused,i==11,255,runtime.difficultySaving);
         else drawFrostedMenuButton(runtime, ctx.ren, rect,
             chosen ? SDL_Color{65,135,170,255} : SDL_Color{48,73,98,255});
         if (i <= 9) {
@@ -2084,9 +2100,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     SDL_SetRenderClipRect(ctx.ren, nullptr);
     SDL_SetRenderScale(ctx.ren, 1.0f, 1.0f);
     bool backgroundDrawn = false;
+    const bool transparent = UnifiedMenu::enabled();
     const bool parentDialog = menu.dialogWidth > 0 && runtime.dialogCaptured;
     if (parentDialog) {
-        backgroundDrawn = runtime.dialogBackdrop.draw(ctx.ren);
+        backgroundDrawn = transparent ? runtime.dialogBackdrop.drawOriginal(ctx.ren) : runtime.dialogBackdrop.draw(ctx.ren);
     } else if (ctx.renderTitleBackground) {
         const Uint64 now = SDL_GetTicks();
         // Keep the parallax moving at 10 Hz under the menu, rather than doing
@@ -2095,29 +2112,33 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             runtime.titleBackdropAttempted = true;
             runtime.lastTitleBackdropTicks = now;
             ctx.renderTitleBackground();
-            runtime.titleBackdrop.capture(ctx.ren, ctx.gameTarget);
+            runtime.titleBackdrop.capture(ctx.ren,ctx.gameTarget,transparent?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,transparent);
             backgroundDrawn = true;
         }
-        if (runtime.titleBackdrop.texture()) backgroundDrawn = runtime.titleBackdrop.draw(ctx.ren);
-        else if (!backgroundDrawn) { ctx.renderTitleBackground(); backgroundDrawn = true; }
+        if (transparent) {
+            if (!backgroundDrawn) backgroundDrawn=runtime.titleBackdrop.drawOriginal(ctx.ren);
+        } else if (runtime.titleBackdrop.texture()) backgroundDrawn=runtime.titleBackdrop.draw(ctx.ren);
+        if (!backgroundDrawn) { ctx.renderTitleBackground(); backgroundDrawn=true; }
     } else if (ctx.pausedGameplayBackdrop) {
         // The pause renderer captured this before drawing its own panel.
-        backgroundDrawn = ctx.pausedGameplayBackdrop->draw(ctx.ren);
+        backgroundDrawn = transparent ? ctx.pausedGameplayBackdrop->drawOriginal(ctx.ren) : ctx.pausedGameplayBackdrop->draw(ctx.ren);
     }
     if (!backgroundDrawn) {
         SDL_SetRenderDrawColor(ctx.ren, 20, 26, 34, 255);
         SDL_RenderClear(ctx.ren);
     }
-    SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(ctx.ren, 10, 14, 20, parentDialog ? 92 : 52);
-    SDL_RenderFillRect(ctx.ren, static_cast<const SDL_FRect*>(nullptr));
-    SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
+    if (!transparent) {
+        SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(ctx.ren, 10, 14, 20, parentDialog ? 92 : 52);
+        SDL_RenderFillRect(ctx.ren, static_cast<const SDL_FRect*>(nullptr));
+        SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
+    }
 
     runtime.scrollY = SlimMenuLayout::clamped(layout,runtime.scrollY);
     const SDL_Rect panel=layout.panel;
     const ModalBackdrop* origin=parentDialog?&runtime.dialogBackdrop:
         ctx.renderTitleBackground?&runtime.titleBackdrop:ctx.pausedGameplayBackdrop;
-    UnifiedMenu::ScopedSkin menuSkin(ctx.ren,UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames),origin);
+    UnifiedMenu::ScopedSkin menuSkin(ctx.ren,origin);
     // Draw the window at scale 1, then scale only the controls and text.
     SDL_SetRenderClipRect(ctx.ren,&layout.window);
     drawTranslucentMenuPanel(runtime,ctx.ren,layout.window);
@@ -2127,17 +2148,17 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     // lightweight cache serves every scrolling/animated button at 10 Hz.
     const Uint64 now = SDL_GetTicks();
     const bool sheetMoving=menu.sheetPercent&&(runtime.sheetClosingAt || (runtime.sheetOpenedAt && now-runtime.sheetOpenedAt<QuickLaunch::slideMilliseconds));
-    if (!sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
+    if (!transparent && !sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
         !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale)) {
         runtime.buttonBackdropAttempted = true;
         runtime.lastButtonBackdropTicks = now;
         runtime.buttonBackdropPanel = panel;
         runtime.buttonBackdropScale = layout.scale;
-        runtime.buttonBackdrop.capture(ctx.ren, ctx.gameTarget, ModalBackdrop::Profile::SlimButtons);
+        runtime.buttonBackdrop.capture(ctx.ren,ctx.gameTarget,ModalBackdrop::Profile::SlimButtons);
     }
 
-    UnifiedMenu::ScopedSkin controlSkin(ctx.ren,UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames),
-        !sheetMoving&&runtime.buttonBackdrop.texture()?&runtime.buttonBackdrop:origin);
+    UnifiedMenu::ScopedSkin controlSkin(ctx.ren,
+        !transparent&&!sheetMoving&&runtime.buttonBackdrop.texture()?&runtime.buttonBackdrop:origin);
     if(menu.sheetPercent) {
         const SDL_FRect grip{panel.x+panel.w*.5f-26.f,panel.y+8.f,52.f,4.f};
         SDL_SetRenderDrawColor(ctx.ren,185,205,222,235);SDL_RenderFillRect(ctx.ren,&grip);
@@ -2166,8 +2187,10 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             CharacterCreator::Pose::Jump, CharacterCreator::Pose::Slide};
         const char* names[]{"IDLE", "RUN", "JUMP", "SLIDE"};
         const SDL_Rect card{panel.x + panel.w - 88, panel.y + 8, 72, 78};
-        SDL_SetRenderDrawColor(ctx.ren, 25, 36, 50, 255);
-        SDL_RenderFillRect(ctx.ren, &card);
+        if (!transparent) {
+            SDL_SetRenderDrawColor(ctx.ren, 25, 36, 50, 255);
+            SDL_RenderFillRect(ctx.ren, &card);
+        }
         SDL_FRect sprite{card.x + 21.0f, card.y + 5.0f, 30, 56};
         if (scene == 3) { sprite.y += 20; sprite.h -= 20; }
         const float jumpPhase = std::fmod(time, 2.0f) / 2.0f;
@@ -2261,8 +2284,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             const std::string sliderLabel = label + ": " + std::to_string((int)std::lround(value * 100.0f / 128.0f)) + "%";
             const int textScale = MeasureTextWidth(2, sliderLabel) <= r.w - 16 ? 2 : 1;
             if(UnifiedMenu::enabled()) {
-                UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false,
-                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
+                UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false);
                 UnifiedMenu::label(ctx.ren,SDL_Rect{r.x+4,r.y+4,r.w-8,std::max(1,r.h-36)},
                     UnifiedMenu::forAction(item.command,item.arg),sliderLabel,textScale);
             } else DrawGameText(ctx.ren, r.x + (r.w - MeasureTextWidth(textScale, sliderLabel)) / 2, r.y + 8, textScale, sliderLabel);
@@ -2306,17 +2328,15 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
                 if(runtime.vars["feature_experiments_next"]=="ENABLED")glyph=UnifiedMenu::Icon::ToggleOn;
             }
             const bool disabled=item.command=="updater"&&!runtime.updater.canAct();
-            UnifiedMenu::button(ctx.ren,r,isSelected,UnifiedMenu::destructive(glyph),255,disabled,
-                UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
+            UnifiedMenu::button(ctx.ren,r,isSelected,UnifiedMenu::destructive(glyph),255,disabled);
             UnifiedMenu::label(ctx.ren,r,glyph,label,2,255,item.labelHorizontal==SlimMenuLayout::Align::Start,disabled);
             continue;
         }
-        if (runtime.menuTexture) {
+        if (!UnifiedMenu::enabled() && runtime.menuTexture) {
             const Uint8 brightness = isSelected ? 255 : 205;
             SDL_SetTextureColorMod(runtime.menuTexture, brightness, brightness, brightness);
         }
-        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false,
-                    UnifiedMenu::artwork(runtime.menuTexture,runtime.menuFrames));
+        if(UnifiedMenu::enabled()) UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false);
         else drawFrostedMenuButton(runtime, ctx.ren, r,
             isSelected ? SDL_Color{96,116,134,255} : SDL_Color{54,74,92,255}, sheetMoving?nullptr:&runtime.buttonBackdrop);
         if (runtime.menuTexture) SDL_SetTextureColorMod(runtime.menuTexture, 255, 255, 255);
@@ -2400,8 +2420,30 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
     else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
     renderMenu(menu, runtime, ctx, selected, prepared ? *prepared : computed);
     runtime.hasRenderedMenu = true;
+    // Scripted menus have only a render rate. Sample actual presented frames,
+    // not the simulation cap or the animation update rate.
+    const Uint64 fpsNow = SDL_GetTicks();
+    if (!runtime.fpsSampleTicks) runtime.fpsSampleTicks = fpsNow;
+    ++runtime.fpsSampleFrames;
+    if (fpsNow-runtime.fpsSampleTicks >= 250) {
+        runtime.menuFps = double(runtime.fpsSampleFrames)*1000.0/double(fpsNow-runtime.fpsSampleTicks);
+        runtime.fpsSampleFrames=0;
+        runtime.fpsSampleTicks=fpsNow;
+    }
+    if (ctx.defaultShowFpsCounter && *ctx.defaultShowFpsCounter && !runtime.difficultyPopupOpen) {
+        const int w=ctx.baseScreenW,h=ctx.baseScreenH;
+        const auto prefs=UiScale::preferences;
+        const int edge=UiScale::safePadding(w,h,20+UiScale::clampEdgePadding(prefs.edge));
+        const int width=std::max(0,(w-2*edge)/4);
+        const auto& activeLayout=prepared?*prepared:computed;
+        // A slide-up sheet reserves the space underneath the overlay.
+        const int bottom=menu.sheetPercent?std::min(h-edge,activeLayout.window.y-8):h-edge;
+        const auto card=FpsCounter::layout({w-edge-width,edge,width,std::max(0,bottom-edge)},
+            UiScale::menuScreenMultiplier(w,h)*UiScale::multiplier(prefs.percent),prefs.menu,1);
+        FpsCounter::draw(ctx.ren,card,FpsCounter::Mode::Render,0,runtime.menuFps,false);
+    }
     if (runtime.difficultyPopupOpen) {
-        if (runtime.difficultyBackdrop.capture(ctx.ren,ctx.gameTarget)) runtime.difficultyBackdrop.draw(ctx.ren);
+        if (runtime.difficultyBackdrop.capture(ctx.ren,ctx.gameTarget,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal) && !UnifiedMenu::enabled()) runtime.difficultyBackdrop.draw(ctx.ren);
     } else runtime.difficultyBackdrop.reset();
     if (ctx.drawNotifications) ctx.drawNotifications(ctx.baseScreenW, ctx.baseScreenH);
     SDL_SetRenderTarget(ctx.ren, nullptr);
@@ -2519,6 +2561,13 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if (command == "graphics_select" || command == "graphics_restart") {
+        if (currentMenu != "settingsgraphics" || !ctx.graphics) return SlimMenuExit::Continue;
+        if (command == "graphics_select" && ctx.graphics->select(arg))
+            runtime.vars["__reload_menu"] = "1";
+        if (command == "graphics_restart" && ctx.restartGame && ctx.graphics->apply()) ctx.restartGame();
+        return SlimMenuExit::Continue;
+    }
     if(command=="toggle_feature_experiments" || command=="override_feature_experiment") {
         if(currentMenu!="settingsexperiments") return SlimMenuExit::Continue;
         bool saved=false;
@@ -3248,6 +3297,14 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
+    if (command == "cycle_fps_counter_mode") {
+        if (currentMenu == "settingsdisplay" && ctx.fpsCounterMode) {
+            *ctx.fpsCounterMode = FpsCounter::next(*ctx.fpsCounterMode);
+            if (ctx.saveClientSettings) ctx.saveClientSettings();
+            runtime.vars["__reload_menu"] = "1";
+        }
+        return SlimMenuExit::Continue;
+    }
     if (command == "cycle_ios_background_audio") {
         if (PLATFORMER_IOS && ctx.iosBackgroundAudio) {
             *ctx.iosBackgroundAudio = IosBackgroundAudio::next(*ctx.iosBackgroundAudio);
@@ -3257,7 +3314,8 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "toggle") {
-        (void)toggleBool(arg, ctx);
+        if (toggleBool(arg, ctx) && normalizeVarName(arg) == "show_fps_counter")
+            runtime.vars["__reload_menu"] = "1";
         return SlimMenuExit::Continue;
     }
     if (command == "bind") {
@@ -3371,7 +3429,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         }else{runtime.sheetOwner.clear();runtime.sheetOpenedAt=runtime.sheetClosingAt=0;}
         const bool enteringDialog = menu.dialogWidth > 0 && !runtime.dialogOpen;
         if (enteringDialog && runtime.hasRenderedMenu)
-            runtime.dialogCaptured = runtime.dialogBackdrop.capture(ctx.ren, ctx.gameTarget);
+            runtime.dialogCaptured = runtime.dialogBackdrop.capture(ctx.ren,ctx.gameTarget,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled());
         if (menu.dialogWidth <= 0 && runtime.dialogOpen) {
             runtime.dialogBackdrop.reset();
             runtime.dialogCaptured = false;

@@ -5,6 +5,10 @@
 #include <fstream>
 #include "BuildInfo.h"
 #include "AssetPath.h"
+#include "LevelLoadSafety.h"
+#include "DataExecutionProtection.h"
+#include <new>
+#include <stdexcept>
 #include "IntegratedLevelServer.h"
 #include <memory>
 #include "NetworkTransport.h"
@@ -166,17 +170,29 @@ std::string androidHttpGetViaJava(const std::string& url, int timeoutMs, const s
         return {};
     }
     std::string out;
+    bool memoryError = false;
     if (jout) {
-        const char* chars = env->GetStringUTFChars(jout, nullptr);
-        if (chars) {
-            out = chars;
-            env->ReleaseStringUTFChars(jout, chars);
+        const auto length=static_cast<size_t>(env->GetStringUTFLength(jout));
+        if(length>LevelLoadSafety::readLimit) memoryError=true;
+        else {
+            const char* chars = env->GetStringUTFChars(jout, nullptr);
+            if (chars) {
+                try { out.assign(chars,length); } catch (...) { memoryError=true; }
+                env->ReleaseStringUTFChars(jout, chars);
+            } else {
+                if(env->ExceptionCheck()) env->ExceptionClear();
+                memoryError=true;
+            }
         }
         env->DeleteLocalRef(jout);
     }
     env->DeleteLocalRef(jurl);
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
+    if(memoryError || out=="DF_HTTP_MEMORY_LIMIT_EXCEEDED") {
+        if(LevelLoadSafety::readLimit!=std::numeric_limits<size_t>::max()) throw LevelLoadSafety::MemoryError{};
+        return {};
+    }
     return out;
 }
 #endif
@@ -229,6 +245,7 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         const auto service=activeIntegratedServer();
         if(!service)return {};
         const auto response=service->request("GET",path.substr(virtualOrigin.size()),"",PLATFORMER_CLIENT_VERSION_ID);
+        LevelLoadSafety::checkReadSize(response.body.size());
         return response.status==200?response.body:std::string{};
     }
     const std::string resolved = ResolveAssetPath(path);
@@ -255,14 +272,18 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
         curl_easy_setopt(curl, CURLOPT_USERAGENT, PLATFORMER_CLIENT_USER_AGENT);
-        struct TextResponse { std::string* body; bool update; } response{&body, updateManifest};
+        const size_t limit=updateManifest?std::min<size_t>(LevelLoadSafety::readLimit,1024u*1024u):LevelLoadSafety::readLimit;
+        struct TextResponse { std::string* body; size_t limit; bool memoryError=false; } response{&body,limit};
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
                          +[](char* ptr, size_t size, size_t nmemb, void* userdata) -> size_t {
                              auto& response = *static_cast<TextResponse*>(userdata);
-                             if (size != 0 && nmemb > SIZE_MAX / size) return 0;
-                             const size_t bytes = size * nmemb;
-                             if (response.update && bytes > 1024 * 1024 - response.body->size()) return 0;
-                             response.body->append(ptr, bytes);
+                             if (!LevelLoadSafety::canAppend(response.body->size(),size,nmemb,response.limit)) {
+                                 response.memoryError=true; return 0;
+                             }
+                             const size_t bytes=size*nmemb;
+                             // Exceptions must never unwind through libcurl's C callback.
+                             try { response.body->append(ptr, bytes); }
+                             catch (...) { response.memoryError=true; return 0; }
                              return bytes;
                          });
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
@@ -273,6 +294,10 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
         curl_easy_getinfo(curl, CURLINFO_TOTAL_TIME, &totalSecs);
         curl_easy_cleanup(curl);
         if (authHeaders) curl_slist_free_all(authHeaders);
+        if (response.memoryError) {
+            if (LevelLoadSafety::readLimit!=std::numeric_limits<size_t>::max()) throw LevelLoadSafety::MemoryError{};
+            return {};
+        }
         const auto t1 = std::chrono::steady_clock::now();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         if (rc == CURLE_ABORTED_BY_CALLBACK || code == 426) return {};
@@ -342,9 +367,16 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
             continue;
         }
 
-        std::vector<char> data(static_cast<size_t>(sz));
-        const size_t got = static_cast<size_t>(SDL_ReadIO(io, data.data(), data.size()));
-        SDL_CloseIO(io);
+        // Reject unrepresentable or over-budget sizes before allocating.
+        if (static_cast<Uint64>(sz)>std::numeric_limits<size_t>::max() ||
+            static_cast<Uint64>(sz)>LevelLoadSafety::readLimit) {
+            SDL_CloseIO(io);
+            throw LevelLoadSafety::MemoryError{};
+        }
+        std::unique_ptr<SDL_IOStream,decltype(&SDL_CloseIO)> stream(io,SDL_CloseIO);
+        std::string data(static_cast<size_t>(sz),'\0');
+        const size_t got=SDL_ReadIO(stream.get(),data.data(),data.size());
+        stream.reset();
         if (got != data.size()) {
             if (attempt == kAssetReadAttempts) {
                 if (shouldLogAssetPath(path)) {
@@ -361,12 +393,24 @@ static std::string readTextContent(const std::string& path, bool updateManifest)
             SDL_Log("ASSET READ: ok path='%s' resolved='%s' bytes=%d",
                     path.c_str(), resolved.c_str(), (int)data.size());
         }
-        return std::string(data.begin(), data.end());
+        return data;
     }
     return {};
 }
 
-std::string ReadTextFile(const std::string& path) { return readTextContent(path, false); }
+std::string ReadTextFile(const std::string& path) {
+    auto body=readTextContent(path,false);
+    // Verify the actual pages of scoped, untrusted level reads, including
+    // downloads and the Android JNI bridge. Other ordinary heap allocations
+    // already inherit the checked process NX policy without per-read scans.
+    if (DataExecutionProtection::required &&
+        LevelLoadSafety::readLimit!=std::numeric_limits<std::size_t>::max() &&
+        !DataExecutionProtection::dataRangeIsNx(body.data(),body.size())) {
+        SDL_LogError(SDL_LOG_CATEGORY_ERROR,"Level source buffer is not verified as non-executable");
+        throw LevelLoadSafety::MemoryError{};
+    }
+    return body;
+}
 
 std::string ReadUpdateManifest(const std::string& url) {
     if (!isHttpUrl(url)) return {};

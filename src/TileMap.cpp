@@ -1,6 +1,8 @@
 #include "TileMap.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 template<class Tile>
 static void collectTileRects(
@@ -41,12 +43,14 @@ TileMap::TileMap() {
 }
 
 void TileMap::resize(int W,int H){
-    w=W; h=H;
-    solid.assign(w*h,0);
-    semisolid.assign(w*h,0);
-    water.assign(w*h,0);
-    tileIds.assign(w*h,0);
-    bg.assign(w*h,0);
+    if(W<=0 || H<=0 || W>std::numeric_limits<int>::max()/H)
+        throw std::length_error("Invalid tile map dimensions");
+    const auto count=static_cast<size_t>(W)*static_cast<size_t>(H);
+    // Construct all layers before replacing any existing storage/dimensions.
+    std::vector<unsigned char> newSolid(count),newSemi(count),newWater(count);
+    std::vector<unsigned short> newTiles(count),newBg(count);
+    solid.swap(newSolid);semisolid.swap(newSemi);water.swap(newWater);
+    tileIds.swap(newTiles);bg.swap(newBg);w=W;h=H;
 }
 
 unsigned char TileMap::getSolid(int x,int y) const{

@@ -10,6 +10,8 @@
 #include <fstream>
 #include <cerrno>
 #include <cstring>
+#include <algorithm>
+#include <cctype>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -192,6 +194,19 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     // System runtime data only. No home, Documents, Downloads, credentials or arbitrary /tmp access.
     for(auto p:{"/usr","/lib","/lib64","/etc/fonts","/etc/ssl","/etc/pki","/etc/ld.so.cache","/etc/hosts","/etc/resolv.conf","/etc/nsswitch.conf","/etc/localtime","/etc/os-release","/etc/alsa","/var/cache/fontconfig","/sys/devices","/sys/class/drm","/proc/self"})allow(p,read);
     for(auto p:{"/dev/null","/dev/zero","/dev/urandom","/dev/random","/dev/dri","/dev/snd","/dev/shm"})allow(p,read|write);
+    // Keep access to the precise graphics runtime configuration and GPU
+    // device nodes; do not broaden access to the user's files or all of /dev.
+    for(auto p:{"/etc/vulkan/icd.d","/etc/vulkan/implicit_layer.d","/etc/glvnd/egl_vendor.d",
+                "/etc/drirc","/etc/drirc.d","/proc/driver/nvidia/gpus","/proc/driver/nvidia/version"})allow(p,read);
+    for(auto p:{"/dev/nvidiactl","/dev/nvidia-modeset","/dev/nvidia-uvm","/dev/nvidia-uvm-tools"})allow(p,read|write);
+    std::error_code deviceError;
+    for(std::filesystem::directory_iterator it("/dev",deviceError),end;!deviceError&&it!=end;it.increment(deviceError)) {
+        const auto name=it->path().filename().string();
+        if(name.rfind("nvidia",0)!=0||name.size()==6||
+           !std::all_of(name.begin()+6,name.end(),[](unsigned char c){return std::isdigit(c);}))continue;
+        std::error_code typeError;
+        if(it->is_character_file(typeError)&&!typeError)allow(it->path(),read|write);
+    }
     const auto home=std::getenv("HOME");
     if(home) { allow(std::filesystem::path(home)/".config/pulse",read); allow(std::filesystem::path(home)/".config/pipewire",read); }
     // PulseAudio validates its runtime directory even when connecting to an
@@ -360,12 +375,23 @@ int windowsLaunch() {
          &&AllocateAndInitializeSid(&authority,2,SECURITY_CAPABILITY_BASE_RID,3,0,0,0,0,0,0,&localNetwork);
     SID_AND_ATTRIBUTES capabilities[2]={{internet,SE_GROUP_ENABLED},{localNetwork,SE_GROUP_ENABLED}};
     SECURITY_CAPABILITIES security{};security.AppContainerSid=sid;security.Capabilities=capabilities;security.CapabilityCount=2;
-    SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+    // The x86 child's DEP is established by CreateProcess, before its loader
+    // reads or maps any game files. x64 Windows enforces DEP independently.
+#if defined(_M_IX86) || defined(__i386__)
+    constexpr DWORD attributeCount=2;
+    DWORD64 mitigation=PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE;
+#else
+    constexpr DWORD attributeCount=1;
+#endif
+    SIZE_T bytes=0;InitializeProcThreadAttributeList(nullptr,attributeCount,0,&bytes);
     std::vector<unsigned char> storage(bytes);
     auto attributes=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    bool initialized=InitializeProcThreadAttributeList(attributes,1,0,&bytes)!=FALSE;
+    bool initialized=InitializeProcThreadAttributeList(attributes,attributeCount,0,&bytes)!=FALSE;
     ok=ok&&initialized;
     if(ok)ok=UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,&security,sizeof(security),nullptr,nullptr)!=FALSE;
+#if defined(_M_IX86) || defined(__i386__)
+    if(ok)ok=UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,&mitigation,sizeof(mitigation),nullptr,nullptr)!=FALSE;
+#endif
     // The broker chooses the save directory; the child may use it only with an actual AppContainer token.
     const auto oldRoot=ProcessEnvironment::wide(L"DF_SANDBOX_SAVE_ROOT");
     SetEnvironmentVariableW(L"DF_SANDBOX_SAVE_ROOT",save.c_str());
