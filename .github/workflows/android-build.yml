@@ -70,6 +70,7 @@ jobs:
         run: |
           python3 -m unittest discover -s comp -p test_native_nx.py
           python3 -m unittest discover -s comp -p test_linux_pipewire_port.py
+          python3 -m unittest discover -s comp -p test_dependency_packs.py
           g++ -std=c++17 -O2 -Wl,-z,noexecstack,-z,separate-code -Isrc tests/DataExecutionProtectionTest.cpp -o /tmp/data_execution_protection_test
           /tmp/data_execution_protection_test
           python3 comp/check-native-nx.py /tmp/data_execution_protection_test
@@ -288,23 +289,31 @@ jobs:
         with:
           arch: ${{ matrix.windows_arch }}
 
-      - name: Checkout vcpkg
+      - name: Resolve desktop dependency pack
+        id: dependency
+        shell: bash
+        run: python3 comp/dependency-packs.py info --target "${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned vcpkg
         uses: actions/checkout@v4
         with:
           repository: microsoft/vcpkg
-          # Keep the old-libc build on the dependency set validated in its container.
-          ref: ${{ runner.os == 'Linux' && 'ba33ef1a2fb3c6519e819cd767bb8fd1677f1323' || 'master' }}
+          ref: ${{ steps.dependency.outputs.vcpkg_ref }}
           path: .ci/vcpkg
 
-      - name: Cache vcpkg packages
+      - name: Cache fallback compiled dependencies
+        id: dependency_cache
         uses: actions/cache@v5
         with:
           path: |
-            .ci/vcpkg/downloads
-            .ci/vcpkg/buildtrees
-            .ci/vcpkg/packages
-            .ci/vcpkg/installed
-          key: vcpkg-glibc231-v1-${{ runner.os }}-${{ matrix.triplet }}-${{ hashFiles('CMakeLists.txt', '.github/workflows/android-build.yml', 'comp/build-linux-compatible.sh', 'comp/prepare-linux-pipewire.py', 'comp/patches/**') }}
+            .ci/dependency-packs/cache
+            .ci/dependency-packs/linux-tools.tar.gz
+          key: dependency-pack-fallback-${{ steps.dependency.outputs.tag }}
+
+      - name: Restore dependency pack
+        if: steps.dependency_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 comp/dependency-packs.py restore --target "${{ matrix.platform }}"
 
       - name: Bootstrap vcpkg
         if: runner.os == 'Windows'
@@ -318,24 +327,12 @@ jobs:
             & (Join-Path $vcpkgRoot "bootstrap-vcpkg.sh") -disableMetrics
           }
 
-      - name: Install desktop dependencies
+      - name: Install desktop dependencies from binary cache
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $vcpkgRoot = Join-Path $env:GITHUB_WORKSPACE ".ci/vcpkg"
-          $env:VCPKG_ROOT = $vcpkgRoot
-          $vcpkgExe = if ($env:RUNNER_OS -eq "Windows") { Join-Path $vcpkgRoot "vcpkg.exe" } else { Join-Path $vcpkgRoot "vcpkg" }
-          if ($env:RUNNER_OS -eq "Windows") {
-            $localMixerPrefix = Join-Path $env:GITHUB_WORKSPACE "deps/windows-sdl3-mixer/SDL3_mixer-3.1.2"
-            if (-not (Test-Path (Join-Path $localMixerPrefix "cmake/SDL3_mixerConfig.cmake"))) {
-              throw "Bundled SDL3_mixer package is missing from deps/windows-sdl3-mixer."
-            }
-            $env:SDL3_mixer_DIR = Join-Path $localMixerPrefix "cmake"
-            $env:CMAKE_PREFIX_PATH = if ($env:CMAKE_PREFIX_PATH) { "$localMixerPrefix;$env:CMAKE_PREFIX_PATH" } else { $localMixerPrefix }
-            & $vcpkgExe install sdl3 "sdl3-image[png,jpeg]" sdl3-ttf curl nlohmann-json vulkan-headers --triplet "${{ matrix.triplet }}" --vcpkg-root $vcpkgRoot
-          } else {
-            & $vcpkgExe install sdl3 "sdl3-image[png,jpeg]" sdl3-ttf "sdl3-mixer[mpg123]" curl nlohmann-json vulkan-headers --triplet "${{ matrix.triplet }}" --vcpkg-root $vcpkgRoot
-          }
+          python comp/dependency-packs.py install --target "${{ matrix.platform }}"
+          if ($LASTEXITCODE -ne 0) { throw "Desktop dependency installation failed" }
 
       - name: Configure
         if: runner.os == 'Windows'
@@ -623,17 +620,14 @@ jobs:
         with:
           validate-wrappers: false
 
+      - name: Restore Android precompiled dependency pack
+        run: python3 comp/dependency-packs.py restore --target android-universal
+
       - name: Build native Android game library
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ABIS: arm64-v8a,armeabi-v7a,x86_64,x86
           ANDROID_ALLOW_NO_CURL: "1"
-          FORCE_REBUILD_SDL: "1"
-          SDL_REF: release-3.4.x
-          SDL_IMAGE_REF: release-3.4.x
-          SDL_TTF_REF: release-3.4.x
-          SDL_MIXER_REF: release-3.2.x
-          SDL_REQUIRED_VERSION: 3.4.0
           STRIP_ANDROID_SO: "0"
           TERM: xterm
         run: |
@@ -825,38 +819,33 @@ jobs:
           bash build/ios-package-smoke.sh
           IOS_SMOKE_PLIST_FORMAT=binary bash build/ios-package-smoke.sh
 
-      - name: Checkout vcpkg
+      - name: Resolve iOS dependency pack
+        id: dependency
+        run: python3 comp/dependency-packs.py info --target ios-arm64 >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned vcpkg
         uses: actions/checkout@v4
         with:
           repository: microsoft/vcpkg
+          ref: ${{ steps.dependency.outputs.vcpkg_ref }}
           path: .ci/vcpkg
 
-      - name: Cache vcpkg packages
+      - name: Cache fallback compiled dependencies
+        id: dependency_cache
         uses: actions/cache@v5
         with:
-          path: |
-            .ci/vcpkg/downloads
-            .ci/vcpkg/buildtrees
-            .ci/vcpkg/packages
-            .ci/vcpkg/installed
-          key: vcpkg-ios-${{ matrix.triplet }}-${{ hashFiles('CMakeLists.txt', '.github/workflows/android-build.yml', 'build/ios.sh', 'build/ios-package-smoke.sh', 'cmake/PackageIosApp.cmake', 'cmake/ValidateIosPackage.cmake', 'cmake/ValidateIosPackageManifest.cmake', 'cmake/NormalizeIosSdk.cmake', 'cmake/IosRequiredBundleEntries.cmake', 'cmake/IosBundledProjectFiles.cmake', 'cmake/LaunchScreen.storyboard', 'cmake/iOSInfo.plist.in', 'cmake/vcpkg-triplets/arm64-ios-device-release.cmake', 'cmake/vcpkg-triplets/*.cmake', 'Android/app/src/main/res/drawable/android_icon_192.png') }}
+          path: .ci/dependency-packs/cache
+          key: dependency-pack-fallback-${{ steps.dependency.outputs.tag }}
+
+      - name: Restore iOS dependency pack
+        if: steps.dependency_cache.outputs.cache-hit != 'true'
+        run: python3 comp/dependency-packs.py restore --target ios-arm64
 
       - name: Bootstrap vcpkg
         run: ./.ci/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
-      - name: Install iOS dependencies
-        env:
-          PLATFORMER_IOS_DEPLOYMENT_TARGET: "15.0"
-        run: |
-          ./.ci/vcpkg/vcpkg install \
-            sdl3 \
-            "sdl3-image[png,jpeg]" \
-            sdl3-ttf \
-            "sdl3-mixer[mpg123]" \
-            curl \
-            nlohmann-json \
-            --triplet "${{ matrix.triplet }}" \
-            --overlay-triplets "${GITHUB_WORKSPACE}/cmake/vcpkg-triplets"
+      - name: Install iOS dependencies from binary cache
+        run: python3 comp/dependency-packs.py install --target ios-arm64
 
       - name: Prepare iOS signing
         id: ios-signing

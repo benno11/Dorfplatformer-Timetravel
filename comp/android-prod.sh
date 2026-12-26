@@ -4,6 +4,12 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-}}"
 IFS=',' read -r -a ABI_LIST <<< "${ABIS:-${ABI:-arm64-v8a}}"
+# Use the downloaded precompiled prefix when available. The tracked native
+# libraries remain an offline fallback; gameplay code is always compiled.
+dependency_root="${REPO_ROOT}/deps/android-install"
+if [[ -d "${REPO_ROOT}/.ci/dependency-packs/android-install" ]]; then
+  dependency_root="${REPO_ROOT}/.ci/dependency-packs/android-install"
+fi
 
 if [[ -z "${ANDROID_NDK_HOME}" ]]; then
   echo "ANDROID_NDK_HOME is required for Android native builds." >&2
@@ -23,12 +29,12 @@ for abi in "${ABI_LIST[@]}"; do
   sdl3_ttf_dir=""
   sdl3_mixer_dir=""
   cmake_prefix_path="${CMAKE_PREFIX_PATH:-}"
-  if [[ -d "${REPO_ROOT}/deps/android-install/${abi}/SDL" ]]; then
-    sdl3_dir="${REPO_ROOT}/deps/android-install/${abi}/SDL/lib/cmake/SDL3"
-    sdl3_image_dir="${REPO_ROOT}/deps/android-install/${abi}/SDL_image/lib/cmake/SDL3_image"
-    sdl3_ttf_dir="${REPO_ROOT}/deps/android-install/${abi}/SDL_ttf/lib/cmake/SDL3_ttf"
-    sdl3_mixer_dir="${REPO_ROOT}/deps/android-install/${abi}/SDL_mixer/lib/cmake/SDL3_mixer"
-    cmake_prefix_path="${REPO_ROOT}/deps/android-install/${abi}/SDL:${REPO_ROOT}/deps/android-install/${abi}/SDL_image:${REPO_ROOT}/deps/android-install/${abi}/SDL_ttf:${REPO_ROOT}/deps/android-install/${abi}/SDL_mixer:${cmake_prefix_path}"
+  if [[ -d "${dependency_root}/${abi}/SDL" ]]; then
+    sdl3_dir="${dependency_root}/${abi}/SDL/lib/cmake/SDL3"
+    sdl3_image_dir="${dependency_root}/${abi}/SDL_image/lib/cmake/SDL3_image"
+    sdl3_ttf_dir="${dependency_root}/${abi}/SDL_ttf/lib/cmake/SDL3_ttf"
+    sdl3_mixer_dir="${dependency_root}/${abi}/SDL_mixer/lib/cmake/SDL3_mixer"
+    cmake_prefix_path="${dependency_root}/${abi}/SDL:${dependency_root}/${abi}/SDL_image:${dependency_root}/${abi}/SDL_ttf:${dependency_root}/${abi}/SDL_mixer:${cmake_prefix_path}"
   fi
 
   build_dir="${REPO_ROOT}/build/android/${abi}"

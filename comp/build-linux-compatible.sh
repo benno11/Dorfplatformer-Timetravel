@@ -19,42 +19,55 @@ curl --fail --location --retry 3 \
 echo "8b4848725a2705e5b1612f2135c44300716690ba762368ab87df127e9a5ed416  $uapi_archive" | sha256sum --check
 # Debian linux-libc-dev 6.12.117-1: extract declarations only; no package hooks.
 dpkg-deb --extract "$uapi_archive" /
-# Recent dependency configure scripts need Autoconf >= 2.70. Building the
-# tool from source upgrades tooling without upgrading the glibc baseline.
-autoconf_version=2.72
-autoconf_archive="/tmp/autoconf-${autoconf_version}.tar.xz"
-curl --fail --location --retry 3 "https://ftp.gnu.org/gnu/autoconf/autoconf-${autoconf_version}.tar.xz" -o "$autoconf_archive"
-echo "ba885c1319578d6c94d46e9b0dceb4014caafe2490e437a0dbca3f270a223f5a  $autoconf_archive" | sha256sum --check
-tar -xJf "$autoconf_archive" -C /tmp
-(
-  cd "/tmp/autoconf-${autoconf_version}"
-  ./configure --prefix=/opt/df-build-tools
-  make -j"$(nproc)"
-  make install
-)
-export PATH="/opt/df-build-tools/bin:$PATH"
-autoconf --version
-# Meson and other build tools require a newer Python than Focal's 3.8.
-# Compile it against this container's libc rather than importing a newer distro.
-python_version=3.12.12
-python_archive="/tmp/Python-${python_version}.tar.xz"
-curl --fail --location --retry 3 "https://www.python.org/ftp/python/${python_version}/Python-${python_version}.tar.xz" -o "$python_archive"
-echo "fb85a13414b028c49ba18bbd523c2d055a30b56b18b92ce454ea2c51edc656c4  $python_archive" | sha256sum --check
-tar -xJf "$python_archive" -C /tmp
-(
-  cd "/tmp/Python-${python_version}"
-  ./configure --prefix=/opt/df-build-tools --with-ensurepip=install
-  make -j"$(nproc)"
-  make install
-)
-ln -sf python3.12 /opt/df-build-tools/bin/python3
-python3 --version
-python3 -c 'import ssl, sqlite3, ctypes; assert ssl.OPENSSL_VERSION'
-python3 -m pip install --no-cache-dir 'cmake==3.31.10'
+# The pack stores tools built in this exact glibc 2.31 environment. A
+# missing pack falls back to compiling them; never use newer host binaries.
+pack_dir="$PWD/.ci/dependency-packs"
+mkdir -p "$pack_dir/cache"
+if [[ -f "$pack_dir/linux-tools.tar.gz" ]]; then
+  python3 comp/dependency-packs.py verify-tools --tools "$pack_dir/linux-tools.tar.gz"
+  tar --no-same-owner -xzf "$pack_dir/linux-tools.tar.gz" -C /opt
+  export PATH="/opt/df-build-tools/bin:$PATH"
+  autoconf --version
+  python3 --version
+  python3 -c 'import ssl, sqlite3, ctypes; assert ssl.OPENSSL_VERSION'
+  cmake --version
+else
+  # Recent dependency configure scripts need Autoconf >= 2.70. Building the
+  # tool from source upgrades tooling without upgrading the glibc baseline.
+  autoconf_version=2.72
+  autoconf_archive="/tmp/autoconf-${autoconf_version}.tar.xz"
+  curl --fail --location --retry 3 "https://ftp.gnu.org/gnu/autoconf/autoconf-${autoconf_version}.tar.xz" -o "$autoconf_archive"
+  echo "ba885c1319578d6c94d46e9b0dceb4014caafe2490e437a0dbca3f270a223f5a  $autoconf_archive" | sha256sum --check
+  tar -xJf "$autoconf_archive" -C /tmp
+  (
+    cd "/tmp/autoconf-${autoconf_version}"
+    ./configure --prefix=/opt/df-build-tools
+    make -j"$(nproc)"
+    make install
+  )
+  export PATH="/opt/df-build-tools/bin:$PATH"
+  autoconf --version
+  # Meson and other build tools require a newer Python than Focal's 3.8.
+  # Compile it against this container's libc rather than importing a newer distro.
+  python_version=3.12.12
+  python_archive="/tmp/Python-${python_version}.tar.xz"
+  curl --fail --location --retry 3 "https://www.python.org/ftp/python/${python_version}/Python-${python_version}.tar.xz" -o "$python_archive"
+  echo "fb85a13414b028c49ba18bbd523c2d055a30b56b18b92ce454ea2c51edc656c4  $python_archive" | sha256sum --check
+  tar -xJf "$python_archive" -C /tmp
+  (
+    cd "/tmp/Python-${python_version}"
+    ./configure --prefix=/opt/df-build-tools --with-ensurepip=install
+    make -j"$(nproc)"
+    make install
+  )
+  ln -sf python3.12 /opt/df-build-tools/bin/python3
+  python3 --version
+  python3 -c 'import ssl, sqlite3, ctypes; assert ssl.OPENSSL_VERSION'
+  python3 -m pip install --no-cache-dir 'cmake==3.31.10'
+  tar -czf "$pack_dir/linux-tools.tar.gz.tmp" -C /opt df-build-tools
+  mv "$pack_dir/linux-tools.tar.gz.tmp" "$pack_dir/linux-tools.tar.gz"
+fi
 export VCPKG_ROOT="$PWD/.ci/vcpkg"
-# A separate cache namespace prevents reuse of packages built on a newer host.
-export VCPKG_DEFAULT_BINARY_CACHE="$PWD/.ci/linux-glibc231-cache"
-mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
 "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 # SDL needs the D-Bus client, not a newly built systemd service manager.
 # Disable only the port's optional at_console systemd integration; preserve
@@ -79,9 +92,11 @@ cp comp/patches/pipewire-c99-labels.patch "$overlay_ports/pipewire/"
 # GitLab-generated archive bytes can change independently of the release.
 # Fetch and verify the exact upstream release commit through its Git mirror.
 python3 comp/prepare-linux-pipewire.py "$overlay_ports/pipewire"
-"$VCPKG_ROOT/vcpkg" install 'sdl3[wayland,x11]' 'sdl3-image[png,jpeg]' sdl3-ttf 'sdl3-mixer[mpg123]' curl nlohmann-json vulkan-headers \
-  --triplet x64-linux --vcpkg-root "$VCPKG_ROOT" --clean-after-build \
-  --overlay-ports "$overlay_ports"
+python3 comp/dependency-packs.py install --target linux-x64 --overlay-ports "$overlay_ports"
+if [[ "${DEPENDENCY_PACK_BUILD_ONLY:-0}" == 1 ]]; then
+  echo "Linux dependency pack is ready; skipping game compilation."
+  exit 0
+fi
 cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
   -DPLATFORMER_LITE_EDITION="${PLATFORMER_LITE_EDITION:-OFF}" \
   -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \

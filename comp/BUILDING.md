@@ -70,6 +70,10 @@ Linux CI pins vcpkg to `ba33ef1a2fb3c6519e819cd767bb8fd1677f1323`,
 the dependency set validated with this toolchain. Update that pin only after
 rebuilding both editions and checking their ELF runtime requirements.
 
+## Precompiled dependency packs
+
+Native builds restore the matching precompiled dependencies and Linux build tools from the separate dependency-packs repository. See [Dependency packs](DEPENDENCY_PACKS.md) for the version lock, producer workflow, compatibility checks and fallback behavior.
+
 ## Build ID overrides
 
 The Build Game workflow stamps the same numeric `version_id` into every platform and edition before compiling or packaging. Timestamp-mode versions (3.0.1+) always use their shared UTC workflow creation timestamp in Unix epoch seconds (`BUILD_TIMESTAMP`); a different manual override is rejected. Locally the stamping script defaults to the current UTC time. For older versions, precedence is:
