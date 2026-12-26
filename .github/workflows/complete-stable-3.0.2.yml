@@ -1,0 +1,107 @@
+name: Complete stable 3.0.2 promotion
+on:
+  push:
+    branches: ['release/stable-3.0.2']
+    paths: ['.github/workflows/complete-stable-3.0.2.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: manual-stable
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/release/stable-3.0.2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RELEASE: draft-main-615
+      EXPECTED_BUILD_ID: '1798287404'
+      EXPECTED_SOURCE_COMMIT: d4deb3f614c4fe414fc476806852f1cc903dde0d
+      SOURCE_RUN_ID: '51946433347'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for the retried iOS build
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 110); do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")"
+            [ "$(jq -r '.head_sha' <<<"$run")" = "$EXPECTED_SOURCE_COMMIT" ]
+            if [ "$(jq -r '.run_attempt' <<<"$run")" -ge 2 ] && [ "$(jq -r '.status' <<<"$run")" = completed ]; then
+              [ "$(jq -r '.conclusion' <<<"$run")" = success ] || { echo "::error::Retried build did not succeed; stable pins have not been changed."; exit 1; }
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::Timed out waiting for the matching iOS build."
+          exit 1
+      - name: Verify the complete matching release
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, tempfile
+          from pathlib import Path
+          def gh(*args):
+              return subprocess.check_output(['gh', *args], text=True)
+          repo = os.environ['GITHUB_REPOSITORY']
+          tag = os.environ['SOURCE_RELEASE']
+          build = int(os.environ['EXPECTED_BUILD_ID'])
+          release = json.loads(gh('api', f'repos/{repo}/releases/tags/{tag}'))
+          commit = json.loads(gh('api', f'repos/{repo}/commits/{tag}'))['sha']
+          assert commit == os.environ['EXPECTED_SOURCE_COMMIT'], 'Release commit mismatch'
+          assert release['name'] == '3.0.2', 'Release version mismatch'
+          assets = {x['name']: x for x in release['assets']}
+          required = {'platformer-ios-device.ipa', 'platformer-ios-device.ipsw',
+                      'platformer-ios-device-manifest.json', 'platformer-ios-device-sha256.txt',
+                      'df-launcher-linux-x64.tar.gz', 'df-launcher-panel-x64-setup.exe',
+                      'df-launcher-panel-x86-setup.exe'}
+          indexes = {}
+          pins = []
+          for edition in ('full', 'lite'):
+              suffix = '-lite' if edition == 'lite' else ''
+              for target, filename in (
+                  ('windows-x64', f'platformer-x64-windows{suffix}-installer.exe'),
+                  ('windows-x86', f'platformer-x86-windows{suffix}-installer.exe'),
+                  ('linux-x64', f'platformer-x64-linux{suffix}.zip')):
+                  index = f'df-package-index-{target}-{edition}.json'
+                  indexes[index] = (target, edition)
+                  required.update((filename, index))
+                  pins.append(f'stable-{target}-{edition}')
+              prefix = 'platformer-android-lite-' if edition == 'lite' else ''
+              required.update(f'{prefix}app-{abi}-release.apk' for abi in ('arm64-v8a','armeabi-v7a','x86_64','x86'))
+              pins.append(f'stable-android-universal-{edition}')
+          pins.append('stable-ios-arm64-full')
+          missing = required - set(assets)
+          assert not missing, f'Missing release assets: {sorted(missing)}'
+          for name in required:
+              asset = assets[name]
+              assert asset['size'] > 0 and re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or ''), f'Unverified release asset: {name}'
+          with tempfile.TemporaryDirectory() as work:
+              gh('release', 'download', tag, '--repo', repo, '--pattern', 'df-package-index-*.json', '--dir', work)
+              for name, (target, edition) in indexes.items():
+                  data = (Path(work) / name).read_bytes()
+                  assert len(data) == assets[name]['size'] and 'sha256:'+hashlib.sha256(data).hexdigest() == assets[name]['digest']
+                  index = json.loads(data)
+                  assert (index['version'], int(index['version_id']), index['target'], index['edition']) == ('3.0.2', build, target, edition)
+                  for package in index['packages']:
+                      archive = assets[package['name']]
+                      assert archive['size'] == package['size'] and archive['digest'] == 'sha256:'+package['sha256']
+          # Never move a channel back from a more recent stable build.
+          for pin in pins:
+              with tempfile.TemporaryDirectory() as work:
+                  gh('release', 'download', pin, '--repo', repo, '--pattern', 'update-manifest.json', '--dir', work)
+                  manifest = json.loads((Path(work)/'update-manifest.json').read_text())
+                  assert int(manifest['version_id']) <= build, f'Newer stable build on {pin}'
+          if release['draft'] or release['prerelease']:
+              gh('release', 'edit', tag, '--repo', repo, '--draft=false', '--prerelease=false', '--latest')
+          print('Complete source release and all desktop package identities verified.')
+          PY
+      - name: Pin and verify stable platform manifests
+        env:
+          UPDATE_CHANNEL: stable
+          STABLE_ROLLOUT_PERCENT: '100'
+          DEFER_STABLE_API: '1'
+        run: python3 comp/pin-prerelease.py
+      - name: Report API handoff
+        run: echo "All nine stable platform/edition manifests now point to $SOURCE_RELEASE. The API repository synchronization publishes the global manifest after inspecting them." >> "$GITHUB_STEP_SUMMARY"
