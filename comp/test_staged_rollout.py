@@ -7,19 +7,24 @@ import types
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('desktop_launcher', Path(__file__).resolve().parents[1] / 'launcher-linux' / 'launcher.py')
+launcher_dir = Path(__file__).resolve().parents[1] / 'launcher-linux'
+spec = importlib.util.spec_from_file_location('desktop_launcher', launcher_dir / 'launcher.py')
 launcher = importlib.util.module_from_spec(spec)
-# The launcher only needs Tk for its window, not for update selection.
-try:
-    import tkinter
-except ImportError:
-    tkinter = types.ModuleType('tkinter')
-    tkinter.Tk = object
-    tkinter.filedialog = tkinter.messagebox = tkinter.ttk = types.SimpleNamespace()
-    with patch.dict(sys.modules, {'tkinter': tkinter}):
+# Loading a module by filename does not add its directory to sys.path.
+# Match the real launcher's sibling imports without modifying the test process
+# search path permanently.
+with patch.object(sys, 'path', [str(launcher_dir), *sys.path]):
+    # The launcher only needs Tk for its window, not for update selection.
+    try:
+        import tkinter
+    except ImportError:
+        tkinter = types.ModuleType('tkinter')
+        tkinter.Tk = object
+        tkinter.filedialog = tkinter.messagebox = tkinter.ttk = types.SimpleNamespace()
+        with patch.dict(sys.modules, {'tkinter': tkinter}):
+            spec.loader.exec_module(launcher)
+    else:
         spec.loader.exec_module(launcher)
-else:
-    spec.loader.exec_module(launcher)
 
 
 class StagedRolloutTests(unittest.TestCase):
