@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       selection_mode:
-        description: Select versions from the game updater or use legacy automatic workflow selection
+        description: Select versions from the game updater or use legacy automatic prerelease selection
         type: choice
         options:
           - updater
@@ -13,7 +13,6 @@ on:
   workflow_run:
     workflows: [Build Game, Update stable, Update prerelease, Weekly prerelease snapshot, Scheduled build 400, Scheduled stable build 500]
     types: [completed]
-    branches: [main, nightly]
   schedule:
     - cron: '23 */6 * * *'
     # Reconcile GitHub Pages/API propagation during the scheduled stable rollout.
@@ -37,7 +36,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s comp -p test_sidestore.py
   publish:
-    if: github.event_name != 'pull_request'
+    # workflow_run is privileged: do not publish from fork or PR runs.
+    # A failed overall Build Game run can still contain a successful iOS package.
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request' &&
+      (github.event.workflow_run.name == 'Build Game' ||
+      github.event.workflow_run.head_branch == 'main' ||
+      github.event.workflow_run.head_branch == 'nightly')))
     needs: test
     runs-on: ubuntu-latest
     permissions:

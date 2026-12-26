@@ -68,6 +68,43 @@ class ChannelsTest(unittest.TestCase):
             c.promote(dt.datetime(2026, 12, 22, tzinfo=c.UTC))
         self.assertEqual(upload.call_args.args[1]['version_id'], 500)
 
+    def test_development_build_advances_nightly_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / 'device.ipa'
+            package.write_bytes(b'ipa')
+            with patch.dict(c.os.environ, GITHUB_RUN_NUMBER='620', GITHUB_RUN_ATTEMPT='1',
+                            GITHUB_SHA='dev-commit', GITHUB_REF_NAME='agent/update-3.1.0-alpha1'), \
+                 patch.object(c, 'read_build_config', return_value={'version':'3.1.0 Alpha 1', 'version_id':1798300000}), \
+                 patch.object(c, 'release') as release, patch.object(c, 'gh'), \
+                 patch.object(c, 'read_manifest', return_value={'workflow_run_number':619, 'source_branch':'main'}), \
+                 patch.object(c, 'upload_manifest') as upload:
+                c.publish('ios-arm64', 'full', package)
+            self.assertEqual([call.args[0] for call in upload.call_args_list],
+                             ['build-620-1-ios-arm64-full', 'nightly-ios-arm64-full'])
+            self.assertEqual(upload.call_args.args[1]['source_branch'], 'agent/update-3.1.0-alpha1')
+            self.assertEqual(upload.call_args.args[1]['commit'], 'dev-commit')
+            self.assertEqual(release.call_args.args, ('nightly-ios-arm64-full', 'dev-commit'))
+
+    def test_weekly_snapshot_does_not_promote_development_branch(self):
+        import json
+        manifests = {
+            'build-615-1-linux-x64-full': dict(version_id=615, workflow_run_number=615,
+                built_at='2026-12-19T13:00:00+00:00', commit='legacy'),
+            'build-616-1-linux-x64-full': dict(version_id=616, workflow_run_number=616,
+                built_at='2026-12-20T13:00:00+00:00', commit='main', source_branch='main'),
+            'build-617-1-linux-x64-full': dict(version_id=617, workflow_run_number=617,
+                built_at='2026-12-20T14:00:00+00:00', commit='alpha',
+                source_branch='agent/update-3.1.0-alpha1'),
+        }
+        releases = [dict(tag_name=tag, draft=False, assets=[{'name':'update-manifest.json'}])
+                    for tag in manifests]
+        with patch.object(c, 'gh', return_value=json.dumps([releases])), \
+             patch.object(c, 'read_manifest', side_effect=lambda tag: manifests[tag]), \
+             patch.object(c, 'release'), patch.object(c, 'upload_manifest') as upload:
+            c.promote(dt.datetime(2026, 12, 22, tzinfo=c.UTC))
+        self.assertEqual(upload.call_args.args[1]['commit'], 'main')
+
     def test_weekly_anchor(self):
         self.assertIsNone(c.boundary(c.ANCHOR - dt.timedelta(seconds=1)))
         for days, expected in [(0, 0), (6, 0), (7, 7), (13, 7), (14, 14)]:

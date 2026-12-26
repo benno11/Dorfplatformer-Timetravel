@@ -54,6 +54,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/settingsaboutspecs.menu"
   "assets/menus/settingsaccount.menu"
   "assets/menus/settingsaudio.menu"
+  "assets/menus/settingsaudioadvanced.menu"
   "assets/menus/settingscontrols.menu"
   "assets/menus/settingsdebug.menu"
   "assets/menus/settingsdisplay.menu"

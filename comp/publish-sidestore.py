@@ -335,7 +335,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True)
     parser.add_argument('--selection-mode', choices=['updater', 'automatic'], default='updater',
-                        help='Follow updater manifests or use legacy workflow-based selection')
+                        help='Follow updater manifests or use legacy workflow-based prerelease selection')
     args = parser.parse_args()
     if args.selection_mode == 'updater':
         spec = importlib.util.spec_from_file_location('sidestore', Path(__file__).with_name('sidestore-source.py'))
@@ -356,12 +356,14 @@ def main():
         # Preserve its real workflow identity while selecting the actual IPA.
         verified, _ = select_runs([manual], jobs, cutoff, package_available=release_has_ipa)
         runs = [verified if r['id'] == verified['id'] else r for r in runs]
-    nightly, candidate = select_runs(runs, jobs, cutoff, package_available=release_has_ipa)
+    _, candidate = select_runs(runs, jobs, cutoff, package_available=release_has_ipa)
     spec = importlib.util.spec_from_file_location('sidestore', Path(__file__).with_name('sidestore-source.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     output = Path(args.output)
     publish_updater(module, output / 'stable', 'stable')
-    publish_ipa(nightly, module, output / 'nightly', 'nightly')
+    # Nightly always follows the latest successful per-platform updater pin,
+    # including development-branch packages (even in legacy prerelease mode).
+    publish_updater(module, output / 'nightly', 'nightly')
     if manual is not None:
         publish_ipa(verified, module, output / 'prerelease', 'prerelease')
         module.landing(output, CHANNELS)
