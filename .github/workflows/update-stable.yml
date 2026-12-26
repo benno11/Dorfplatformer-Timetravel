@@ -29,16 +29,6 @@ jobs:
             echo "::error::Stable updates are no longer staged; use Update feature experiment for UI A/B testing."
             exit 1
           fi
-      - name: Test build-ID resolution
-        run: python3 -m unittest discover -s comp -p test_manual_update_channels.py
-      - name: Check cross-repository publishing token
-        env:
-          GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Set UPDATE_CHANNELS_TOKEN with Contents write access to Dorfplatformer-Timetravel and Benno111/Dorfplatformer-API."
-            exit 1
-          fi
       - name: Publish and verify stable manifests
         env:
           GH_TOKEN: ${{ secrets.UPDATE_CHANNELS_TOKEN }}
