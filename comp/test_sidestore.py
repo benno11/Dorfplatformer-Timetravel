@@ -397,6 +397,24 @@ class StableUpdaterSelection(unittest.TestCase):
             self.assertIn('/stable/source.json', (root / 'index.html').read_text())
             self.assertEqual(json.loads((root / 'source.json').read_text()), feeds['nightly'])
 
+    def test_legacy_prerelease_mode_still_uses_nightly_updater_pin(self):
+        from unittest.mock import patch
+        run = dict(id=620, run_number=620, head_sha='commit')
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('sys.argv', ['publish-sidestore.py', '--output', directory,
+                                   '--selection-mode', 'automatic']), \
+                patch.object(publisher, 'gh', return_value=json.dumps([{'workflow_runs':[run]}])), \
+                patch.object(publisher, 'read_manual_selection', return_value=run), \
+                patch.object(publisher, 'select_runs', return_value=(run, run)), \
+                patch.object(publisher, 'publish_updater', side_effect=lambda module, output, channel:
+                             module.generate_unavailable(output, channel)) as publish, \
+                patch.object(publisher, 'publish_ipa', side_effect=lambda run, module, output, channel:
+                             module.generate_unavailable(output, channel)) as legacy:
+            publisher.main()
+            self.assertEqual([call.args[2] for call in publish.call_args_list], ['stable', 'nightly'])
+            self.assertEqual(legacy.call_args.args[3], 'prerelease')
+            self.assertTrue((Path(directory) / 'nightly/source.json').exists())
+
     def test_main_publishes_all_three_updater_channels(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory, \

@@ -542,7 +542,7 @@ jobs:
           gh release upload "${{ needs.prepare_release.outputs.release_tag }}" release-packages/*.dfpkg "release-packages/df-package-index-${{ matrix.platform }}-${{ matrix.edition }}.json" --clobber
 
       - name: Publish successful platform update
-        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'nightly')
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch' && github.repository == 'benno11/Dorfplatformer-Timetravel'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -751,7 +751,7 @@ jobs:
           files: release/*.apk
 
       - name: Publish successful platform update
-        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'nightly')
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch' && github.repository == 'benno11/Dorfplatformer-Timetravel'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -1145,7 +1145,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/ios-signing"
 
       - name: Publish successful platform update
-        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'nightly') && matrix.sdk == 'iphoneos'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch' && github.repository == 'benno11/Dorfplatformer-Timetravel' && matrix.sdk == 'iphoneos'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash

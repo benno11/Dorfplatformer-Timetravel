@@ -77,3 +77,7 @@ The Build Game workflow stamps the same numeric `version_id` into every platform
 `3.0.0 RC1` defaults to build ID **498**, RC2 to **499**, and final `3.0.0` to **500**. Valid IDs are integers from 1 through 2100000000. Workflow run numbers and release tag names are independent of game build IDs. Nightly pins and new weekly snapshots use workflow run/attempt order, not the greatest numerical game build ID. The desktop package updater permits the specific misnumbered 3.0.0 builds 567 and 568 to migrate to corrected build 500; other downgrades are still blocked.
 
 Local example: `BUILD_ID_OVERRIDE=499 python3 comp/set-build-id.py 19`.
+
+## Nightly publishing
+
+Every successfully packaged platform/edition from a repository branch push or manual branch build advances its own nightly manifest if its workflow run/attempt is newer than the existing pin. This includes `develop`, `prerelease`, `nightly`, and `agent/**` builds, and manually built branches. Pull requests, forks, tags, failed builds and older workflow attempts cannot replace the nightly pin. The manifest records `source_branch`. Existing weekly prerelease snapshots continue to select only main/nightly source builds; manual stable and prerelease publication are unchanged.

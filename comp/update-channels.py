@@ -116,6 +116,7 @@ def publish(target, edition, packages, package_dir=None):
     build_id = int(config['version_id'])
     manifest = {'version': config['version'], 'version_id': build_id, 'workflow_run_number': int(run),
                 'workflow_run_attempt': int(os.environ.get('GITHUB_RUN_ATTEMPT', '1')),
+                'source_branch': os.environ.get('GITHUB_REF_NAME', ''),
                 'sandbox_version': Path('src/SandboxVersion.h').read_text().split('version[] = "')[1].split('"')[0], 'commit': commit,
                 'built_at': dt.datetime.now(UTC).isoformat(), 'target': target, 'edition': edition,
                 'installer_urls': {os_name: {architecture: f'https://github.com/{REPO}/releases/download/{tag}/{package.name}'
@@ -173,7 +174,12 @@ def promote(now):
                               r['tag_name'].endswith('-' + key)]
                 manifests = [(r['tag_name'], read_manifest(r['tag_name'])) for r in candidates
                              if any(a['name'] == 'update-manifest.json' for a in r['assets'])]
-                manifests = [(tag, m) for tag, m in manifests if dt.datetime.fromisoformat(m['built_at']) <= cutoff]
+                # Development-branch packages advance nightly only. Older
+                # manifests have no source_branch and were published exclusively
+                # from main/nightly under the previous workflow policy.
+                manifests = [(tag, m) for tag, m in manifests
+                             if m.get('source_branch', 'main') in ('main', 'nightly')
+                             and dt.datetime.fromisoformat(m['built_at']) <= cutoff]
                 if not manifests:
                     print(f'No successful build at {cutoff.isoformat()} for {key}; keeping previous pin.')
                     continue

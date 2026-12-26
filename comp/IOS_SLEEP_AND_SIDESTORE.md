@@ -57,7 +57,6 @@ nightly follow their corresponding iOS platform manifests. Manual stable and
 prerelease promotions and weekly snapshots trigger a source refresh; the
 six-hour schedule also reconciles deployment delays.
 
-The optional legacy automatic selection mode remains available for nightly
-and prerelease only; stable always follows the updater.
+Any successful iOS package from a repository branch can advance the nightly updater pin. SideStore refreshes after branch builds and follows that verified pin, even when another platform failed. The optional legacy automatic selection mode remains available for prerelease only; stable and nightly always follow their own updater manifests.
 
 For the December 21, 2026 rollout, the stable source is available to subscribe to ahead of time but contains no apps until the 06:00 Berlin release window and the matching build 500 API/platform manifests are visible. The scheduled build 500 promotion triggers a source refresh; additional rollout-morning refreshes reconcile propagation delays. Nightly and prerelease always show the actual verified IPA bundle build ID, not its workflow run or release tag number.
