@@ -11,6 +11,14 @@ apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential
   libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
   libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libgl1-mesa-dev libegl1-mesa-dev \
   libssl-dev libffi-dev zlib1g-dev libbz2-dev liblzma-dev libreadline-dev libsqlite3-dev
+# Git in Ubuntu 20.04 requires trusted ownership exceptions in global config;
+# command-line safe.directory is ignored by older Git versions. These are the
+# two checkout directories mounted from the host, not arbitrary repositories.
+export VCPKG_ROOT="$PWD/.ci/vcpkg"
+git config --global --add safe.directory "$PWD"
+git config --global --add safe.directory "$VCPKG_ROOT"
+git -C "$PWD" rev-parse --verify HEAD >/dev/null
+git -C "$VCPKG_ROOT" rev-parse --verify HEAD >/dev/null
 # Modern dependencies use newer syscall declarations (for example mount_setattr).
 # UAPI headers contain no libc binaries, so this keeps glibc at 2.31.
 uapi_archive=/tmp/df-linux-uapi.deb
@@ -67,7 +75,6 @@ else
   tar -czf "$pack_dir/linux-tools.tar.gz.tmp" -C /opt df-build-tools
   mv "$pack_dir/linux-tools.tar.gz.tmp" "$pack_dir/linux-tools.tar.gz"
 fi
-export VCPKG_ROOT="$PWD/.ci/vcpkg"
 "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 # SDL needs the D-Bus client, not a newly built systemd service manager.
 # Disable only the port's optional at_console systemd integration; preserve
