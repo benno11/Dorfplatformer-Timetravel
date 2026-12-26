@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "repository": "Benno111/Dorfplatformer-timetravel-dependencie-packs",
+  "targets": {
+    "windows-x64": {
+      "kind": "vcpkg",
+      "triplet": "x64-windows",
+      "vcpkg": "41536654189961b6bf8ff603207f7efc2cf98ca3",
+      "packages": [
+        "sdl3",
+        "sdl3-image[png,jpeg]",
+        "sdl3-ttf",
+        "curl",
+        "nlohmann-json",
+        "vulkan-headers"
+      ],
+      "toolchain": "msvc"
+    },
+    "windows-x86": {
+      "kind": "vcpkg",
+      "triplet": "x86-windows",
+      "vcpkg": "41536654189961b6bf8ff603207f7efc2cf98ca3",
+      "packages": [
+        "sdl3",
+        "sdl3-image[png,jpeg]",
+        "sdl3-ttf",
+        "curl",
+        "nlohmann-json",
+        "vulkan-headers"
+      ],
+      "toolchain": "msvc"
+    },
+    "linux-x64": {
+      "kind": "vcpkg",
+      "triplet": "x64-linux",
+      "vcpkg": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
+      "packages": [
+        "sdl3[wayland,x11]",
+        "sdl3-image[png,jpeg]",
+        "sdl3-ttf",
+        "sdl3-mixer[mpg123]",
+        "curl",
+        "nlohmann-json",
+        "vulkan-headers"
+      ],
+      "toolchain": "ubuntu-20.04-glibc-2.31",
+      "recipe_files": [
+        "comp/build-linux-compatible.sh",
+        "comp/prepare-linux-pipewire.py",
+        "comp/patches/pipewire-c99-labels.patch"
+      ]
+    },
+    "ios-arm64": {
+      "kind": "vcpkg",
+      "triplet": "arm64-ios",
+      "vcpkg": "41536654189961b6bf8ff603207f7efc2cf98ca3",
+      "packages": [
+        "sdl3",
+        "sdl3-image[png,jpeg]",
+        "sdl3-ttf",
+        "sdl3-mixer[mpg123]",
+        "curl",
+        "nlohmann-json"
+      ],
+      "toolchain": "iphoneos",
+      "deployment_target": "15.0",
+      "recipe_globs": [
+        "cmake/vcpkg-triplets/*.cmake"
+      ]
+    },
+    "android-universal": {
+      "kind": "android",
+      "toolchain": "ndk-r26d-api24",
+      "abis": [
+        "arm64-v8a",
+        "armeabi-v7a",
+        "x86_64",
+        "x86"
+      ],
+      "source_tree": "deps/android-install",
+      "components": [
+        "SDL",
+        "SDL_image",
+        "SDL_ttf",
+        "SDL_mixer"
+      ]
+    }
+  }
+}
