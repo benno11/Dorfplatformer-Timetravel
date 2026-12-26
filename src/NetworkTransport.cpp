@@ -145,7 +145,6 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
         if (surface) {
             snapshot = SDL_CreateTextureFromSurface(ren, surface);
             SDL_DestroySurface(surface);
-            if(UnifiedMenu::enabled()&&snapshot)snapshotBlur.capture(ren,snapshot);
         }
     }
     const RenderState original(ren);
@@ -159,8 +158,8 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
     SDL_GetCurrentRenderOutputSize(ren, &width, &height);
     SDL_SetRenderDrawColor(ren, 20, 26, 34, 255);
     SDL_RenderClear(ren);
-    if(UnifiedMenu::enabled()&&snapshotBlur.texture())snapshotBlur.draw(ren);
-    else if (snapshot) {
+    // Overlay text is drawn over the unchanged originating scene.
+    if (snapshot) {
         const SDL_FRect dst{0, 0, (float)width, (float)height};
         SDL_RenderTexture(ren, snapshot, nullptr, &dst);
     }
@@ -170,11 +169,9 @@ void NetworkBusyScreen::frame(std::atomic<bool>& cancelled) {
     const int edge=UiScale::safePadding(width,height,prefs.edge);
     const float scale=UiScale::fitScale(width,std::min(height,64+2*prefs.menu+2*edge),UiScale::multiplier(prefs.percent),320+2*prefs.menu,64+2*prefs.menu,edge);
     ScopedTextScale networkText(scale);
-    UnifiedMenu::ScopedSkin networkSkin(ren,&snapshotBlur);
     const float pad=(8+prefs.menu)*scale;
     const SDL_FRect strip{float(edge),float(height-edge-std::min(height-2*edge,64+2*prefs.menu)),float(width-2*edge),float(std::min(height-2*edge,64+2*prefs.menu))};
     if (UnifiedMenu::enabled()) {
-        UnifiedMenu::panel(ren,strip);
         UnifiedMenu::icon(ren,UnifiedMenu::Icon::Globe,SDL_Rect{int(strip.x+pad),int(strip.y+pad),int(28*scale),int(28*scale)});
     } else SDL_RenderFillRect(ren, &strip);
     const std::string label = cancelled.load() ? runtime.cancellingLabel :
