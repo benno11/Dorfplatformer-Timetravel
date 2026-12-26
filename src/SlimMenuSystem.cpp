@@ -178,6 +178,9 @@ void SDLCALL characterFileChosen(void* userdata, const char* const* files, int) 
 }
 
 struct SlimRuntime {
+    AudioQuality::Draft audioQualityDraft;
+    bool audioQualityMenuOpen = false;
+    std::string audioQualityStatus;
     ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop, buttonBackdrop;
     Uint64 lastTitleBackdropTicks = 0, lastButtonBackdropTicks = 0;
     Uint64 fpsSampleTicks = 0;
@@ -464,6 +467,9 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
     if (var == "gameplay_fps_cap") return FrameRateCaps::label(ctx.gameplayFpsCap ? *ctx.gameplayFpsCap : 0);
     if (var == "render_fps_cap") return FrameRateCaps::label(ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
     if (var == "android_final_warning") return AndroidRetirement::currentStage()==2?"true":"false";
+    if (var == "native_audio_quality") return AudioQuality::nativeOutput ? "true" : "false";
+    if (var == "audio_quality_available") return ctx.audioQuality && ctx.applyAudioQuality ? "true" : "false";
+    if (var == "audio_quality_status") return runtime.audioQualityStatus;
     if (var == "platform_android") return toLowerAscii(SDL_GetPlatform() ? SDL_GetPlatform() : "unknown")=="android" ? "true":"false";
     if (var == "platform_ios") return PLATFORMER_IOS ? "true" : "false";
     auto it = runtime.vars.find(var);
@@ -1934,12 +1940,12 @@ void drawFrostedMenuButton(SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Re
     }
 }
 
-int* audioSliderValue(const MenuItem& item, const SlimMenuContext& ctx) {
+int* audioSliderValue(const MenuItem& item, SlimRuntime& runtime, const SlimMenuContext& ctx) {
     if (item.type != MenuItem::Type::Slider) return nullptr;
     const std::string name = normalizeVarName(item.command);
     if (name == "music_volume") return ctx.musicVolume;
     if (name == "sfx_volume") return ctx.sfxVolume;
-    return nullptr;
+    return runtime.audioQualityMenuOpen ? runtime.audioQualityDraft.slider(AudioQuality::control(name)) : nullptr;
 }
 
 bool drawSliderTexture(SDL_Renderer* renderer, SDL_Texture* texture, const SDL_Rect& rect) {
@@ -2279,9 +2285,12 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
             ctx.baseScreenW, ctx.baseScreenH, layout.scale, !runtime.difficultyPopupOpen &&
             !(item.command == "updater" && !runtime.updater.canAct()));
         if (item.type == MenuItem::Type::Slider) {
-            const int* volume = audioSliderValue(item, ctx);
+            const int* volume = audioSliderValue(item, runtime, ctx);
             const int value = volume ? std::clamp(*volume, 0, 128) : 0;
-            const std::string sliderLabel = label + ": " + std::to_string((int)std::lround(value * 100.0f / 128.0f)) + "%";
+            const auto qualityControl = AudioQuality::control(item.command);
+            const std::string sliderLabel = label + ": " + (AudioQuality::supported(qualityControl)
+                ? AudioQuality::label(qualityControl, value)
+                : std::to_string((int)std::lround(value * 100.0f / 128.0f)) + "%");
             const int textScale = MeasureTextWidth(2, sliderLabel) <= r.w - 16 ? 2 : 1;
             if(UnifiedMenu::enabled()) {
                 UnifiedMenu::button(ctx.ren,r,isSelected,false,255,false);
@@ -2530,6 +2539,17 @@ bool adjustInt(const std::string& name, int delta, SlimMenuContext& ctx) {
     return true;
 }
 
+// Volume changes are live; advanced quality changes are staged until Apply.
+void changeSlider(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx, int value, bool step = false) {
+    const auto control = AudioQuality::control(item.command);
+    if (AudioQuality::supported(control) && runtime.audioQualityMenuOpen) {
+        runtime.audioQualityDraft.change(control, value, step);
+        return;
+    }
+    if (auto* volume = audioSliderValue(item, runtime, ctx))
+        adjustInt(item.command, step ? value : value - *volume, ctx);
+}
+
 void stopAccountInput(SlimRuntime& runtime) {
     if (runtime.accountInputWindow) SDL_StopTextInput(runtime.accountInputWindow);
     runtime.accountInputWindow = nullptr;
@@ -2561,6 +2581,19 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if (command == "apply_audio_quality" || command == "reset_audio_quality") {
+        if (currentMenu != "settingsaudioadvanced" || !ctx.audioQuality || !ctx.applyAudioQuality)
+            return SlimMenuExit::Continue;
+        if (command == "reset_audio_quality") {
+            runtime.audioQualityDraft.reset(AudioQuality::Settings{});
+            runtime.audioQualityStatus = "Defaults selected. Press Apply to reload audio.";
+        } else {
+            runtime.audioQualityStatus = ctx.applyAudioQuality(runtime.audioQualityDraft.requested());
+            runtime.audioQualityDraft.reset(*ctx.audioQuality);
+        }
+        runtime.vars["__reload_menu"] = "1";
+        return SlimMenuExit::Continue;
+    }
     if (command == "graphics_select" || command == "graphics_restart") {
         if (currentMenu != "settingsgraphics" || !ctx.graphics) return SlimMenuExit::Continue;
         if (command == "graphics_select" && ctx.graphics->select(arg))
@@ -3420,6 +3453,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         runtime.buttonAnimations.clear();
         runtime.buttonBackdrop.reset();
         runtime.buttonBackdropAttempted = false;
+        const bool qualityMenu = currentMenu == "settingsaudioadvanced";
+        if (qualityMenu && !runtime.audioQualityMenuOpen) {
+            runtime.audioQualityDraft.reset(ctx.audioQuality ? *ctx.audioQuality : AudioQuality::Settings{});
+            runtime.audioQualityStatus = "Press Apply to reload audio with the selected settings.";
+        }
+        runtime.audioQualityMenuOpen = qualityMenu;
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
         if(menu.sheetPercent) {
             if(runtime.sheetOwner!=currentMenu){
@@ -3722,12 +3761,12 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             auto dragVolume = [&](float x) {
                 MenuItem* item = buttonAt(menu, draggingSlider);
                 if (!item) return;
-                int* volume = audioSliderValue(*item, ctx);
+                int* volume = audioSliderValue(*item, runtime, ctx);
                 if (!volume) return;
                 const auto row = SlimMenuLayout::itemRect(layout, buttonItemIndex(menu, draggingSlider), runtime.scrollY);
                 const auto track = audioSliderTrack(row);
                 const int value = (int)std::lround(std::clamp((x - track.x) / track.w, 0.0f, 1.0f) * 128.0f);
-                if (value != *volume) adjustInt(item->command, value - *volume, ctx);
+                if (value != *volume) changeSlider(*item, runtime, ctx, value);
             };
             auto chooseDifficulty = [&](int option) {
                 if (menuNetworkBusy(runtime) || option<0 || option>11) return;
@@ -3926,15 +3965,17 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         if (currentMenu != before) goto next_menu;
                         continue;
                     }
-                    if (MenuItem* item = buttonAt(menu, selected); item && audioSliderValue(*item, ctx)) {
-                        const int value = *audioSliderValue(*item, ctx);
+                    if (MenuItem* item = buttonAt(menu, selected); item && audioSliderValue(*item, runtime, ctx)) {
+                        const int value = *audioSliderValue(*item, runtime, ctx);
                         int delta = 0;
                         if (e.key.key == SDLK_LEFT) delta = -8;
                         if (e.key.key == SDLK_RIGHT) delta = 8;
                         if (e.key.key == SDLK_HOME) delta = -value;
                         if (e.key.key == SDLK_END) delta = 128 - value;
                         if (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT || e.key.key == SDLK_HOME || e.key.key == SDLK_END) {
-                            if (delta) adjustInt(item->command, delta, ctx);
+                            if (delta) changeSlider(*item, runtime, ctx,
+                                e.key.key == SDLK_HOME ? 0 : e.key.key == SDLK_END ? 128 : delta,
+                                e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT);
                             continue;
                         }
                     }
@@ -3972,8 +4013,8 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     const bool left = button == SDL_GAMEPAD_BUTTON_DPAD_LEFT;
                     const bool right = button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
                     MenuItem* item = buttonAt(menu, selected);
-                    if ((left || right) && item && audioSliderValue(*item, ctx)) {
-                        adjustInt(item->command, right ? 8 : -8, ctx);
+                    if ((left || right) && item && audioSliderValue(*item, runtime, ctx)) {
+                        changeSlider(*item, runtime, ctx, right ? 8 : -8, true);
                     } else {
                         if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || left) selected = (selected + count - 1) % count;
                         if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN || right) selected = (selected + 1) % count;
@@ -4010,7 +4051,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         dragScrollbar(y);
                     } else {
                         activate = hitButton(x, y);
-                        if (MenuItem* item = buttonAt(menu, activate); item && audioSliderValue(*item, ctx)) {
+                        if (MenuItem* item = buttonAt(menu, activate); item && audioSliderValue(*item, runtime, ctx)) {
                             selected = draggingSlider = activate;
                             sliderUsesTouch = false;
                             dragVolume(x);
@@ -4070,7 +4111,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     trackedFinger = e.tfinger.fingerID;
                     touchStartX = x; touchStartY = y; touchStartScroll=touchCanScroll?runtime.scrollY[touchColumn]:0.f;
                     const int hit = hitButton(x, y);
-                    if (MenuItem* item = buttonAt(menu, hit); item && audioSliderValue(*item, ctx)) {
+                    if (MenuItem* item = buttonAt(menu, hit); item && audioSliderValue(*item, runtime, ctx)) {
                         selected = draggingSlider = hit;
                         sliderUsesTouch = true;
                         dragVolume(x);

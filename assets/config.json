@@ -1,12 +1,12 @@
 {
-  "version": "3.0.2",
+  "version": "3.1.0 Alpha 1",
   "version_id": 1797701292,
   "build_id_overrides": {
     "3.0.0 RC1": 498,
     "3.0.0 RC2": 499,
     "3.0.0": 500
   },
-  "update_channel": "stable",
+  "update_channel": "prerelease",
   "movement": {
     "accel_in_water": 600,
     "accel_ground": 900,

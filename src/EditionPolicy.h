@@ -22,7 +22,7 @@ inline bool menuAllowed(const std::string& menu) {
     if (menu.rfind("achievement:", 0) == 0) return achievementAvailable(menu.substr(12));
     if (menu == "update3welcome" || menu == "update3history1" || menu == "update3history2" || menu == "update3history3" || menu == "update3history4") return true;
     for (const auto* allowed : {"mainsetting", "gameover", "androidnotice", "androidretirement", "androidended", "quicklaunch", "mainplay", "saveplay", "worldselect", "savesettings", "savedelete",
-        "settingsgeneral", "settingsexperiments", "settingsdisplay", "settingsgraphics", "settingsaudio", "settingscontrols", "settingsdebug",
+        "settingsgeneral", "settingsexperiments", "settingsdisplay", "settingsgraphics", "settingsaudio", "settingsaudioadvanced", "settingscontrols", "settingsdebug",
         "settingsabout", "settingsaboutrevision", "settingsupdater", "achievements", "settingslogging", "gamelog"})
         if (menu == allowed) return true;
     return false;
@@ -39,6 +39,9 @@ inline bool commandAllowed(const std::string& command, const std::string& arg) {
             if (arg == setting) return true;
         return false;
     }
+    if (command == "apply_audio_quality" || command == "reset_audio_quality" || command == "music_volume" || command == "sfx_volume" ||
+        command == "audio_quality_rate" || command == "audio_quality_depth" || command == "audio_quality_channels" ||
+        command == "audio_quality_buffer" || command == "audio_quality_voices") return true;
     if (command == "update_channel") return arg == "stable" || arg == "prerelease" || arg == "nightly";
     if (command == "inc" || command == "dec")
         return arg == "music_volume" || arg == "sfx_volume" || arg == "ui_scale_percent" || arg == "ui_edge_padding" || arg == "ui_menu_padding";

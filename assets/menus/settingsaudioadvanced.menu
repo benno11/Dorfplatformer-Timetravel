@@ -1,0 +1,22 @@
+cut 8 8
+center
+title "Advanced Audio Settings"
+include settingssidebar
+center
+when native_audio_quality
+slider "Sample Rate" audio_quality_rate
+slider "PCM Quality" audio_quality_depth
+slider "Output Channels" audio_quality_channels
+slider "Buffer Size" audio_quality_buffer
+endwhen
+slider "Simultaneous Sound Effects" audio_quality_voices
+when platform_android
+text "Android manages the output format and buffer." wrap
+endwhen
+when native_audio_quality
+text "Device format and latency may differ from the requested settings." wrap
+endwhen
+button "Apply" apply_audio_quality
+button "Reset to Defaults" reset_audio_quality
+text "${audio_quality_status}" wrap
+button "Back" menu settingsaudio

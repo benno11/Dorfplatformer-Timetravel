@@ -29,7 +29,13 @@
       "mute_all_audio": false,
       "music_volume": 67,
       "sfx_volume": 50,
-      "ios_background_audio": "mix"
+      "ios_background_audio": "mix",
+      "quality": {
+        "sample_rate": 44100,
+        "pcm_depth": 16,
+        "channels": 2,
+        "buffer_frames": 2048
+      }
     },
     "controls": {
       "move_left": 4,

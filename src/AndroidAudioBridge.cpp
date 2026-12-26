@@ -53,7 +53,7 @@ bool cacheMethods(JNIEnv* env) {
     if (!globalClass) return false;
 
     g_bridge_class = globalClass;
-    g_methods.initialize = env->GetStaticMethodID(g_bridge_class, "initialize", "()Z");
+    g_methods.initialize = env->GetStaticMethodID(g_bridge_class, "initialize", "(I)Z");
     g_methods.shutdown = env->GetStaticMethodID(g_bridge_class, "shutdown", "()V");
     g_methods.loadGlobalAssets = env->GetStaticMethodID(g_bridge_class, "loadGlobalAssets", "()V");
     g_methods.unloadGlobalAssets = env->GetStaticMethodID(g_bridge_class, "unloadGlobalAssets", "()V");
@@ -135,10 +135,10 @@ std::string sanitizeAssetPath(const std::string& path) {
 
 namespace AndroidAudioBridge {
 
-bool initialize() {
+bool initialize(int maxStreams) {
     return withEnv([&](JNIEnv* env) -> bool {
         if (!env || !g_bridge_class || !g_methods.initialize) return false;
-        return env->CallStaticBooleanMethod(g_bridge_class, g_methods.initialize) == JNI_TRUE;
+        return env->CallStaticBooleanMethod(g_bridge_class, g_methods.initialize, static_cast<jint>(maxStreams)) == JNI_TRUE;
     });
 }
 

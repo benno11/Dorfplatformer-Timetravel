@@ -1722,6 +1722,7 @@ int RunGameApp(int argc, char** argv) {
     int musicVolume = 96; // 0..128
     int sfxVolume = 96;   // 0..128
     auto iosBackgroundAudio = IosBackgroundAudio::Mode::Mix;
+    AudioQuality::Settings audioQuality;
     const std::string localClientSettingsPath = Edition::lite ? "client_settings_lite.json" : "client_settings.json";
     const std::string appSaveRootPath = GetAppSaveRootPath();
     bool restartRequested = false;
@@ -1899,7 +1900,10 @@ int RunGameApp(int argc, char** argv) {
             {"mute_all_audio", muteAllAudio},
             {"music_volume", musicVolume},
             {"sfx_volume", sfxVolume},
-            {"ios_background_audio", IosBackgroundAudio::setting(iosBackgroundAudio)}
+            {"ios_background_audio", IosBackgroundAudio::setting(iosBackgroundAudio)},
+            {"quality", {{"sample_rate", audioQuality.rate}, {"pcm_depth", audioQuality.depth},
+                         {"channels", audioQuality.channels}, {"buffer_frames", audioQuality.buffer},
+                         {"max_voices", audioQuality.voices}}}
         };
         settings["controls"] = {
             {"move_left", (int)keybinds.moveLeft},
@@ -2108,6 +2112,18 @@ int RunGameApp(int argc, char** argv) {
                     if (a.contains("mute_all_audio") && a["mute_all_audio"].is_boolean()) muteAllAudio = a["mute_all_audio"].get<bool>();
                     if (a.contains("music_volume") && a["music_volume"].is_number_integer()) musicVolume = std::clamp(a["music_volume"].get<int>(), 0, 128);
                     if (a.contains("sfx_volume") && a["sfx_volume"].is_number_integer()) sfxVolume = std::clamp(a["sfx_volume"].get<int>(), 0, 128);
+                    if (a.contains("quality") && a["quality"].is_object()) {
+                        const auto& q = a["quality"];
+                        auto readPreset = [&](const char* key, int fallback) {
+                            const auto it = q.find(key);
+                            return it != q.end() && it->is_number_integer() && *it >= 0 && *it <= 100000
+                                ? it->get<int>() : fallback;
+                        };
+                        audioQuality = AudioQuality::validated({
+                            readPreset("sample_rate", audioQuality.rate), readPreset("pcm_depth", audioQuality.depth),
+                            readPreset("channels", audioQuality.channels), readPreset("buffer_frames", audioQuality.buffer),
+                            readPreset("max_voices", audioQuality.voices)});
+                    }
                     if (a.contains("ios_background_audio") && a["ios_background_audio"].is_string())
                         iosBackgroundAudio = IosBackgroundAudio::parse(a["ios_background_audio"].get<std::string>());
                 }
@@ -2386,6 +2402,13 @@ int RunGameApp(int argc, char** argv) {
         audio.setBackgroundAudioMode(iosBackgroundAudio);
     };
     applyAudioVolumes();
+    // Existing installs start with their previous defaults; replay stored quality after settings load.
+    if (audioQuality != audio.quality()) {
+        if (audio.reloadQuality(audioQuality) != AudioQuality::ReloadResult::Applied) {
+            audioQuality = audio.quality();
+            saveClientSettings();
+        }
+    }
     auto applyMenuMusicToggle = [&]() {
         audio.applyMenuMusicToggle(menuMusicEnabled);
     };
@@ -2759,6 +2782,20 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.musicVolume = &musicVolume;
     frontendCtx.sfxVolume = &sfxVolume;
     frontendCtx.iosBackgroundAudio = &iosBackgroundAudio;
+    frontendCtx.audioQuality = &audioQuality;
+    frontendCtx.applyAudioQuality = [&](AudioQuality::Settings requested) -> std::string {
+        const auto result = audio.reloadQuality(requested);
+        if (result == AudioQuality::ReloadResult::Applied) {
+            audioQuality = audio.quality();
+            audioRecoverFailures = 0;
+            audioRecoveryEnabled = true;
+            saveClientSettings();
+            return "Audio settings applied. " + audio.qualityOutputDescription() + ".";
+        }
+        if (result == AudioQuality::ReloadResult::Restored)
+            return "Audio reload failed. Previous settings restored.";
+        return "Audio unavailable. Previous settings retained; try again.";
+    };
     frontendCtx.uiScalePercent = &uiScalePercent;
     frontendCtx.uiEdgePadding = &uiEdgePadding;
     frontendCtx.uiMenuPadding = &uiMenuPadding;

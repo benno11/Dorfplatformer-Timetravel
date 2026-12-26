@@ -103,7 +103,7 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
     if(command=="exit"||command=="quit"||command=="cancel"||command=="close"||label=="Cancel"||label=="CANCEL")return Icon::Close;
     if(command=="pause")return Icon::Pause;
     if(command=="resume"||command=="start"||command=="play"||command=="saved"||command=="quick_resume"||command=="hardmode"||command=="hardmode_practice"||command=="quick_level"||command=="save_play")return Icon::Play;
-    if(command=="restart"||command=="mod_restart"||command=="refresh_levels"||command=="mod_scan"||command=="reroll_feature_experiments"||command=="account_repair")return Icon::Refresh;
+    if(command=="restart"||command=="reset_audio_quality"||command=="mod_restart"||command=="refresh_levels"||command=="mod_scan"||command=="reroll_feature_experiments"||command=="account_repair")return Icon::Refresh;
     if(command=="inc"||command=="create"||command=="grow"||command=="create_level"||command=="increase"||label=="+")return Icon::Plus;
     if(command=="dec"||command=="decrease"||label=="-")return Icon::Minus;
     if(command=="toggle"||command=="mod_toggle"||command=="toggle_feature_experiments")return Icon::ToggleOff;
@@ -128,9 +128,9 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
     if(command=="world")return Icon::Globe;
     if(command=="bind")return Icon::Controller;
     if(command=="music_volume")return Icon::Music;
-    if(command=="sfx_volume"||command=="cycle_ios_background_audio")return Icon::Speaker;
+    if(command=="sfx_volume"||command=="cycle_ios_background_audio"||prefix(command,"audio_quality_"))return Icon::Speaker;
     if(command=="update_channel")return Icon::Download;
-    if(command=="apply"||command=="ok"||command=="android_retirement_continue")return Icon::Check;
+    if(command=="apply"||command=="apply_audio_quality"||command=="ok"||command=="android_retirement_continue")return Icon::Check;
     if(command=="pan")return Icon::Move;
     if(command=="tiles")return Icon::Grid;
     if(command=="objects")return Icon::Layers;
@@ -141,7 +141,7 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
         if(arg=="mainedit"||prefix(arg,"editor"))return Icon::Edit;
         if(arg=="quicklaunch")return Icon::Up;
         if(arg=="settingsdisplay")return Icon::Display;
-        if(arg=="settingsaudio")return Icon::Speaker;
+        if(arg=="settingsaudio"||arg=="settingsaudioadvanced")return Icon::Speaker;
         if(arg=="settingscontrols")return Icon::Controller;
         if(arg=="settingsexperiments")return Icon::Experiment;
         if(arg=="settingsmods")return Icon::Puzzle;

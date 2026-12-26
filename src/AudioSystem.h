@@ -3,6 +3,7 @@
 #include <string>
 #include <optional>
 #include "IosBackgroundAudio.h"
+#include "AudioQuality.h"
 
 class AudioSystem {
 public:
@@ -11,7 +12,10 @@ public:
     AudioSystem(const AudioSystem&) = delete;
     AudioSystem& operator=(const AudioSystem&) = delete;
 
-    bool initialize();
+    bool initialize(bool allowDriverFallback = true);
+    const AudioQuality::Settings& quality() const { return quality_; }
+    std::string qualityOutputDescription() const;
+    AudioQuality::ReloadResult reloadQuality(AudioQuality::Settings requested);
     void shutdown();
 
     bool isReady() const;
@@ -59,6 +63,9 @@ private:
     float pauseGain_ = 1.0f;
     bool muted_ = false;
     int musicVolume_ = 128, sfxVolume_ = 128;
+    AudioQuality::Settings quality_;
+    std::string levelMusicPath_;
+    bool musicHalted_ = false;
     struct Impl;
     Impl* impl_ = nullptr;
 };

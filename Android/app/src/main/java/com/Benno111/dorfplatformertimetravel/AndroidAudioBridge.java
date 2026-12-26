@@ -21,6 +21,7 @@ public final class AndroidAudioBridge {
     private static final String MENU_MUSIC = "Audio/Music/Menu.mp3";
 
     private static boolean initialized;
+    private static int maxStreams = 8;
     private static final SparseArray<String> soundAssets = new SparseArray<>();
     private static final SparseArray<MediaPlayer> activeStreams = new SparseArray<>();
     private static int nextSoundId = 1;
@@ -48,7 +49,16 @@ public final class AndroidAudioBridge {
 
     private AndroidAudioBridge() {}
 
-    public static boolean initialize() {
+    public static boolean initialize(int requestedStreams) {
+        synchronized (LOCK) {
+            if (initialized) return requestedStreams == maxStreams;
+            if (requestedStreams != 2 && requestedStreams != 4 && requestedStreams != 6 && requestedStreams != 8) return false;
+            maxStreams = requestedStreams;
+            return initialize();
+        }
+    }
+
+    private static boolean initialize() {
         synchronized (LOCK) {
             if (initialized) return true;
             if (getContext() == null) return false;
@@ -406,7 +416,7 @@ public final class AndroidAudioBridge {
         if (!initialized || assetPath==null || context==null) return -1;
         // Bound concurrent decoders/file descriptors without stealing victory
         // playback or destroying an effect which is still preparing.
-        if (activeStreams.size()>=8) return -1;
+        if (activeStreams.size() >= maxStreams) return -1;
         final int id=nextStreamId++;
         final MediaPlayer player=new MediaPlayer();
         try (AssetFileDescriptor afd=context.getAssets().openFd(assetPath)) {

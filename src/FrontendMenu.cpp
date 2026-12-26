@@ -610,6 +610,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.musicVolume = ctx.musicVolume;
         slim.sfxVolume = ctx.sfxVolume;
         slim.iosBackgroundAudio = ctx.iosBackgroundAudio;
+        slim.audioQuality = ctx.audioQuality;
+        slim.applyAudioQuality = ctx.applyAudioQuality;
         slim.uiScalePercent = ctx.uiScalePercent;
         slim.uiEdgePadding = ctx.uiEdgePadding;
         slim.uiMenuPadding = ctx.uiMenuPadding;
