@@ -26,6 +26,6 @@ button "Medium" level_filter online:medium
 button "Hard" level_filter online:hard
 button "Unrated" level_filter online:unrated
 footer 3
-button "Back" menu mainedit
+button "Back" back mainedit
 button "Clear Search" level_search_clear
 button "Search Levels" level_search

@@ -26,4 +26,4 @@ button "Join LAN Server" local_server_mode local
 endwhen
 text "${local_server_status}" wrap
 snap center bottom
-button "Back" menu mainsetting
+button "Back" back mainsetting

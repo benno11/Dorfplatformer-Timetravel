@@ -9,4 +9,4 @@ otherwise
 text "Reach an ending to unlock World Select."
 endwhen
 snap center bottom
-button "Back" menu saveplay
+button "Back" back saveplay

@@ -1,4 +1,5 @@
 #include "GameApp.h"
+#include "EditionPolicy.h"
 #include "CustomBootLoader.h"
 #include "Platform.h"
 #include "GameSandbox.h"
@@ -115,7 +116,7 @@ int main(int argc, char** argv) {
     }
 #endif
 #if !defined(_WIN32) && !PLATFORMER_MOBILE
-    if (const char* base = SDL_GetBasePath())
+    if (!Edition::lite) if (const char* base = SDL_GetBasePath())
         SandboxUpdates::configureFile(std::filesystem::u8path(base) / "assets/config.json", ReadUpdateManifest);
 #endif
     return GameSandbox::supervise(argc, argv, runMainImpl);

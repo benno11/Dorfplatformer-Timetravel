@@ -11,4 +11,4 @@ button "Continue Run" hardmode continue
 if hardmode_practice_available skip 1
 button "Practice Levels" menu hardmodepractice
 snap center bottom
-button "Back" menu saveplay
+button "Back" back saveplay

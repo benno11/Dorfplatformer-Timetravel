@@ -1,5 +1,6 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include "GraphicsEffects.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -72,11 +73,22 @@ public:
         valid_=originalValid_=false;
         float w=0,h=0;
         if(!renderer||!source||!SDL_GetTextureSize(source,&w,&h)||w<1||h<1)return false;
-        // Touch controls are updated each frame: use one much smaller blur
-        // shared by all controls, while retaining the modal blur profile.
+        const bool blur=GraphicsEffects::blurEnabled();
+        // Keep modal/sheet backgrounds intact even if blur is switched off
+        // while a submenu is open. Pure button/player/endpoint effects need no capture.
+        retainOriginal=retainOriginal||profile==Profile::Modal;
+        if(!blur&&!retainOriginal){reset();return false;}
         const int divisor=profile==Profile::TouchControls?8:4;
-        if(!scratch_||!blurred_||w_!=(int)w||h_!=(int)h||divisor_!=divisor) {
+        if(w_!=(int)w||h_!=(int)h||divisor_!=divisor) {
             reset();w_=(int)w;h_=(int)h;divisor_=divisor;
+        }
+        if(!blur) {
+            if(scratch_)SDL_DestroyTexture(scratch_);
+            if(blurred_)SDL_DestroyTexture(blurred_);
+            scratch_=blurred_=nullptr;
+        } else if(!scratch_||!blurred_) {
+            if(scratch_)SDL_DestroyTexture(scratch_);
+            if(blurred_)SDL_DestroyTexture(blurred_);
             const int bw=std::max(1,(w_+divisor-1)/divisor),bh=std::max(1,(h_+divisor-1)/divisor);
             scratch_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,bw,bh);
             blurred_=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGBA8888,SDL_TEXTUREACCESS_TARGET,bw,bh);
@@ -111,7 +123,7 @@ public:
             std::clamp(int(std::ceil(std::min(w,h)/180.0f))-1,3,7);
         if(retainOriginal && original_)
             originalValid_=target(renderer,original_) && SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
-        bool success=target(renderer,blurred_) &&
+        bool success=blur && target(renderer,blurred_) &&
             SDL_RenderTexture(renderer,source,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
         for(int pass=0;pass<passes && success;++pass) {
             success=blendPass(renderer,blurred_,scratch_,true) &&
@@ -129,11 +141,12 @@ public:
         SDL_SetTextureAlphaMod(source,oldAlpha);
         originalValid_=originalValid_&&restored;
         valid_=success&&restored;
-        return valid_;
+        return blur?valid_:originalValid_;
     }
     // For standalone dialogs whose caller is already presenting to the
     // window, capture once on entry; never read back each UI frame.
     bool captureCurrent(SDL_Renderer* renderer,Profile profile=Profile::Modal,bool retainOriginal=false) {
+        if(!GraphicsEffects::blurEnabled()&&!retainOriginal&&profile!=Profile::Modal){reset();return false;}
         if(auto* source=SDL_GetRenderTarget(renderer))return capture(renderer,source,profile,retainOriginal);
         auto* surface=SDL_RenderReadPixels(renderer,nullptr);
         if(!surface)return false;
@@ -148,14 +161,16 @@ public:
         return originalValid_ && original_ && renderer &&
             SDL_RenderTexture(renderer,original_,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
     }
-    SDL_Texture* texture() const { return valid_ ? blurred_ : nullptr; }
+    SDL_Texture* texture() const {
+        return GraphicsEffects::blurEnabled()&&valid_?blurred_:originalValid_?original_:nullptr;
+    }
     int sourceWidth() const { return w_; }
     int sourceHeight() const { return h_; }
     // Sample a rectangular area of the captured scene in menu layout coordinates.
     // The target has a full viewport, and its layout scale can differ from the
     // scene's physical pixel dimensions.
     bool drawRegion(SDL_Renderer* renderer, const SDL_FRect& bounds, Uint8 opacity=255, bool fitOutput=false) const {
-        if (!valid_ || !blurred_ || !renderer || !opacity || bounds.w<=0 || bounds.h<=0) return false;
+        if (!GraphicsEffects::blurEnabled() || !valid_ || !blurred_ || !renderer || !opacity || bounds.w<=0 || bounds.h<=0) return false;
         float sx=1, sy=1, bw=0, bh=0;
         if (!SDL_GetRenderScale(renderer,&sx,&sy) || sx<=0 || sy<=0 ||
             !SDL_GetTextureSize(blurred_,&bw,&bh)) return false;
@@ -185,7 +200,7 @@ public:
     // unchanged and the current renderer target, clip and scale are preserved.
     bool drawMaskedGeometry(SDL_Renderer* renderer, SDL_Vertex* vertices, int count,
                             const int* indices, int indexCount, Uint8 opacity=255) const {
-        if (!valid_ || !blurred_ || !renderer || !vertices || count<3 ||
+        if (!GraphicsEffects::blurEnabled() || !valid_ || !blurred_ || !renderer || !vertices || count<3 ||
             !indices || indexCount<3 || !opacity) return false;
         float sx=1,sy=1;
         int outputW=0,outputH=0;
@@ -212,7 +227,7 @@ public:
     // translucent sprite. Bounds and geometry use the current render scale;
     // UVs sample the same physical scene pixels, not a stretched blur patch.
     bool drawFeatheredRegion(SDL_Renderer* renderer, const SDL_FRect& bounds, float strength) {
-        if (!valid_ || !blurred_ || !renderer || !(strength > 0) ||
+        if (!GraphicsEffects::blurEnabled() || !valid_ || !blurred_ || !renderer || !(strength > 0) ||
             !(bounds.w > 0) || !(bounds.h > 0)) return false;
         float sx = 1, sy = 1;
         if (!SDL_GetRenderScale(renderer, &sx, &sy) || sx <= 0 || sy <= 0) return false;
@@ -254,11 +269,13 @@ public:
     }
 
     bool draw(SDL_Renderer* renderer,Uint8 opacity=255) {
-        if(!valid_||!blurred_)return false;
-        SDL_SetTextureBlendMode(blurred_,opacity==255?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND);
-        SDL_SetTextureAlphaMod(blurred_,opacity);
-        const bool ok=SDL_RenderTexture(renderer,blurred_,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
-        SDL_SetTextureAlphaMod(blurred_,255);
+        auto* frame=texture();
+        if(!frame)return false;
+        SDL_SetTextureBlendMode(frame,opacity==255?SDL_BLENDMODE_NONE:SDL_BLENDMODE_BLEND);
+        SDL_SetTextureAlphaMod(frame,opacity);
+        const bool ok=SDL_RenderTexture(renderer,frame,static_cast<const SDL_FRect*>(nullptr),static_cast<const SDL_FRect*>(nullptr));
+        SDL_SetTextureAlphaMod(frame,255);
+        SDL_SetTextureBlendMode(frame,SDL_BLENDMODE_NONE);
         return ok;
     }
 };

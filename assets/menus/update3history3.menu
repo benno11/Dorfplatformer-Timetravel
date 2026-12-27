@@ -75,4 +75,4 @@ text "c55695a - Use tiles 100 through 103 for grass transitions into walls" wrap
 button "Previous history page" menu update3history2
 button "Next history page" menu update3history4
 snap center bottom
-button "Back" menu update3welcome
+button "Back" back update3welcome

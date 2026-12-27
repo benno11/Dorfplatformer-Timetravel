@@ -52,7 +52,7 @@ inline Rect logoBounds(const Layout& layout,float width,float height,float cente
 inline Layout build(int width,int height,float uiMultiplier,bool editor,
                     float buttonSize,float gap,float centerY,float centerX,
                     float footerY=496,
-                    float quickWidth=260,float quickHeight=48,float quickY=430,int padding=0) {
+                    float quickWidth=260,float quickHeight=48,float quickY=430,int padding=0,bool quickEnabled=true) {
     Layout out;
     width=std::max(1,width); height=std::max(1,height);
     const int inset=std::clamp(padding,0,std::min(width,height)/5);
@@ -78,10 +78,13 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
     const float spacing=gap*out.canvas*out.buttonScale;
     const float side=size*sideRatio;
     const float offset=size*.5f+spacing+side*.5f;
-    out.buttons[0]=centered(cx-offset,cy,side,side);
-    out.buttons[1]=centered(cx,cy,size,size);
+    // Without Quick Launch, Lite restores the centered two-button group.
+    const float playX=!quickEnabled&&!editor?cx+(spacing+side)*.5f:cx;
+    out.buttons[0]=centered(playX-offset,cy,side,side);
+    out.buttons[1]=centered(playX,cy,size,size);
     if(editor)out.buttons[2]=centered(cx+offset,cy,side,side);
     out.footerY=int(std::lround(out.originY+std::clamp(footerY,460.f,516.f)*out.canvas));
+    if(!quickEnabled)return out;
     const float quickH=std::clamp(quickHeight*out.buttonScale,24.f,52.f)*out.canvas;
     const float quickW=std::clamp(quickWidth*out.buttonScale,130.f,450.f)*out.canvas;
     const float quickMin=cy+size*.5f+quickH*.5f+8*out.canvas;
@@ -92,6 +95,11 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
 }
 // The button group may stop growing while the footer still has usable space.
 // Preserve the user's scale separately and fit every text role to its own box.
+// Lite uses its own subtitle row, not a suffix squeezed into the main logo.
+inline std::array<Rect,2> liteLogoRows(Rect logo) {
+    const int first=logo.h*7/10;
+    return {Rect{logo.x,logo.y,logo.w,first},Rect{logo.x,logo.y+first,logo.w,logo.h-first}};
+}
 struct FontSize { int base=1; float multiplier=1.f; };
 struct TextSize { int w=0,h=0; };
 struct FittedText {

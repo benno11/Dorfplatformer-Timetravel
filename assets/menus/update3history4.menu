@@ -74,4 +74,4 @@ text "055ddde - Add password-encrypted local save backup and protected achieveme
 text "0813567 - Preserve legacy slot formats and guard restore during gameplay" wrap
 button "Previous history page" menu update3history3
 snap center bottom
-button "Back" menu update3welcome
+button "Back" back update3welcome

@@ -1,5 +1,7 @@
 #include "SlimGameplayStyle.h"
 #include "UnifiedMenuStyle.h"
+#include "UiHoverInput.h"
+#include "InputSystem.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -9,6 +11,23 @@ int MeasureTextWidth(int scale,const std::string& value) {
 }
 int main() {
     using namespace UnifiedMenu;
+    // Pointer focus releases the keyboard selection; key repeats cannot reclaim it.
+    UiHoverInput::Tracker tracker;
+    SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;tracker.observe(event);
+    assert(tracker.allowsKeyboardSelection());
+    event={};event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;event.button.which=1;tracker.observe(event);
+    assert(tracker.allowsHover()&&!tracker.allowsKeyboardSelection());
+    event={};event.type=SDL_EVENT_KEY_DOWN;event.key.repeat=true;tracker.observe(event);
+    assert(!tracker.allowsKeyboardSelection());
+    event.key.repeat=false;tracker.observe(event);assert(tracker.allowsKeyboardSelection());
+    // Simulated controller axis events need no physical gamepad to verify focus navigation.
+    InputSystem controller;
+    event={};event.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;event.gaxis.which=42;event.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTX;event.gaxis.value=21000;
+    InputSystem::dispatch(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    event={};event.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;event.gaxis.which=42;event.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTX;event.gaxis.value=15000;
+    InputSystem::dispatch(event);assert(event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION);
+    event.gaxis.value=0;InputSystem::dispatch(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_UP&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    GraphicsEffects::simplified=true;assert(!GraphicsEffects::blurEnabled());GraphicsEffects::simplified=false;assert(GraphicsEffects::blurEnabled());
     assert(!enabled());setEnabled(true);assert(enabled());setEnabled(false);assert(!enabled());
     assert(forAction("menu","mainplay")==Icon::Play);
     assert(forAction("menu","settingsdisplay")==Icon::Display);

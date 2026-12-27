@@ -1,4 +1,5 @@
 #include "TextRenderer.h"
+#include "GraphicsEffects.h"
 #include "AssetPath.h"
 #include "TextSmoothing.h"
 
@@ -105,7 +106,7 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
     auto& rendererCache = gTextCacheByRenderer[ren];
 
     const int rasterKey = rasterScaleKey(normalizedRaster);
-    const std::string key = makeTextCacheKey(scaled, rasterKey, text, fillColor);
+    const std::string key = makeTextCacheKey(scaled, rasterKey, text, fillColor)+(GraphicsEffects::blurEnabled()?"|blur":"|sharp");
     auto itCached = rendererCache.entries.find(key);
     if (itCached == rendererCache.entries.end()) {
         SDL_Surface* fillSurf = TTF_RenderText_Blended(font, text.c_str(), text.size(), fillColor);
@@ -146,7 +147,7 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
         const int contentTextureH = smoothed ? smoothed->h : 0;
         const int shadowRadius = std::clamp((int)std::ceil((1.1f + scaled * .002f) * normalizedRaster), 1, 24);
         const Uint8 shadowOpacity = (Uint8)((unsigned(fillColor.a) * 170 + 127) / 255);
-        SDL_Surface* shadowed = smoothed ? AddTextBlurShadow(smoothed, shadowRadius, shadowOpacity, shadowPadding) : nullptr;
+        SDL_Surface* shadowed = smoothed&&GraphicsEffects::blurEnabled() ? AddTextBlurShadow(smoothed, shadowRadius, shadowOpacity, shadowPadding) : nullptr;
         SDL_Surface* textureSurface = shadowed ? shadowed : smoothed;
         SDL_Texture* tex = textureSurface ? SDL_CreateTextureFromSurface(ren, textureSurface) : nullptr;
         if (!tex && shadowed) {

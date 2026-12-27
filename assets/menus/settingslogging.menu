@@ -12,4 +12,4 @@ when log_path
 button "Copy Log File Path" copy "${log_path}"
 endwhen
 snap center bottom
-button "Back" menu settingsmods
+button "Back" back settingsmods

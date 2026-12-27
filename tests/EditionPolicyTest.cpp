@@ -41,6 +41,14 @@ int main() {
     require(Edition::menuAllowed("future_menu") == !Edition::lite, "Future menus need Lite opt-in");
     require(Edition::commandAllowed("future_command", "") == !Edition::lite, "Future commands need Lite opt-in");
     require(Edition::commandAllowed("copy", "version"), "About values must be copyable in both editions");
+    for(const char* menu:{"settingsaboutadvanced","settingsaboutspecs","settingsaboutspecsadvanced"})
+        require(Edition::menuAllowed(menu),"Advanced About and Hardware work in every edition");
+    for(const char* menu:{"quicklaunch","settingsupdater"})
+        require(Edition::menuAllowed(menu)==!Edition::lite,"Lite must not open Quick Launch or Updater");
+    require(Edition::commandAllowed("updater","")==!Edition::lite,"Lite must not execute update actions");
+    require(Edition::commandAllowed("update_channel","stable")==!Edition::lite,"Lite must not change update channels");
+    require(Edition::commandAllowed("back","settingsupdater")==!Edition::lite,"Back must enforce destination edition policy");
+    require(Edition::commandAllowed("toggle","simplified_graphics"),"Simplified graphics works in both editions");
     require(Edition::commandAllowed("toggle", "fullscreen"), "Display settings must remain usable");
     require(Edition::commandAllowed("toggle", "show_fps_counter"), "FPS counter must remain available in both editions");
     require(Edition::commandAllowed("cycle_fps_counter_mode", ""), "FPS metric mode must remain available in both editions");

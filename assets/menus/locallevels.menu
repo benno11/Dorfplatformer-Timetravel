@@ -23,4 +23,4 @@ button "Easy" level_filter local:easy
 button "Medium" level_filter local:medium
 button "Hard" level_filter local:hard
 footer 3
-button "Back" menu mainedit
+button "Back" back mainedit

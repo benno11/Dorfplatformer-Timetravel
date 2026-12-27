@@ -24,4 +24,4 @@ if account_needs_repair skip 1
 button "Repair Login" account_repair
 endwhen
 snap center bottom
-button "Back" menu settingsgeneral
+button "Back" back settingsgeneral

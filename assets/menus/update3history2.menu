@@ -75,4 +75,4 @@ text "3ded6ba - complete the settings menu texure work" wrap
 button "Previous history page" menu update3history1
 button "Next history page" menu update3history3
 snap center bottom
-button "Back" menu update3welcome
+button "Back" back update3welcome

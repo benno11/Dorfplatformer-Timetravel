@@ -39,6 +39,19 @@ int main() {
             }
         }
     }
+    for(auto window:{std::pair<int,int>{375,667},{667,375},{1920,1080},{3840,2160}}) {
+        for(float scale:{.5f,1.f,4.f}) {
+            const auto lite=TitleMenuLayout::build(window.first,window.second,scale,false,126,38,270,480,496,260,48,521,0,false);
+            require(lite.count==2 && lite.quickLaunch.w==0 && lite.quickLaunch.h==0);
+            const auto settings=lite.buttons[0],play=lite.buttons[1];
+            require(settings.x+settings.w<play.x && settings.x>=0 && play.x+play.w<=window.first);
+            require(std::abs(settings.x+play.x+play.w-window.first)<=2);
+            const auto logo=TitleMenuLayout::logoBounds(lite,820,124,82);
+            const auto rows=TitleMenuLayout::liteLogoRows(logo);
+            require(rows[0].h>0 && rows[1].h>0 && rows[0].y+rows[0].h==rows[1].y);
+            require(rows[1].y+rows[1].h<play.y);
+        }
+    }
     // Actual font sizes can exceed four renderer multiplier units, and every
     // label is measured at its final scale (with non-linear outline/rounding).
     using namespace TitleMenuLayout;

@@ -14,4 +14,4 @@ when graphics_apply_pending
 button "Apply and Restart" graphics_restart
 endwhen
 snap center bottom
-button "Back" menu settingsdisplay
+button "Back" back settingsdisplay

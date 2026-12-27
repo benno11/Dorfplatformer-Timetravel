@@ -664,6 +664,7 @@ int RunGameApp(int argc, char** argv) {
             logStartup("gamepad init attempt: ok");
         }
     }
+    if(SDL_WasInit(SDL_INIT_GAMEPAD)&SDL_INIT_GAMEPAD) SDL_SetGamepadEventsEnabled(true);
     logStartup(std::string("connected gamepads: ") + listConnectedGamepads());
     if (!InitTextRenderer()) {
         SDL_Log("Failed to initialize text renderer with assets/Fonts/Main.ttf");
@@ -1706,6 +1707,7 @@ int RunGameApp(int argc, char** argv) {
     bool showOptionalSidebar = true;
     bool nativeTextResolutionEnabled = true;
     bool waterEffectsEnabled = true;
+    GraphicsEffects::simplified=false;
     bool androidPauseButtonEnabled = TouchPauseButton::defaultAndroidEnabled;
     KeyboardBindings keybinds{};
     int uiScalePercent = UiScale::kDefaultPercent;
@@ -1880,6 +1882,7 @@ int RunGameApp(int argc, char** argv) {
             {"show_fps_counter", defaultShowFpsCounter},
             {"fps_counter_mode", FpsCounter::encode(fpsCounterMode)},
             {"water_effects_enabled", waterEffectsEnabled},
+            {"simplified_graphics", GraphicsEffects::simplified},
             {"vsync", vsyncEnabled},
             {"gameplay_fps_cap",gameplayFpsCap},{"render_fps_cap",renderFpsCap},
             {"ui_scale_percent", uiScalePercent},
@@ -1946,6 +1949,7 @@ int RunGameApp(int argc, char** argv) {
         j["show_optional_sidebar"] = showOptionalSidebar;
         j["native_text_resolution"] = nativeTextResolutionEnabled;
         j["water_effects_enabled"] = waterEffectsEnabled;
+        j["simplified_graphics"] = GraphicsEffects::simplified;
         j["clamp_cam_x"] = clampCamX;
         j["show_fps_counter"] = defaultShowFpsCounter;
         j["fps_counter_mode"] = FpsCounter::encode(fpsCounterMode);
@@ -2067,6 +2071,8 @@ int RunGameApp(int argc, char** argv) {
                     if (d.contains("vsync") && d["vsync"].is_boolean()) vsyncEnabled = d["vsync"].get<bool>();
                     if (d.contains("water_effects_enabled") && d["water_effects_enabled"].is_boolean())
                         waterEffectsEnabled = d["water_effects_enabled"].get<bool>();
+                    if (d.contains("simplified_graphics") && d["simplified_graphics"].is_boolean())
+                        GraphicsEffects::simplified=d["simplified_graphics"].get<bool>();
                     if (d.contains("level_list_page_size") && d["level_list_page_size"].is_number_integer())
                         levelListPageSize = LevelListPagination::clamp(d["level_list_page_size"].get<int>());
                     if (d.contains("ui_scale_percent") && d["ui_scale_percent"].is_number_integer()) {
@@ -2244,6 +2250,7 @@ int RunGameApp(int argc, char** argv) {
             }
             if(j.contains("gameplay_fps_cap") && j["gameplay_fps_cap"].is_number_integer()) gameplayFpsCap=FrameRateCaps::sanitize(j["gameplay_fps_cap"].get<int>());
             if(j.contains("render_fps_cap") && j["render_fps_cap"].is_number_integer()) renderFpsCap=FrameRateCaps::sanitize(j["render_fps_cap"].get<int>());
+            if(j.contains("simplified_graphics")&&j["simplified_graphics"].is_boolean())GraphicsEffects::simplified=j["simplified_graphics"].get<bool>();
             if (j.contains("water_effects_enabled") && j["water_effects_enabled"].is_boolean()) {
                 waterEffectsEnabled = j["water_effects_enabled"].get<bool>();
             }
@@ -2571,7 +2578,6 @@ int RunGameApp(int argc, char** argv) {
                     return;
                 }
                 if (ev.type == SDL_EVENT_GAMEPAD_ADDED || ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
-                    input.handleEvent(ev);
                     InputSystem::DetectionEvent det;
                     while (input.pollDetectionEvent(det)) {
                         const char* typeStr = (det.type == InputSystem::DetectionEvent::Type::Connected) ? "connected" : "disconnected";
@@ -2823,8 +2829,9 @@ int RunGameApp(int argc, char** argv) {
         saveClientSettings();
     };
 #if !defined(_WIN32)
-    SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
+    if(!Edition::lite)SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
 #endif
+    if(!Edition::lite) {
     auto sandboxUpdateStatus = []() {
         DFSandboxUpdateStatus status{}; status.struct_size = sizeof(status);
         if (!SandboxPointers::api().update_status(&status)) {
@@ -2875,6 +2882,7 @@ int RunGameApp(int argc, char** argv) {
         return true; // The healthy broker re-checks and performs the handoff.
 #endif
     };
+    }
     auto applyDynamicResolutionFromWindow = [&](bool force) -> bool {
         int winW = 0, winH = 0;
         getWindowSizeInPixelsCompat(win, winW, winH);
@@ -4960,6 +4968,13 @@ int RunGameApp(int argc, char** argv) {
         saveQuickResume();
 
         while (levelRunning) {
+            // Menus and debug tools keep a visible pointer; ordinary play does not.
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+            const bool showCursor=paused||!mainWindowFocused||showDetailedDebugger||debugFreeCamera.active;
+            if(SDL_CursorVisible()!=showCursor) {
+                if(showCursor)SDL_ShowCursor();else SDL_HideCursor();
+            }
+#endif
             if (assetLoadCanceled) { running = false; break; }
             if (!debugToolsEnabled() && debugWin && debugWin != win) {
                 showDetailedDebugger = false;
@@ -4978,7 +4993,7 @@ int RunGameApp(int argc, char** argv) {
                 debugFreeCamera.active=false;
                 exclusionCamera.reset();
             }
-            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures));
+            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, !Edition::lite);
             if (updateDue && !paused) spikeImpact.remaining = std::max(0.0f, spikeImpact.remaining - dt);
             if (updateDue && !paused) {
                 for (auto it = bumperImpacts.begin(); it != bumperImpacts.end();) {
@@ -5295,6 +5310,8 @@ int RunGameApp(int argc, char** argv) {
                 generatedTerrain.reset();
                 touchControlBackdrop.reset();
             }
+            // Input focus belongs to the most recent physical device.
+            if(paused&&e.type==SDL_EVENT_KEY_DOWN&&e.key.repeat&&!UiHoverInput::allowsKeyboardSelection())continue;
             const bool slidersInteractive=paused && !pauseMenuClosing && pauseMenuAnim>=0.98f;
             if (slidersInteractive) {
                 bool changed=false;
@@ -5326,7 +5343,6 @@ int RunGameApp(int argc, char** argv) {
                 UiClickRelease::request();
                 continue;
             }
-            input.handleEvent(e);
             {
                 InputSystem::DetectionEvent ev;
                 while (input.pollDetectionEvent(ev)) {
@@ -5642,7 +5658,9 @@ int RunGameApp(int argc, char** argv) {
             }
             if (!isKeyPauseToggleEvent && !levelCompleteActive && InputSystem::isPauseToggleEvent(e)) {
                 togglePauseMenu();
+                continue; // Start must not also activate Resume after opening Pause.
             }
+            if (paused && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button==SDL_GAMEPAD_BUTTON_EAST) {closePauseMenu();continue;}
             if (paused && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) pauseSelection = 3;
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN && pauseSelection == 3) pauseSelection = 0;
@@ -5783,6 +5801,9 @@ int RunGameApp(int argc, char** argv) {
                         gameOver.uiEdgePadding=&uiEdgePadding;
                         gameOver.uiMenuPadding=&uiMenuPadding;
                         gameOver.pausedGameplayBackdrop=&gameOverBackdrop;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+                        SDL_ShowCursor();
+#endif
                         (void)RunSlimMenu(gameOver,"gameover");
                     }
                     returnToSelect = true;
@@ -7834,7 +7855,7 @@ int RunGameApp(int argc, char** argv) {
         RENDER_ONLY:
         if (paused || !mainWindowFocused) hairMouse.release(characterParts);
         if (updateDue && !paused) {
-            if (ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled) {
+            if (!Edition::lite && characterAppearance.enabled) {
                 const bool hairSliding = player.slideTime > 0.0f;
                 const float hairHeight = hairSliding ? std::max(1.0f, std::round(player.h * 0.65f)) : (float)player.h;
                 const CharacterCreator::HairPhysics::Box hairPlayer{player.x, player.y + player.h - hairHeight, (float)player.w, hairHeight};
@@ -8683,7 +8704,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
 
-            const bool useCustomCharacter = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled;
+            const bool useCustomCharacter = !Edition::lite && characterAppearance.enabled;
             if (useCustomCharacter || (playerTex && renderFramePtr)) {
                 Uint8 playerAlpha = 255;
                 const bool playerFlashing = !deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f);
@@ -9156,13 +9177,13 @@ int RunGameApp(int argc, char** argv) {
                 pauseBtnRestart = restartDst;
                 pauseBtnExit = exitDst;
 
-                contDst = pauseButtonAnimations.drawRect(0, contDst, pauseSelection == 0, win, screenW, screenH);
-                restartDst = pauseButtonAnimations.drawRect(1, restartDst, pauseSelection == 1, win, screenW, screenH);
-                exitDst = pauseButtonAnimations.drawRect(2, exitDst, pauseSelection == 2, win, screenW, screenH);
+                contDst = pauseButtonAnimations.drawRect(0, contDst, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0), win, screenW, screenH);
+                restartDst = pauseButtonAnimations.drawRect(1, restartDst, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1), win, screenW, screenH);
+                exitDst = pauseButtonAnimations.drawRect(2, exitDst, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2), win, screenW, screenH);
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2),pauseButtonAlpha);
                     SDL_SetTextureAlphaMod(pauseTex,255);
                 } else {
                 renderFrame(ren, pauseTex, continueFrame, contDst);
@@ -9172,8 +9193,8 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetTextureAlphaMod(pauseTex, 255);
 
                 SDL_SetRenderDrawColor(ren, 255, 255, 255, (Uint8)std::clamp((int)std::lround(200.0f * pauseButtonT), 0, 200));
-                SDL_Rect highlight = (pauseSelection == 0) ? contDst : (pauseSelection == 1 ? restartDst : exitDst);
-                if (pauseSelection < 3) SDL_RenderDrawRect(ren, &highlight);
+                SDL_Rect highlight = ((UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0)) ? contDst : ((UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? restartDst : exitDst);
+                if (UiHoverInput::allowsKeyboardSelection() && pauseSelection < 3) SDL_RenderDrawRect(ren, &highlight);
                 }
             } else {
                 SDL_Rect panel = scaleRectCentered(SDL_Rect{screenW / 2 - (int)pauseMenuScript.number("fallback_width") / 2, screenH / 2 - (int)pauseMenuScript.number("fallback_height") / 2, (int)pauseMenuScript.number("fallback_width"), (int)pauseMenuScript.number("fallback_height")});
@@ -9203,26 +9224,26 @@ int RunGameApp(int argc, char** argv) {
                 pauseBtnContinue = resumeBtn;
                 pauseBtnRestart = restartBtn;
                 pauseBtnExit = quitBtn;
-                resumeBtn = pauseButtonAnimations.drawRect(0, resumeBtn, pauseSelection == 0, win, screenW, screenH);
-                restartBtn = pauseButtonAnimations.drawRect(1, restartBtn, pauseSelection == 1, win, screenW, screenH);
-                quitBtn = pauseButtonAnimations.drawRect(2, quitBtn, pauseSelection == 2, win, screenW, screenH);
+                resumeBtn = pauseButtonAnimations.drawRect(0, resumeBtn, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0), win, screenW, screenH);
+                restartBtn = pauseButtonAnimations.drawRect(1, restartBtn, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1), win, screenW, screenH);
+                quitBtn = pauseButtonAnimations.drawRect(2, quitBtn, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2), win, screenW, screenH);
 
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::tile(ren,resumeBtn,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,restartBtn,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,quitBtn,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,resumeBtn,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartBtn,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,quitBtn,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2),pauseButtonAlpha);
                 } else {
-                SDL_SetRenderDrawColor(ren, pauseSelection == 0 ? 70 : 45, pauseSelection == 0 ? 120 : 70, pauseSelection == 0 ? 170 : 90, pauseButtonAlpha);
+                SDL_SetRenderDrawColor(ren, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0) ? 70 : 45, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0) ? 120 : 70, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0) ? 170 : 90, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &resumeBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, resumeBtn.x + (resumeBtn.w - MeasureTextWidth(1, pauseMenuScript.control("resume").label)) / 2, resumeBtn.y + (resumeBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("resume").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
 
-                SDL_SetRenderDrawColor(ren, pauseSelection == 1 ? 70 : 45, pauseSelection == 1 ? 120 : 70, pauseSelection == 1 ? 170 : 90, pauseButtonAlpha);
+                SDL_SetRenderDrawColor(ren, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? 70 : 45, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? 120 : 70, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? 170 : 90, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &restartBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, restartBtn.x + (restartBtn.w - MeasureTextWidth(1, pauseMenuScript.control("restart").label)) / 2, restartBtn.y + (restartBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("restart").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
 
-                SDL_SetRenderDrawColor(ren, pauseSelection == 2 ? 120 : 70, pauseSelection == 2 ? 70 : 50, pauseSelection == 2 ? 70 : 60, pauseButtonAlpha);
+                SDL_SetRenderDrawColor(ren, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2) ? 120 : 70, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2) ? 70 : 50, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2) ? 70 : 60, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &quitBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, quitBtn.x + (quitBtn.w - MeasureTextWidth(1, pauseMenuScript.control("quit").label)) / 2, quitBtn.y + (quitBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("quit").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
@@ -9230,11 +9251,11 @@ int RunGameApp(int argc, char** argv) {
             }
 
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
-            const auto settingsDraw = pauseButtonAnimations.drawRect(3, pauseBtnSettings, pauseSelection == 3, win, screenW, screenH);
+            const auto settingsDraw = pauseButtonAnimations.drawRect(3, pauseBtnSettings, UiHoverInput::allowsKeyboardSelection() && pauseSelection == 3, win, screenW, screenH);
             auto buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite);
             if (buttonFrame == pauseFrames.end()) buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite + ".png");
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha);
+                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",UiHoverInput::allowsKeyboardSelection()&&pauseSelection==3,pauseButtonAlpha);
             } else if (pauseTex && buttonFrame != pauseFrames.end()) {
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
                 renderFrame(ren, pauseTex, buttonFrame->second, settingsDraw);
@@ -10008,6 +10029,9 @@ int RunGameApp(int argc, char** argv) {
             SDL_RenderPresent(debugRen);
         }
         }
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+        SDL_ShowCursor();
+#endif
         if(pauseVolumeDirty) saveClientSettings();
         if (PLATFORMER_IOS && running && (returnToSelect || !levelRunning)) quickResume.clear();
         if (restartRequested && saveGameToDisk) (void)saveGameToDisk();
@@ -10061,6 +10085,7 @@ int RunGameApp(int argc, char** argv) {
     SDL_DestroyWindow(win);
     SDL_Log("Shutting down");
     CrashReporter::stop();
+    input.shutdown();
     SDL_Quit();
     return updateRequested ? GameSandbox::updateExitCode : (restartRequested ? kGameRestartExitCode : 0);
 }

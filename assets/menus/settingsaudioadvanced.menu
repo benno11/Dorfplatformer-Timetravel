@@ -19,4 +19,4 @@ endwhen
 button "Apply" apply_audio_quality
 button "Reset to Defaults" reset_audio_quality
 text "${audio_quality_status}" wrap
-button "Back" menu settingsaudio
+button "Back" back settingsaudio

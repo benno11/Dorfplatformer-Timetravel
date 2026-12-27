@@ -343,6 +343,7 @@ bool* boolSettingPtr(const std::string& var, SlimMenuContext& ctx) {
     if (var == "level_select_enabled") return ctx.levelSelectEnabled;
     if (var == "native_text_resolution_enabled") return ctx.nativeTextResolutionEnabled;
     if (var == "water_effects_enabled") return ctx.waterEffectsEnabled;
+    if (var == "simplified_graphics") return &GraphicsEffects::simplified;
     if (var == "fix_jump_cancellation") return ctx.fixJumpCancellation;
 #if defined(__ANDROID__)
     if (var == "android_pause_button_enabled") return ctx.androidPauseButtonEnabled;
@@ -406,6 +407,16 @@ std::string aboutVarValue(const std::string& var, const SlimMenuContext& ctx) {
     if (var == "about_video_driver") return fallbackText(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "");
     if (var == "about_audio_driver") return fallbackText(SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "");
     if (var == "about_cpu_cores") return std::to_string(SDL_GetNumLogicalCPUCores());
+    if (var == "about_cpu_cache") return std::to_string(SDL_GetCPUCacheLineSize()) + " bytes";
+    if (var == "about_cpu_simd") {
+        std::string features;
+        const auto append=[&](bool available,const char* name){if(available){if(!features.empty())features+=" ";features+=name;}};
+        append(SDL_HasSSE2(),"SSE2");append(SDL_HasSSE41(),"SSE4.1");append(SDL_HasAVX(),"AVX");
+        append(SDL_HasAVX2(),"AVX2");append(SDL_HasNEON(),"NEON");
+        return features.empty()?"Not reported":features;
+    }
+    if(var=="about_gpu_selection")return ctx.graphics?ctx.graphics->status():"Unavailable";
+    if(var=="about_gamepads")return std::to_string(InputSystem::connectedNow());
     if (var == "about_system_ram") return std::to_string(SDL_GetSystemRAM()) + " MiB";
     if (var == "about_ui_scale" && ctx.uiScalePercent) return std::to_string(UiScale::effectivePercent(*ctx.uiScalePercent)) + "%";
     if (var == "about_ui_menu_padding" && ctx.uiMenuPadding) return std::to_string(*ctx.uiMenuPadding) + " PX";
@@ -455,6 +466,7 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
         return value ? "true" : "false";
     }
     const std::string var = normalizeVarName(name);
+    if (var == "lite_edition") return Edition::lite?"true":"false";
     if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
     if (var == "ui_scale_enabled") return UiScale::kUserScalingEnabled ? "true" : "false";
     if (var == "graphics_picker_available") return ctx.graphics && ctx.graphics->pickerAvailable() ? "true" : "false";
@@ -1690,7 +1702,7 @@ void prepareMenuData(const std::string& name, SlimRuntime& runtime, const SlimMe
             {"world",std::to_string((level-1)/3+1)},{"unlocked",unlocked?"true":"false"}});
     }
     flag("hardmode_practice_available",practiceAvailable);
-    flag("character_available",ctx.characterAppearance&&ctx.showExperimentalFeatures&&*ctx.showExperimentalFeatures);
+    flag("character_available",ctx.characterAppearance&&!Edition::lite);
     if (name.rfind("character",0)==0 && ctx.characterAppearance) {
         auto a=*ctx.characterAppearance; a.normalize();
         flag("character_enabled",a.enabled); flag("sprite_layers",!a.sprites.base.empty());
@@ -2144,8 +2156,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     }
     const std::string title = expandVars(menu.title, runtime, ctx);
     const bool characterPreview = (menu.name == "charactercreator" || menu.name == "characterpresets" ||
-        menu.name == "characterattributes" || menu.name == "charactertextures" || menu.name == "characterhair" || menu.name == "characterpack") && ctx.characterAppearance &&
-        ctx.showExperimentalFeatures && *ctx.showExperimentalFeatures;
+        menu.name == "characterattributes" || menu.name == "charactertextures" || menu.name == "characterhair" || menu.name == "characterpack") && ctx.characterAppearance && !Edition::lite;
     const int previewSpace = characterPreview ? 96 : 0;
     int titleScale = 4;
     const int titleWidth = std::max(1,panel.w - 40 - previewSpace);
@@ -2400,7 +2411,7 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
     const SDL_Rect dst = computePresentRect(outputW, outputH, ctx.baseScreenW, ctx.baseScreenH);
     if (runtime.difficultyPopupOpen) CancelNativeTextOverlay(ctx.ren);
     else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
-    renderMenu(menu, runtime, ctx, selected, prepared ? *prepared : computed);
+    renderMenu(menu, runtime, ctx, UiHoverInput::allowsKeyboardSelection()?selected:-1, prepared ? *prepared : computed);
     runtime.hasRenderedMenu = true;
     // Scripted menus have only a render rate. Sample actual presented frames,
     // not the simulation cap or the animation update rate.
@@ -2470,6 +2481,7 @@ bool toggleBool(const std::string& name, SlimMenuContext& ctx) {
     if ((var == "game_log_enabled" || var == "save_logcat_to_file") && ctx.applyLoggingSettings) ctx.applyLoggingSettings();
     if (var == "vsync_enabled" && ctx.applyRenderVsync) ctx.applyRenderVsync();
     if (var == "native_text_resolution_enabled") SetNativeTextResolutionEnabled(*target);
+    if (var == "simplified_graphics") ClearTextRendererCache(ctx.ren);
     if (var == "menu_music_enabled" && ctx.applyMenuMusicToggle) ctx.applyMenuMusicToggle();
     if ((var == "mute_all_audio" || var == "menu_music_enabled") && ctx.applyAudioVolumes) ctx.applyAudioVolumes();
     if (ctx.saveClientSettings) ctx.saveClientSettings();
@@ -2746,7 +2758,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "character_examples" || command == "character_pack_select") {
-        if (ctx.characterAppearance && ctx.showExperimentalFeatures && *ctx.showExperimentalFeatures) {
+        if (ctx.characterAppearance && !Edition::lite) {
             if (command == "character_examples") {
                 if (CharacterCreator::readSpritePack(ResolveAssetPath("assets/characters/timetravel_examples/sprites.json"), runtime.importedCharacters, IMG_Load))
                     currentMenu = "characterpack";
@@ -2767,7 +2779,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "character_file") {
-        if (ctx.characterAppearance && ctx.showExperimentalFeatures && *ctx.showExperimentalFeatures &&
+        if (ctx.characterAppearance && !Edition::lite &&
             !runtime.characterFileDialog && (arg == "import" || arg == "export")) {
             auto request = std::make_shared<CharacterFileDialog>();
             request->operation = arg == "export" ? CharacterFileDialog::Operation::CharacterExport :
@@ -2787,7 +2799,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
     if (command == "character_import") {
         const int part = CharacterCreator::partIndex(arg);
         const bool hair = arg == "custom_hair";
-        if ((part >= 0 || hair) && ctx.characterAppearance && ctx.showExperimentalFeatures && *ctx.showExperimentalFeatures &&
+        if ((part >= 0 || hair) && ctx.characterAppearance && !Edition::lite &&
             !runtime.characterFileDialog) {
             runtime.characterFileDialog = std::make_shared<CharacterFileDialog>();
             runtime.characterFileDialog->part = part;
@@ -2802,7 +2814,7 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         return SlimMenuExit::Continue;
     }
     if (command == "character") {
-        if (ctx.characterAppearance && ctx.showExperimentalFeatures && *ctx.showExperimentalFeatures &&
+        if (ctx.characterAppearance && !Edition::lite &&
             CharacterCreator::change(*ctx.characterAppearance, arg)) {
             if (ctx.saveClientSettings) ctx.saveClientSettings();
             runtime.vars["__reload_menu"] = "1";
@@ -2816,7 +2828,11 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         }
         return SlimMenuExit::Back;
     }
-    if (command == "back") return menuNetworkBusy(runtime) ? SlimMenuExit::Continue : SlimMenuExit::Back;
+    if (command == "back") {
+        if(menuNetworkBusy(runtime))return SlimMenuExit::Continue;
+        if(!arg.empty()) {currentMenu=arg;return SlimMenuExit::Continue;}
+        return SlimMenuExit::Back;
+    }
     if (command == "exit") return menuNetworkBusy(runtime) ? SlimMenuExit::Continue : SlimMenuExit::Exit;
     if (command == "quit") {
         if (ctx.running) *ctx.running = false;
@@ -3691,7 +3707,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                 UiClickRelease::request();
                 if(menu.sheetPercent){if(!runtime.sheetClosingAt)runtime.sheetClosingAt=SDL_GetTicks();return SlimMenuExit::Continue;}
                 for (auto it = menu.items.rbegin(); it != menu.items.rend(); ++it) {
-                    if (it->type != MenuItem::Type::Button || it->label != "Back") continue;
+                    if (it->type != MenuItem::Type::Button || (it->command != "back" && it->label != "Back")) continue;
                     if (it->command == "menu" || it->command == "back" || it->command == "exit")
                         return execute(*it, runtime, ctx, currentMenu);
                 }
@@ -3915,6 +3931,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     continue;
                 }
                 if (e.type == SDL_EVENT_KEY_DOWN) {
+                    if(e.key.repeat&&!UiHoverInput::allowsKeyboardSelection())continue;
                     if (!runtime.waitingBind.empty()) {
                         if (e.key.repeat) continue;
                         if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
@@ -3973,6 +3990,10 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         runtime.scrollY = SlimMenuLayout::reveal(layout, buttonItemIndex(menu, selected), runtime.scrollY);
                     }
                     if (!e.key.repeat && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER)) activate = selected;
+                }
+                if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !runtime.waitingBind.empty()) {
+                    if(e.gbutton.button==SDL_GAMEPAD_BUTTON_EAST||e.gbutton.button==SDL_GAMEPAD_BUTTON_BACK)runtime.waitingBind.clear();
+                    continue;
                 }
                 if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && runtime.waitingBind.empty()) {
                     const auto button = e.gbutton.button;
@@ -4122,7 +4143,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                             restoreArgument = item->arg;
                             restoreLabel = item->label;
                         }
-                        const SlimMenuExit exit = item->label == "Back" && (item->command == "menu" || item->command == "back" || item->command == "exit") ?
+                        const SlimMenuExit exit = (item->command == "back" || (item->label == "Back" && (item->command == "menu" || item->command == "exit"))) ?
                             navigateBack() : execute(*item, runtime, ctx, currentMenu);
                         if (item->command == "account_login") {
                             selected = varIsTruthy("account_signed_in", runtime, ctx) ? 0 : 2;

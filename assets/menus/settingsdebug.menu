@@ -11,4 +11,4 @@ button "Debug HUD: ${show_debug_view}" toggle show_debug_view
 button "Hide Unknown Objects: ${hide_unknown_object_types}" toggle hide_unknown_object_types
 text "Free camera: Ctrl+F10. Pan: WASD/arrows. Shift: fast. Home: recenter."
 snap center bottom
-button "Back" menu mainsetting
+button "Back" back mainsetting

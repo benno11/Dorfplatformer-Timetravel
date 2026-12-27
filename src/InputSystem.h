@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <string>
@@ -23,8 +24,20 @@ public:
         bool activeChanged = false;
     };
 
-    InputSystem() = default;
-    ~InputSystem() { closeAll(); }
+    // One device owner survives title, settings, popups, editors and gameplay.
+    InputSystem() { instance_=this; }
+    ~InputSystem() { closeAll();if(instance_==this)instance_=nullptr; }
+    void shutdown(){closeAll();}
+    static int connectedNow(){return instance_?instance_->connectedCount():0;}
+    static void dispatch(SDL_Event& event) {
+        if(!instance_)return;
+        instance_->handleEvent(event);
+        instance_->mapStickNavigation(event);
+    }
+    static bool pendingEvent(SDL_Event* event) {
+        if(!instance_||instance_->navigationPending_.empty())return false;
+        *event=instance_->navigationPending_.front();instance_->navigationPending_.pop_front();return true;
+    }
 
     InputSystem(const InputSystem&) = delete;
     InputSystem& operator=(const InputSystem&) = delete;
@@ -47,6 +60,8 @@ public:
             return;
         }
         if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            stickDirections_.erase(e.gdevice.which);
+            navigationPending_.erase(std::remove_if(navigationPending_.begin(),navigationPending_.end(),[&](const SDL_Event& pending){return pending.gbutton.which==e.gdevice.which;}),navigationPending_.end());
             closeIfPresent(e.gdevice.which);
             ensureActive();
             return;
@@ -114,6 +129,35 @@ public:
     }
 
 private:
+    // Hysteresis prevents noise/drift from repeatedly moving the focus.
+    // Emit releases so held menu controls also stop when the stick recenters.
+    void mapStickNavigation(SDL_Event& event) {
+        if(event.type!=SDL_EVENT_GAMEPAD_AXIS_MOTION)return;
+        const auto axis=event.gaxis;
+        if(axis.axis!=SDL_GAMEPAD_AXIS_LEFTX&&axis.axis!=SDL_GAMEPAD_AXIS_LEFTY)return;
+        const int dimension=axis.axis==SDL_GAMEPAD_AXIS_LEFTX?0:1;
+        auto& current=stickDirections_[axis.which][dimension];
+        const int value=axis.value;
+        const int next=value>18000?1:value< -18000?-1:std::abs(value)<10000?0:current;
+        if(next==current)return;
+        const auto makeButton=[&](int direction,bool down) {
+            SDL_Event e{};
+            e.type=down?SDL_EVENT_GAMEPAD_BUTTON_DOWN:SDL_EVENT_GAMEPAD_BUTTON_UP;
+            e.gbutton.timestamp=axis.timestamp;e.gbutton.which=axis.which;e.gbutton.down=down;
+            e.gbutton.button=static_cast<Uint8>(dimension==0?
+                (direction<0?SDL_GAMEPAD_BUTTON_DPAD_LEFT:SDL_GAMEPAD_BUTTON_DPAD_RIGHT):
+                (direction<0?SDL_GAMEPAD_BUTTON_DPAD_UP:SDL_GAMEPAD_BUTTON_DPAD_DOWN));
+            return e;
+        };
+        if(current) {
+            event=makeButton(current,false);
+            if(next)navigationPending_.push_back(makeButton(next,true));
+        } else event=makeButton(next,true);
+        current=next;
+    }
+    inline static InputSystem* instance_=nullptr;
+    std::unordered_map<SDL_JoystickID,std::array<int,2>> stickDirections_;
+    std::deque<SDL_Event> navigationPending_;
     static constexpr Sint16 kMoveDeadzoneAxis = 8000;
     static constexpr float kDigitalDeadzone = 0.15f;
 
@@ -174,8 +218,9 @@ private:
     }
 
     void closeAll() {
-        for (auto& kv : pads_) SDL_CloseGamepad(kv.second);
-        pads_.clear();
+        if(!pads_.empty()&&(SDL_WasInit(SDL_INIT_GAMEPAD)&SDL_INIT_GAMEPAD))
+            for (auto& kv : pads_) SDL_CloseGamepad(kv.second);
+        pads_.clear();stickDirections_.clear();navigationPending_.clear();
         activePad_ = nullptr;
         activeId_ = 0;
     }

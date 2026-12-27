@@ -50,7 +50,7 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/savesettings.menu"
   "assets/menus/settingsabout.menu"
   "assets/menus/settingsaboutadvanced.menu"
-  "assets/menus/settingsaboutrevision.menu"
+  "assets/menus/settingsaboutspecsadvanced.menu"
   "assets/menus/settingsaboutspecs.menu"
   "assets/menus/settingsaccount.menu"
   "assets/menus/settingsaudio.menu"

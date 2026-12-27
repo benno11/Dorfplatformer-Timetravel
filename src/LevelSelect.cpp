@@ -479,6 +479,22 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
                 }
                 continue;
             }
+            if(e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                const auto button=e.gbutton.button;
+                if(button==SDL_GAMEPAD_BUTTON_EAST||button==SDL_GAMEPAD_BUTTON_BACK){running=false;break;}
+                if(button==SDL_GAMEPAD_BUTTON_DPAD_UP)setSelectedRow((selectedRow+4)%5,winW,winH,&rowName);
+                else if(button==SDL_GAMEPAD_BUTTON_DPAD_DOWN)setSelectedRow((selectedRow+1)%5,winW,winH,&rowName);
+                else if((selectedRow==1||selectedRow==2)&&(button==SDL_GAMEPAD_BUTTON_DPAD_LEFT||button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT)){
+                    int& value=selectedRow==1?out.width:out.height;
+                    value=clampSize(value+(button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT?1:-1));
+                }else if(button==SDL_GAMEPAD_BUTTON_SOUTH||button==SDL_GAMEPAD_BUTTON_START){
+                    UiClickRelease::request();
+                    if(selectedRow==3){out.name=trimSpaces(out.name);if(out.name.empty())out.name="new_level";out.accepted=true;running=false;}
+                    else if(selectedRow==4)running=false;
+                    else setSelectedRow((selectedRow+1)%5,winW,winH,&rowName);
+                }
+                continue;
+            }
             if (isKeyDownEventType(e.type) && e.key.repeat == 0) {
                 if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
                     running = false;
@@ -2431,7 +2447,10 @@ GrowLevelPromptResult RunGrowLevelPrompt(SDL_Window* win, SDL_Renderer* ren, int
             if ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
                 e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
                 const SDL_Point point{(int)e.button.x, (int)e.button.y};
-                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) pointerDown(point, Input::Mouse, e.button.which, e.button.button);
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    // Switching to the pointer cancels any keyboard/controller hold.
+                    stopHold();pointerDown(point, Input::Mouse, e.button.which, e.button.button);
+                }
                 else if (matches(Input::Mouse, e.button.which, e.button.button)) pointerUp(point);
             } else if (e.type == SDL_EVENT_MOUSE_MOTION && heldInput == Input::Mouse && e.motion.which == heldDevice) {
                 pointerMove({(int)e.motion.x, (int)e.motion.y});

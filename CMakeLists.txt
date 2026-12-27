@@ -1194,7 +1194,7 @@ if(WIN32)
   configure_file(cmake/WindowsMenuSkin.rc.in "${CMAKE_CURRENT_BINARY_DIR}/WindowsMenuSkin.rc" @ONLY)
 endif()
 
-if(WIN32 AND CURL_FOUND)
+if(WIN32 AND CURL_FOUND AND NOT PLATFORMER_LITE_EDITION)
   add_executable(df-updater WIN32
     src/WindowsUpdater.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/WindowsMenuSkin.rc"
@@ -1292,7 +1292,7 @@ if(WIN32)
     nlohmann_json::nlohmann_json
     shell32
   )
-  target_compile_definitions(df-tray PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+  target_compile_definitions(df-tray PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE PLATFORMER_LITE_EDITION=$<BOOL:${PLATFORMER_LITE_EDITION}>)
   if(MSVC)
     target_compile_options(df-tray PRIVATE /EHsc /FS)
   endif()
@@ -1318,6 +1318,10 @@ if(WIN32)
     df-tray
   )
   set(_platformer_windows_updater_path "")
+  set(_platformer_package_updater_path "")
+  if(NOT PLATFORMER_LITE_EDITION)
+    set(_platformer_package_updater_path "${CMAKE_SOURCE_DIR}/dist/package-helper/df-package-updater.exe")
+  endif()
   if(TARGET df-updater)
     list(APPEND _platformer_windows_stage_deps df-updater)
     set(_platformer_windows_updater_path "$<TARGET_FILE:df-updater>")
@@ -1335,7 +1339,7 @@ if(WIN32)
       -DLAUNCHER_EXE=$<TARGET_FILE:df-launcher>
       -DTRAY_EXE=$<TARGET_FILE:df-tray>
       -DUPDATER_EXE=${_platformer_windows_updater_path}
-      -DPACKAGE_UPDATER_EXE=${CMAKE_SOURCE_DIR}/dist/package-helper/df-package-updater.exe
+      -DPACKAGE_UPDATER_EXE=${_platformer_package_updater_path}
       -DREADME_FILE=${CMAKE_SOURCE_DIR}/README.md
       -DLICENSE_FILE=${CMAKE_SOURCE_DIR}/LICENSE
       -DOBJECT_TYPE_MAP_FILE=${CMAKE_SOURCE_DIR}/object_type_map.json

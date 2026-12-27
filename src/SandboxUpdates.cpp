@@ -88,6 +88,7 @@ std::string Checker::downloadUrl(){poll();return result_.state==DF_UPDATE_AVAILA
 void Checker::shutdown(){if(pending_.valid()){pending_.wait();(void)pending_.get();}}
 void configure(std::string url,std::string gameId,Fetch fetch){std::lock_guard<std::mutex> lock(mutex());checker().configure(std::move(url),std::move(gameId),std::move(fetch));}
 void configureFile(const std::filesystem::path& path,Fetch fetch) {
+    if(Edition::lite)return;
     std::lock_guard<std::mutex> lock(mutex());
     std::string url;
     activeConfig=nlohmann::json::object();activeFetch=fetch;activeGameId=PLATFORMER_CLIENT_VERSION_ID;
@@ -101,6 +102,7 @@ void configureFile(const std::filesystem::path& path,Fetch fetch) {
     checker().configure(std::move(url),PLATFORMER_CLIENT_VERSION_ID,withStagedStable(std::move(fetch),activeConfig));
 }
 bool request(uint32_t action) {
+    if(Edition::lite)return false;
     std::lock_guard<std::mutex> lock(mutex());
     if(action==DF_UPDATE_CHECK)return checker().check();
     const auto channel=activeConfig.value("update_channel",std::string("stable"));

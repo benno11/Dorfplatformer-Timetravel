@@ -41,9 +41,7 @@ constexpr bool enabled(std::string_view version, bool requested) {
 }
 
 constexpr bool experimentalMenu(std::string_view menu) {
-    return menu == "settingsextrasx" || menu == "charactercreator" || menu == "characterpresets" ||
-           menu == "characterattributes" || menu == "charactertextures" ||
-           menu == "characterhair" || menu == "characterpack";
+    return menu == "settingsextrasx";
 }
 constexpr bool menuAllowed(std::string_view version, std::string_view menu) {
     return versionAllows(version) || !experimentalMenu(menu);
@@ -51,7 +49,7 @@ constexpr bool menuAllowed(std::string_view version, std::string_view menu) {
 constexpr bool commandAllowed(std::string_view version, std::string_view command, std::string_view arg) {
     if (versionAllows(version)) return true;
     if (command == "toggle" && arg == "show_experimental_features") return false;
-    if (command == "menu" || command == "popup") return !experimentalMenu(arg);
-    return command != "character" && command.substr(0, 10) != "character_";
+    if (command == "menu" || command == "popup" || command == "back") return !experimentalMenu(arg);
+    return true;
 }
 }

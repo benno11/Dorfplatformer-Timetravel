@@ -1,4 +1,5 @@
 #include "UpdateChannelSettings.h"
+#include "EditionPolicy.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_tray.h>
 
@@ -164,12 +165,12 @@ AppState readAppState(const std::filesystem::path& rootDir, const std::filesyste
     state.currentVersionId = readCurrentVersionId(rootDir);
     state.currentVersion = state.currentVersionId;
     state.gameProcessCount = countProcessesByName(L"platformer.exe");
-    state.updaterProcessCount = countProcessesByName(L"df-updater.exe");
+    if(!Edition::lite)state.updaterProcessCount = countProcessesByName(L"df-updater.exe");
     const auto configPath = installedVersionDir(rootDir, state.currentVersionId) / "assets" / "config.json";
     if (!configPath.empty() && std::filesystem::exists(configPath)) {
         try {
             auto json = nlohmann::json::parse(readTextFile(configPath));
-            AppUpdate::applySavedChannel(json);
+            if(!Edition::lite)AppUpdate::applySavedChannel(json);
             if (json.contains("version") && json["version"].is_string()) {
                 state.currentVersion = json["version"].get<std::string>();
             }
@@ -182,10 +183,11 @@ AppState readAppState(const std::filesystem::path& rootDir, const std::filesyste
                     state.currentVersionId = std::to_string(json["version_id"].get<unsigned long long>());
                 }
             }
-            state.updateManifestUrl = AppUpdate::manifestUrl(json);
+            if(!Edition::lite)state.updateManifestUrl = AppUpdate::manifestUrl(json);
         } catch (...) {
         }
     }
+    if(Edition::lite)return state;
     const auto statusPath = updaterStatusPath(rootDir, state.currentVersionId);
     if (!statusPath.empty() && std::filesystem::exists(statusPath)) {
         try {
@@ -454,22 +456,24 @@ void refreshTrayUi(TrayContext& ctx) {
     SDL_SetTrayEntryLabel(ctx.gameStatusEntry,
                           (std::string("Game: ") +
                            (ctx.state.gameProcessCount > 0 ? ("Running x" + std::to_string(ctx.state.gameProcessCount)) : "Stopped")).c_str());
-    SDL_SetTrayEntryLabel(ctx.updaterStatusEntry, updaterStateLabel(ctx.state).c_str());
+    if(ctx.updaterStatusEntry)SDL_SetTrayEntryLabel(ctx.updaterStatusEntry, updaterStateLabel(ctx.state).c_str());
     SDL_SetTrayEntryLabel(ctx.versionEntry,
                           (std::string("Installed Version: ") +
                            (ctx.state.currentVersionId.empty() ? "unknown" : ctx.state.currentVersionId)).c_str());
-    SDL_SetTrayEntryLabel(ctx.detailEntry,
+    if(ctx.detailEntry)SDL_SetTrayEntryLabel(ctx.detailEntry,
                           (std::string("Detail: ") +
                            (ctx.state.updaterDetail.empty() ? "No active message." : ctx.state.updaterDetail)).c_str());
     SDL_SetTrayEntryEnabled(ctx.closeGameEntry, ctx.state.gameProcessCount > 0);
-    SDL_SetTrayEntryEnabled(ctx.checkUpdatesEntry, ctx.state.updaterProcessCount == 0 &&
+    if(ctx.checkUpdatesEntry)SDL_SetTrayEntryEnabled(ctx.checkUpdatesEntry, ctx.state.updaterProcessCount == 0 &&
                             !isUpdaterBusyState(ctx.state.updaterState));
 
     std::string tooltip = "Dorfplatformer";
     tooltip += "\nGame: ";
     tooltip += (ctx.state.gameProcessCount > 0) ? "Running" : "Stopped";
-    tooltip += "\nUpdater: ";
-    tooltip += ctx.state.updaterState.empty() ? "idle" : ctx.state.updaterState;
+    if(!Edition::lite) {
+        tooltip += "\nUpdater: ";
+        tooltip += ctx.state.updaterState.empty() ? "idle" : ctx.state.updaterState;
+    }
     SDL_SetTrayTooltip(ctx.tray, tooltip.c_str());
 
     if (ctx.state.updaterState == "error" && !ctx.state.updaterDetail.empty() &&
@@ -545,18 +549,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     SDL_TrayMenu* menu = SDL_CreateTrayMenu(tray);
     ctx.gameStatusEntry = SDL_InsertTrayEntryAt(menu, -1, "Game: ...", SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED);
-    ctx.updaterStatusEntry = SDL_InsertTrayEntryAt(menu, -1, "Updater: ...", SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED);
+    if(!Edition::lite)ctx.updaterStatusEntry = SDL_InsertTrayEntryAt(menu, -1, "Updater: ...", SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED);
     ctx.versionEntry = SDL_InsertTrayEntryAt(menu, -1, "Installed Version: ...", SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED);
-    ctx.detailEntry = SDL_InsertTrayEntryAt(menu, -1, "Detail: ...", SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED);
+    if(!Edition::lite)ctx.detailEntry = SDL_InsertTrayEntryAt(menu, -1, "Detail: ...", SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED);
     SDL_InsertTrayEntryAt(menu, -1, nullptr, SDL_TRAYENTRY_BUTTON);
     ctx.launchEntry = SDL_InsertTrayEntryAt(menu, -1, "Launch Game", SDL_TRAYENTRY_BUTTON);
-    ctx.checkUpdatesEntry = SDL_InsertTrayEntryAt(menu, -1, "Check for Updates", SDL_TRAYENTRY_BUTTON);
+    if(!Edition::lite)ctx.checkUpdatesEntry = SDL_InsertTrayEntryAt(menu, -1, "Check for Updates", SDL_TRAYENTRY_BUTTON);
     ctx.closeGameEntry = SDL_InsertTrayEntryAt(menu, -1, "Close Running Game", SDL_TRAYENTRY_BUTTON);
     ctx.openFolderEntry = SDL_InsertTrayEntryAt(menu, -1, "Open Install Folder", SDL_TRAYENTRY_BUTTON);
     ctx.exitEntry = SDL_InsertTrayEntryAt(menu, -1, "Exit Tray", SDL_TRAYENTRY_BUTTON);
 
     SDL_SetTrayEntryCallback(ctx.launchEntry, &onLaunchClicked, &ctx);
-    SDL_SetTrayEntryCallback(ctx.checkUpdatesEntry, &onCheckUpdatesClicked, &ctx);
+    if(ctx.checkUpdatesEntry)SDL_SetTrayEntryCallback(ctx.checkUpdatesEntry, &onCheckUpdatesClicked, &ctx);
     SDL_SetTrayEntryCallback(ctx.closeGameEntry, &onCloseGameClicked, &ctx);
     SDL_SetTrayEntryCallback(ctx.openFolderEntry, &onOpenFolderClicked, &ctx);
     SDL_SetTrayEntryCallback(ctx.exitEntry, &onExitClicked, &ctx);
