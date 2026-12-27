@@ -388,24 +388,6 @@ int RunGameApp(int argc, char** argv) {
     auto listAudioDrivers = [&]() {
         return listDrivers(SDL_GetNumAudioDrivers(), SDL_GetAudioDriver);
     };
-    auto listConnectedGamepads = []() -> std::string {
-        int count = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&count);
-        if (!ids || count <= 0) {
-            if (ids) SDL_free(ids);
-            return "<none>";
-        }
-        std::string out;
-        for (int i = 0; i < count; ++i) {
-            SDL_Gamepad* pad = SDL_OpenGamepad(ids[i]);
-            const char* name = pad ? SDL_GetGamepadName(pad) : nullptr;
-            if (!out.empty()) out += ", ";
-            out += name ? name : "<unnamed>";
-            if (pad) SDL_CloseGamepad(pad);
-        }
-        SDL_free(ids);
-        return out.empty() ? "<none>" : out;
-    };
     std::vector<InitAttempt> attempts;
     const bool hasExplicitAudioEnv = configuredAudioDriver() != "<unset>";
     if (!hasExplicitAudioEnv) {
@@ -440,11 +422,9 @@ int RunGameApp(int argc, char** argv) {
         envOrUnset("DISPLAY")!="<unset>",hasVideoDriver("wayland"),hasVideoDriver("x11"));
     for (const auto& driver:choice) {
         const char* name=driver.empty()?nullptr:driver.c_str();
-        attempts.push_back({"video+gamepad",name,SDL_INIT_VIDEO|SDL_INIT_GAMEPAD});
         attempts.push_back({"video only",name,SDL_INIT_VIDEO});
     }
 #else
-    attempts.push_back({"video+gamepad (env defaults)", nullptr, SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
     attempts.push_back({"video only (env defaults)", nullptr, SDL_INIT_VIDEO});
     const bool hasX11 = !envOrUnset("DISPLAY").empty() && envOrUnset("DISPLAY") != "<unset>";
     const bool hasWayland = !envOrUnset("WAYLAND_DISPLAY").empty() && envOrUnset("WAYLAND_DISPLAY") != "<unset>";
@@ -453,11 +433,9 @@ int RunGameApp(int argc, char** argv) {
     const std::string sessionType = envOrUnset("XDG_SESSION_TYPE");
     const bool preferWayland = canWayland && (sessionType == "wayland" || !canX11);
     auto pushWaylandAttempts = [&attempts]() {
-        attempts.push_back({"video+gamepad (wayland)", "wayland", SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
         attempts.push_back({"video only (wayland)", "wayland", SDL_INIT_VIDEO});
     };
     auto pushX11Attempts = [&attempts]() {
-        attempts.push_back({"video+gamepad (x11)", "x11", SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
         attempts.push_back({"video only (x11)", "x11", SDL_INIT_VIDEO});
     };
     if (preferWayland) {
@@ -481,7 +459,17 @@ int RunGameApp(int argc, char** argv) {
     const std::string initialModernVideoEnv = envOrUnset("SDL_VIDEO_DRIVER");
     const std::string initialAudioEnv = configuredAudioDriver();
     for (const auto& a : attempts) {
-        SDL_Quit();
+        if (SDL_WasInit(0)) SDL_Quit();
+        // Keep OS-native joystick backends and SDL HID support available.
+        // Default priority respects explicit user/environment overrides.
+        SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI, "1", SDL_HINT_DEFAULT);
+        SDL_SetHintWithPriority(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "1", SDL_HINT_DEFAULT);
+#if PLATFORMER_IOS
+        SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_MFI, "1", SDL_HINT_DEFAULT);
+#endif
+#if PLATFORMER_MOBILE
+        SDL_SetHintWithPriority(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0", SDL_HINT_DEFAULT);
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
         // SDL3 reads SDL_VIDEO_DRIVER, not only SDL2's legacy spelling.
         if (a.videoDriver) {
@@ -657,15 +645,6 @@ int RunGameApp(int argc, char** argv) {
     logStartup(std::string("audio drivers available: ") + listAudioDrivers());
     logStartup(std::string("active audio driver: ") +
                (SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "<none>"));
-    if ((SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD) == 0) {
-        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
-            logStartup(std::string("gamepad init attempt failed: ") + sdlErr());
-        } else {
-            logStartup("gamepad init attempt: ok");
-        }
-    }
-    if(SDL_WasInit(SDL_INIT_GAMEPAD)&SDL_INIT_GAMEPAD) SDL_SetGamepadEventsEnabled(true);
-    logStartup(std::string("connected gamepads: ") + listConnectedGamepads());
     if (!InitTextRenderer()) {
         SDL_Log("Failed to initialize text renderer with assets/Fonts/Main.ttf");
     }
@@ -684,20 +663,6 @@ int RunGameApp(int argc, char** argv) {
         }
     }
     InputSystem input;
-    input.scanConnected();
-    {
-        InputSystem::DetectionEvent ev;
-        while (input.pollDetectionEvent(ev)) {
-            const char* typeStr = (ev.type == InputSystem::DetectionEvent::Type::Connected) ? "connected" : "disconnected";
-            SDL_Log("controller %s: id=%d name=\"%s\" connected=%d", typeStr, (int)ev.id, ev.name.c_str(), ev.connectedCount);
-        }
-        if (input.hasGamepad()) {
-            const char* name = input.activeGamepadName();
-            SDL_Log("active controller: %s", name ? name : "<unnamed>");
-        } else {
-            SDL_Log("active controller: <none>");
-        }
-    }
     int kBaseScreenW = 1920;
     int kBaseScreenH = 1080;
     int detectedDisplayW = 0;
@@ -778,6 +743,20 @@ int RunGameApp(int argc, char** argv) {
         CrashReporter::stop();
         SDL_Quit();
         return 1;
+    }
+    input.scanConnected();
+    {
+        InputSystem::DetectionEvent ev;
+        while (input.pollDetectionEvent(ev)) {
+            const char* typeStr = (ev.type == InputSystem::DetectionEvent::Type::Connected) ? "connected" : "disconnected";
+            SDL_Log("controller %s: id=%d name=\"%s\" connected=%d", typeStr, (int)ev.id, ev.name.c_str(), ev.connectedCount);
+        }
+        if (input.hasGamepad()) {
+            const char* name = input.activeGamepadName();
+            SDL_Log("active controller: %s", name ? name : "<unnamed>");
+        } else {
+            SDL_Log("active controller: <none>");
+        }
     }
     DisableGameWindowPinning(win);
 #if !PLATFORMER_MOBILE
@@ -10089,3 +10068,4 @@ int RunGameApp(int argc, char** argv) {
     SDL_Quit();
     return updateRequested ? GameSandbox::updateExitCode : (restartRequested ? kGameRestartExitCode : 0);
 }
+

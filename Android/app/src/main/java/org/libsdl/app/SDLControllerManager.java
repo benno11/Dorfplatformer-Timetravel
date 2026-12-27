@@ -219,6 +219,7 @@ class SDLJoystickHandler {
                 SDLJoystick joystick = getJoystick(device_id);
                 if (joystick == null) {
                     InputDevice joystickDevice = InputDevice.getDevice(device_id);
+                    if (joystickDevice == null) continue; // Disconnected during discovery.
                     joystick = new SDLJoystick();
                     joystick.device_id = device_id;
                     joystick.name = joystickDevice.getName();
@@ -242,21 +243,27 @@ class SDLJoystickHandler {
                     boolean can_rumble = false;
                     boolean has_rgb_led = false;
                     if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                        VibratorManager vibratorManager = joystickDevice.getVibratorManager();
-                        int[] vibrators = vibratorManager.getVibratorIds();
-                        if (vibrators.length > 0) {
-                            can_rumble = true;
+                        // Optional capabilities must never prevent basic controller registration.
+                        try {
+                            VibratorManager vibratorManager = joystickDevice.getVibratorManager();
+                            can_rumble = vibratorManager != null && vibratorManager.getVibratorIds().length > 0;
+                        } catch (RuntimeException e) {
+                            Log.w(TAG, "Controller rumble unavailable", e);
                         }
-                        LightsManager lightsManager = joystickDevice.getLightsManager();
-                        List<Light> lights = lightsManager.getLights();
-                        for (Light light : lights) {
-                            if (light.hasRgbControl()) {
-                                joystick.lights.add(light);
+                        try {
+                            LightsManager lightsManager = joystickDevice.getLightsManager();
+                            if (lightsManager != null) {
+                                for (Light light : lightsManager.getLights()) {
+                                    if (light.hasRgbControl()) joystick.lights.add(light);
+                                }
+                                if (!joystick.lights.isEmpty()) {
+                                    joystick.lightsSession = lightsManager.openSession();
+                                    has_rgb_led = true;
+                                }
                             }
-                        }
-                        if (!joystick.lights.isEmpty()) {
-                            joystick.lightsSession = lightsManager.openSession();
-                            has_rgb_led = true;
+                        } catch (RuntimeException e) {
+                            Log.w(TAG, "Controller LEDs unavailable", e);
+                            joystick.lights.clear();
                         }
                     }
 
@@ -330,7 +337,9 @@ class SDLJoystickHandler {
                 for (int i = 0; i < joystick.axes.size(); i++) {
                     InputDevice.MotionRange range = joystick.axes.get(i);
                     /* Normalize the value to -1...1 */
+                    if (range.getRange() <= 0.0f) continue;
                     float value = (event.getAxisValue(range.getAxis(), actionPointerIndex) - range.getMin()) / range.getRange() * 2.0f - 1.0f;
+                    value = Math.max(-1.0f, Math.min(1.0f, value));
                     SDLControllerManager.onNativeJoy(joystick.device_id, i, value);
                 }
                 for (int i = 0; i < joystick.hats.size() / 2; i++) {
@@ -933,3 +942,4 @@ class SDLGenericMotionListener_API29 extends SDLGenericMotionListener_API26 {
         return penDevice.isExternal() ? SDL_PEN_DEVICE_TYPE_INDIRECT : SDL_PEN_DEVICE_TYPE_DIRECT;
     }
 }
+

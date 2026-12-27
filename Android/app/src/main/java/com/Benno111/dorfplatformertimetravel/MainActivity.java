@@ -432,6 +432,7 @@ public class MainActivity extends SDLActivity {
                         imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
                         focus.clearFocus();
                     }
+                    if (mSurface != null) mSurface.requestFocus();
                 } catch (Throwable t) {
                     Log.i(TAG, "hideSoftKeyboard ui failed", t);
                 }
@@ -510,6 +511,7 @@ public class MainActivity extends SDLActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            if (!softKeyboardActive && mSurface != null) mSurface.requestFocus();
             applyImmersiveMode();
         }
     }
@@ -612,3 +614,4 @@ public class MainActivity extends SDLActivity {
         return new String[] { "platformer" };
     }
 }
+
