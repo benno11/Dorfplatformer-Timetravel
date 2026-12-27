@@ -1,7 +1,7 @@
 #include "SlimGameplayStyle.h"
 #include "UnifiedMenuStyle.h"
 #include "UiHoverInput.h"
-#include "InputSystem.h"
+#include "ControllerNavigation.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -21,12 +21,18 @@ int main() {
     assert(!tracker.allowsKeyboardSelection());
     event.key.repeat=false;tracker.observe(event);assert(tracker.allowsKeyboardSelection());
     // Simulated controller axis events need no physical gamepad to verify focus navigation.
-    InputSystem controller;
+    ControllerNavigation controller;
     event={};event.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;event.gaxis.which=42;event.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTX;event.gaxis.value=21000;
-    InputSystem::dispatch(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    controller.observe(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     event={};event.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;event.gaxis.which=42;event.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTX;event.gaxis.value=15000;
-    InputSystem::dispatch(event);assert(event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION);
-    event.gaxis.value=0;InputSystem::dispatch(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_UP&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    controller.observe(event);assert(event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION);
+    event.gaxis.value=0;controller.observe(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_UP&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    event={};event.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;event.gaxis.which=42;event.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTY;event.gaxis.value=-22000;
+    controller.observe(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_UP);
+    event={};event.type=SDL_EVENT_GAMEPAD_AXIS_MOTION;event.gaxis.which=42;event.gaxis.axis=SDL_GAMEPAD_AXIS_LEFTY;event.gaxis.value=22000;
+    controller.observe(event);assert(event.type==SDL_EVENT_GAMEPAD_BUTTON_UP&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_UP);
+    assert(controller.pop(event)&&event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN&&event.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    controller.forget(42);assert(!controller.pop(event));
     GraphicsEffects::simplified=true;assert(!GraphicsEffects::blurEnabled());GraphicsEffects::simplified=false;assert(GraphicsEffects::blurEnabled());
     assert(!enabled());setEnabled(true);assert(enabled());setEnabled(false);assert(!enabled());
     assert(forAction("menu","mainplay")==Icon::Play);

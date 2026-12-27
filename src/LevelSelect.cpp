@@ -1995,8 +1995,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             DrawGameText(ren, pausePanel.x + (pausePanel.w - MeasureTextWidth(1, notice)) / 2, pausePanel.y + pauseU(52), 1, notice);
             const char* labels[4] = {menuScript.control(pauseIds[0]).label.c_str(), menuScript.control(pauseIds[1]).label.c_str(), menuScript.control(pauseIds[2]).label.c_str(), menuScript.control(pauseIds[3]).label.c_str()};
             for (int i = 0; i < 4; ++i) {
-                const SDL_Rect rect = editorAnimations.drawRect(i, pauseBtns[i], i == pauseSel, win, winW, winH);
-                skin.draw(ren, rect, i == pauseSel);
+                const SDL_Rect rect = editorAnimations.drawRect(i, pauseBtns[i], UiHoverInput::allowsKeyboardSelection() && i == pauseSel, win, winW, winH);
+                skin.draw(ren, rect, UiHoverInput::allowsKeyboardSelection() && i == pauseSel);
                 const int labelScale = pauseButtonW < 200 ? 1 : 2;
                 if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,rect,UnifiedMenu::forAction(menuScript.control(pauseIds[i]).action,"",labels[i]),labels[i],labelScale);
                 else DrawGameText(ren, rect.x + (rect.w - MeasureTextWidth(labelScale, labels[i])) / 2,

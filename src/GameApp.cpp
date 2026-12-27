@@ -9269,8 +9269,8 @@ int RunGameApp(int argc, char** argv) {
             const int audioBottom=std::max({pauseBtnContinue.y+pauseBtnContinue.h,pauseBtnRestart.y+pauseBtnRestart.h,
                                             pauseBtnExit.y+pauseBtnExit.h,pauseBtnSettings.y+pauseBtnSettings.h});
             pauseAudioSliders.layout(screenW,screenH,audioBottom-pauseSlideY,std::clamp(uiButtonScale,0.5f,1.5f),pauseSlideY);
-            pauseAudioSliders.draw(ren,pauseButtonAnimations,win,screenW,screenH,musicVolume,sfxVolume,pauseSelection,
-                                   pauseButtonAlpha);
+            pauseAudioSliders.draw(ren,pauseButtonAnimations,win,screenW,screenH,musicVolume,sfxVolume,
+                                   UiHoverInput::allowsKeyboardSelection()?pauseSelection:-1,pauseButtonAlpha);
         } else pauseBackdrop.reset();
         if (levelCompleteUiLerp > 0.001f) {
             const int centerY = screenH / 2;
