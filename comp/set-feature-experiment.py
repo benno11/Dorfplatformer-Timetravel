@@ -41,7 +41,11 @@ def update_config(document, feature_id, percentage):
         raise ValueError("Feature ID must be between 1 and 2147483647")
     if not valid_percentage(percentage):
         raise ValueError("Percentage must be between 0 and 100 (up to two decimals)")
+    if feature_id == 1 and percentage != 100:
+        raise ValueError("Main menu feature 1 is permanent and must remain at 100%")
     features[feature_id] = percentage
+    # Keep the reserved rollout for older clients when changing another feature.
+    features[1] = 100
     if len(features) > MAX_FEATURES:
         raise ValueError("Too many features")
     return {"schema": 1, "features": [
