@@ -6,6 +6,7 @@ include settingssidebar
 snap center top
 text "Choose a binding, then press a key."
 center
+button "Controllers" menu settingscontrollers
 button "Move Left: ${move_left}" bind move_left
 button "Move Right: ${move_right}" bind move_right
 button "Slide: ${slide}" bind slide
@@ -17,3 +18,4 @@ button "Pause Button: ${android_pause_button_enabled}" toggle android_pause_butt
 endwhen
 snap center bottom
 button "Back" back settingsgeneral
+

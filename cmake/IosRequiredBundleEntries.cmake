@@ -56,6 +56,8 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/menus/settingsaudio.menu"
   "assets/menus/settingsaudioadvanced.menu"
   "assets/menus/settingscontrols.menu"
+  "assets/menus/settingscontrollers.menu"
+  "assets/menus/settingscontrollerdiagnostics.menu"
   "assets/menus/settingsdebug.menu"
   "assets/menus/settingsdisplay.menu"
   "assets/menus/settingsextras.menu"
@@ -146,3 +148,4 @@ set(PLATFORMER_IOS_REQUIRED_BUNDLE_ENTRIES
   "assets/Audio/sfx/Message.mp3"
   "assets/Audio/sfx/Victory.mp3"
 )
+

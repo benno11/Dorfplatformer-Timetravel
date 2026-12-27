@@ -248,7 +248,7 @@ class SDLJoystickHandler {
                             VibratorManager vibratorManager = joystickDevice.getVibratorManager();
                             can_rumble = vibratorManager != null && vibratorManager.getVibratorIds().length > 0;
                         } catch (RuntimeException e) {
-                            Log.w(TAG, "Controller rumble unavailable", e);
+                            Log.w("SDLControllerManager", "Controller rumble unavailable", e);
                         }
                         try {
                             LightsManager lightsManager = joystickDevice.getLightsManager();
@@ -262,7 +262,7 @@ class SDLJoystickHandler {
                                 }
                             }
                         } catch (RuntimeException e) {
-                            Log.w(TAG, "Controller LEDs unavailable", e);
+                            Log.w("SDLControllerManager", "Controller LEDs unavailable", e);
                             joystick.lights.clear();
                         }
                     }
@@ -942,4 +942,5 @@ class SDLGenericMotionListener_API29 extends SDLGenericMotionListener_API26 {
         return penDevice.isExternal() ? SDL_PEN_DEVICE_TYPE_INDIRECT : SDL_PEN_DEVICE_TYPE_DIRECT;
     }
 }
+
 

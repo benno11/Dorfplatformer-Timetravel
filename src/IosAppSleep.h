@@ -62,10 +62,11 @@ inline void waitForForeground(SDL_Event* event) {
     *event = background;
 }
 inline bool pollEvent(SDL_Event* event, bool enabled = PLATFORMER_IOS != 0) {
-    if (!InputSystem::pendingEvent(event)) {
+    while (!InputSystem::pendingEvent(event)) {
         if(!SDL_PollEvent(event)) { InputSystem::service(); return false; }
-        InputSystem::dispatch(*event);
+        const bool deliver=InputSystem::dispatch(*event);
         InputSystem::service();
+        if(deliver) break;
     }
     UiClickRelease::observe(*event);
     UiHoverInput::observe(*event);
@@ -76,4 +77,5 @@ inline bool pollEvent(SDL_Event* event, bool enabled = PLATFORMER_IOS != 0) {
     return true;
 }
 }
+
 

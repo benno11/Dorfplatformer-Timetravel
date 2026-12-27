@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 class InputSystem {
 public:
@@ -32,13 +33,82 @@ public:
     void shutdown(){closeAll(); pendingDetection_.clear();}
     static void service() { if(instance_)instance_->refreshIfDue(); }
     static int connectedNow(){return instance_?instance_->connectedCount():0;}
-    static void dispatch(SDL_Event& event) {
-        if(!instance_)return;
+    struct Diagnostics {
+        std::string scan = "Not initialized", active = "None", selection = "No controller detected";
+        std::string status = "Not available", guid = "-", sticks = "-", triggers = "-";
+        std::string face = "-", dpad = "-", other = "-", rawAxes = "-", rawButtons = "-", rawHats = "-";
+        int detected = 0, mapped = 0;
+        bool selected = false, deviceEnabled = false, gamepad = false;
+    };
+
+    static bool enabled() { return !instance_ || instance_->enabled_; }
+    static void setEnabled(bool value) {
+        if (!instance_ || instance_->enabled_ == value) return;
+        instance_->enabled_ = value;
+        instance_->navigation_.reset();
+        instance_->ensureActive();
+        instance_->snapshotAt_ = 0;
+    }
+    static void rescan() { if (instance_) instance_->scanConnected(); }
+    static void nextDevice() {
+        if (!instance_ || instance_->devices_.empty()) return;
+        auto& self = *instance_;
+        auto it = std::find(self.devices_.begin(),self.devices_.end(),self.selectedId_);
+        if (it != self.devices_.end()) ++it;
+        self.selectedId_ = it == self.devices_.end() ? self.devices_.front() : *it;
+        self.closeRawDiagnostic();
+        self.snapshotAt_ = 0;
+    }
+    static void toggleSelectedDevice() {
+        if (!instance_) return;
+        auto& self = *instance_;
+        const auto id = self.selectedId_;
+        if (!id || !self.pads_.count(id)) return;
+        if (!self.disabledDevices_.erase(id)) self.disabledDevices_.insert(id);
+        self.navigation_.forget(id);
+        self.ensureActive();
+        self.snapshotAt_ = 0;
+    }
+
+    // Test mode blocks action routing, not SDL polling. Even disabled or
+    // unmapped devices can be observed through the diagnostic snapshot.
+    static void setTesting(bool value) {
+        if (!instance_ || instance_->testing_ == value) return;
+        auto& self = *instance_;
+        self.testing_ = value;
+        self.navigation_.reset();
+        self.closeRawDiagnostic();
+        self.snapshotAt_ = 0;
+    }
+    struct TestScope {
+        ~TestScope() { setTesting(false); }
+    };
+    static bool testExitHeld() {
+        if (!instance_ || !instance_->testing_) return false;
+        for (const auto& entry : instance_->pads_)
+            if (SDL_GamepadConnected(entry.second) && SDL_GetGamepadButton(entry.second,SDL_GAMEPAD_BUTTON_START))
+                return true;
+        return false;
+    }
+    static const Diagnostics& diagnostics() {
+        static const Diagnostics unavailable;
+        if (!instance_) return unavailable;
+        instance_->refreshDiagnostics();
+        return instance_->snapshot_;
+    }
+
+    // Return false for input that must not reach gameplay/menu consumers.
+    static bool dispatch(SDL_Event& event) {
+        if(!instance_)return true;
+        const auto id = inputDevice(event);
+        if (id && (!instance_->enabled_ || instance_->testing_ || instance_->disabledDevices_.count(id)))
+            return false;
         instance_->handleEvent(event);
         instance_->navigation_.observe(event);
+        return true;
     }
     static bool pendingEvent(SDL_Event* event) {
-        return instance_&&event&&instance_->navigation_.pop(*event);
+        return instance_&&event&&instance_->enabled_&&!instance_->testing_&&instance_->navigation_.pop(*event);
     }
 
     InputSystem(const InputSystem&) = delete;
@@ -48,10 +118,12 @@ public:
     // receives focus, delayed Bluetooth detection and lost hotplug events.
     void scanConnected() {
         nextScan_ = SDL_GetTicks() + 1000;
+        snapshotAt_ = 0;
         if (!(SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD)) {
             if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
                 if (!initFailureLogged_) SDL_Log("controller subsystem unavailable: %s", SDL_GetError());
                 initFailureLogged_ = true;
+                scanStatus_ = std::string("SDL init failed: ") + SDL_GetError();
                 return;
             }
         }
@@ -62,7 +134,13 @@ public:
 
         int count = 0;
         SDL_JoystickID* ids = SDL_GetJoysticks(&count);
-        if (!ids) return; // A failed enumeration is not a disconnect.
+        if (!ids) {
+            scanStatus_ = std::string("Scan failed: ") + SDL_GetError();
+            return; // A failed enumeration is not a disconnect.
+        }
+        scanStatus_ = "SDL ready";
+        devices_.assign(ids,ids+count);
+        std::sort(devices_.begin(),devices_.end());
         std::unordered_set<SDL_JoystickID> present;
         for (int i = 0; i < count; ++i) {
             const SDL_JoystickID id = ids[i];
@@ -87,7 +165,12 @@ public:
             if (!present.count(*it)) it = openFailures_.erase(it);
             else ++it;
         }
+        for (auto it = disabledDevices_.begin(); it != disabledDevices_.end();) {
+            if (!present.count(*it)) it = disabledDevices_.erase(it);
+            else ++it;
+        }
         ensureActive();
+        ensureSelection();
     }
 
     void handleEvent(const SDL_Event& e) {
@@ -108,8 +191,14 @@ public:
             navigation_.forget(id);
             attemptedMappings_.erase(id);
             openFailures_.erase(id);
+            if (e.type == SDL_EVENT_JOYSTICK_REMOVED) {
+                devices_.erase(std::remove(devices_.begin(),devices_.end(),id),devices_.end());
+                disabledDevices_.erase(id);
+            }
             closeIfPresent(id);
             ensureActive();
+            ensureSelection();
+            snapshotAt_=0;
             break;
         }
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -124,7 +213,7 @@ public:
         }
     }
 
-    bool hasGamepad() const { return activePad_ != nullptr; }
+    bool hasGamepad() const { return enabled_ && !testing_ && activePad_ != nullptr; }
     int connectedCount() const { return (int)pads_.size(); }
     const char* activeGamepadName() const { return activePad_ ? SDL_GetGamepadName(activePad_) : nullptr; }
 
@@ -136,7 +225,7 @@ public:
     }
 
     float gameplayMoveX() const {
-        if (!activePad_) return 0.0f;
+        if (!hasGamepad()) return 0.0f;
         float move = normalizedAxis(SDL_GetGamepadAxis(activePad_, SDL_GAMEPAD_AXIS_LEFTX), kMoveDeadzoneAxis);
         if (move > -kDigitalDeadzone && move < kDigitalDeadzone) {
             if (SDL_GetGamepadButton(activePad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) move = -1.0f;
@@ -146,19 +235,19 @@ public:
     }
 
     bool gameplayDownHeld() const {
-        if (!activePad_) return false;
+        if (!hasGamepad()) return false;
         if (SDL_GetGamepadButton(activePad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) return true;
         return normalizedAxis(SDL_GetGamepadAxis(activePad_, SDL_GAMEPAD_AXIS_LEFTY), kMoveDeadzoneAxis) > 0.45f;
     }
 
     bool gameplayJumpHeld() const {
-        if (!activePad_) return false;
+        if (!hasGamepad()) return false;
         return SDL_GetGamepadButton(activePad_, SDL_GAMEPAD_BUTTON_SOUTH) ||
                SDL_GetGamepadButton(activePad_, SDL_GAMEPAD_BUTTON_EAST);
     }
 
     bool freeMoveHeld() const {
-        if (!activePad_) return false;
+        if (!hasGamepad()) return false;
         return SDL_GetGamepadButton(activePad_, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
     }
 
@@ -202,11 +291,13 @@ private:
 
     void activate(SDL_JoystickID id) {
         // A button event can arrive before the queued device-added event.
+        if (!enabled_ || testing_ || disabledDevices_.count(id)) return;
         openIfNeeded(id);
         const auto it = pads_.find(id);
         if (it != pads_.end() && SDL_GamepadConnected(it->second)) {
             activeId_ = id;
             activePad_ = it->second;
+            snapshotAt_ = 0;
         }
     }
 
@@ -261,7 +352,7 @@ private:
         openFailures_.erase(id);
         const SDL_JoystickID prevActive = activeId_;
         pads_[id] = pad;
-        if (!activePad_) {
+        if (!activePad_ && enabled_ && !disabledDevices_.count(id)) {
             activeId_ = id;
             activePad_ = pad;
         }
@@ -294,18 +385,118 @@ private:
     }
 
     void ensureActive() {
-        if (activePad_ && pads_.find(activeId_) != pads_.end()) return;
-        if (pads_.empty()) {
-            activeId_ = 0;
-            activePad_ = nullptr;
-            return;
+        if (enabled_ && activePad_ && pads_.count(activeId_) && !disabledDevices_.count(activeId_)) return;
+        activeId_ = 0;
+        activePad_ = nullptr;
+        if (!enabled_) return;
+        for (const auto& entry : pads_) {
+            if (disabledDevices_.count(entry.first) || !SDL_GamepadConnected(entry.second)) continue;
+            if (!activeId_ || entry.first < activeId_) {
+                activeId_ = entry.first;
+                activePad_ = entry.second;
+            }
         }
-        auto it = pads_.begin();
-        activeId_ = it->first;
-        activePad_ = it->second;
+    }
+
+    static SDL_JoystickID inputDevice(const SDL_Event& event) {
+        switch(event.type) {
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: return event.gbutton.which;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION: return event.gaxis.which;
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN: case SDL_EVENT_JOYSTICK_BUTTON_UP: return event.jbutton.which;
+        case SDL_EVENT_JOYSTICK_AXIS_MOTION: return event.jaxis.which;
+        case SDL_EVENT_JOYSTICK_HAT_MOTION: return event.jhat.which;
+        default: return 0;
+        }
+    }
+    void ensureSelection() {
+        if (std::find(devices_.begin(),devices_.end(),selectedId_) != devices_.end()) return;
+        closeRawDiagnostic();
+        selectedId_ = devices_.empty() ? 0 : devices_.front();
+        if (std::find(devices_.begin(),devices_.end(),activeId_) != devices_.end()) selectedId_=activeId_;
+    }
+    void closeRawDiagnostic() {
+        if (rawDiagnostic_ && (SDL_WasInit(SDL_INIT_JOYSTICK)&SDL_INIT_JOYSTICK)) SDL_CloseJoystick(rawDiagnostic_);
+        rawDiagnostic_=nullptr;
+    }
+    static std::string axisPercent(Sint16 value) {
+        return std::to_string(int(std::lround(100.0*std::clamp(value/32767.0,-1.0,1.0))))+"%";
+    }
+    static std::string pressed(SDL_Gamepad* pad, std::initializer_list<std::pair<SDL_GamepadButton,const char*>> buttons) {
+        std::string text;
+        for(const auto& button:buttons) if(SDL_GetGamepadButton(pad,button.first)) {
+            if(!text.empty())text+=" ";
+            text+=button.second;
+        }
+        return text.empty()?"None":text;
+    }
+
+    void refreshDiagnostics() {
+        const auto now=SDL_GetTicks();
+        if(snapshotAt_ && now-snapshotAt_<100)return;
+        snapshotAt_=now;
+        ensureSelection();
+        snapshot_={};
+        auto& d=snapshot_;
+        d.scan=scanStatus_;
+        d.detected=int(devices_.size());
+        d.mapped=connectedCount();
+        d.active=activePad_&&enabled_?std::string(activeGamepadName()?activeGamepadName():"Unnamed"):"None";
+        if(!selectedId_)return;
+        d.selected=true;
+        const auto id=selectedId_;
+        const auto it=pads_.find(id);
+        SDL_Gamepad* pad=it!=pads_.end()?it->second:nullptr;
+        if(pad&&!SDL_GamepadConnected(pad))pad=nullptr;
+        d.gamepad=pad!=nullptr;
+        d.deviceEnabled=d.gamepad&&!disabledDevices_.count(id);
+        const char* name=pad?SDL_GetGamepadName(pad):SDL_GetJoystickNameForID(id);
+        d.selection=std::to_string(std::find(devices_.begin(),devices_.end(),id)-devices_.begin()+1)+"/"+
+            std::to_string(devices_.size())+" - "+(name?name:"Unnamed controller");
+        d.status=pad?(id==activeId_&&enabled_?"Active gamepad":d.deviceEnabled?"Mapped gamepad":"Disabled gamepad"):
+            SDL_IsGamepad(id)?"Mapped; open failed or pending":"Unmapped joystick";
+        char guid[33]{};
+        SDL_GUIDToString(SDL_GetJoystickGUIDForID(id),guid,sizeof(guid));d.guid=guid;
+        if(!testing_)return;
+        SDL_Joystick* raw=nullptr;
+        if(pad) {
+            closeRawDiagnostic();
+            raw=SDL_GetGamepadJoystick(pad); // borrowed from the open gamepad
+            auto axis=[&](SDL_GamepadAxis a){return axisPercent(SDL_GetGamepadAxis(pad,a));};
+            d.sticks="L "+axis(SDL_GAMEPAD_AXIS_LEFTX)+", "+axis(SDL_GAMEPAD_AXIS_LEFTY)+
+                "  R "+axis(SDL_GAMEPAD_AXIS_RIGHTX)+", "+axis(SDL_GAMEPAD_AXIS_RIGHTY);
+            d.triggers="L "+axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER)+"  R "+axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+            d.face=pressed(pad,{{SDL_GAMEPAD_BUTTON_SOUTH,"South"},{SDL_GAMEPAD_BUTTON_EAST,"East"},
+                {SDL_GAMEPAD_BUTTON_WEST,"West"},{SDL_GAMEPAD_BUTTON_NORTH,"North"}});
+            d.dpad=pressed(pad,{{SDL_GAMEPAD_BUTTON_DPAD_UP,"Up"},{SDL_GAMEPAD_BUTTON_DPAD_DOWN,"Down"},
+                {SDL_GAMEPAD_BUTTON_DPAD_LEFT,"Left"},{SDL_GAMEPAD_BUTTON_DPAD_RIGHT,"Right"}});
+            d.other=pressed(pad,{{SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,"LB"},{SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,"RB"},
+                {SDL_GAMEPAD_BUTTON_LEFT_STICK,"L3"},{SDL_GAMEPAD_BUTTON_RIGHT_STICK,"R3"},
+                {SDL_GAMEPAD_BUTTON_START,"Start"},{SDL_GAMEPAD_BUTTON_BACK,"Back"},{SDL_GAMEPAD_BUTTON_GUIDE,"Guide"}});
+        } else {
+            // Keep a single borrowed SDL joystick reference only on the test
+            // page so unmapped or unsupported controllers can still be tested.
+            if(!rawDiagnostic_)rawDiagnostic_=SDL_OpenJoystick(id);
+            raw=rawDiagnostic_;
+            if(!raw) {d.status+="; cannot open raw device";return;}
+        }
+        // Raw values are useful even for mapped controllers: comparing them
+        // to the logical SDL values reveals wrong mappings and dead axes.
+        if(raw) {
+            const int axes=SDL_GetNumJoystickAxes(raw),buttons=SDL_GetNumJoystickButtons(raw),
+                hats=SDL_GetNumJoystickHats(raw);
+            d.rawAxes=std::to_string(axes)+":";
+            for(int i=0;i<std::min(axes,8);++i)d.rawAxes+=" "+axisPercent(SDL_GetJoystickAxis(raw,i));
+            d.rawButtons=std::to_string(buttons)+":";
+            for(int i=0;i<std::min(buttons,64);++i)if(SDL_GetJoystickButton(raw,i))d.rawButtons+=" "+std::to_string(i);
+            d.rawHats=std::to_string(hats)+":";
+            for(int i=0;i<std::min(hats,4);++i)d.rawHats+=" "+std::to_string(SDL_GetJoystickHat(raw,i));
+        }
     }
 
     void closeAll() {
+        closeRawDiagnostic();
+        devices_.clear();disabledDevices_.clear();selectedId_=0;testing_=false;snapshotAt_=0;
+        scanStatus_="Not initialized";
         if(!pads_.empty()&&(SDL_WasInit(SDL_INIT_GAMEPAD)&SDL_INIT_GAMEPAD))
             for (auto& kv : pads_) SDL_CloseGamepad(kv.second);
         pads_.clear();navigation_.reset();attemptedMappings_.clear();openFailures_.clear();
@@ -314,6 +505,14 @@ private:
         activeId_ = 0;
     }
 
+    bool enabled_ = true, testing_ = false;
+    std::vector<SDL_JoystickID> devices_;
+    std::unordered_set<SDL_JoystickID> disabledDevices_;
+    SDL_JoystickID selectedId_ = 0;
+    SDL_Joystick* rawDiagnostic_ = nullptr;
+    Diagnostics snapshot_;
+    std::string scanStatus_ = "Not initialized";
+    Uint64 snapshotAt_ = 0;
     Uint64 nextScan_ = 0;
     bool initFailureLogged_ = false;
     std::unordered_set<SDL_JoystickID> attemptedMappings_, openFailures_;
@@ -322,5 +521,6 @@ private:
     SDL_JoystickID activeId_ = 0;
     SDL_Gamepad* activePad_ = nullptr;
 };
+
 
 

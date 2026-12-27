@@ -1896,6 +1896,7 @@ int RunGameApp(int argc, char** argv) {
             {"jump", (int)keybinds.jump},
             {"pause", (int)keybinds.pause},
             {"android_pause_button_enabled", androidPauseButtonEnabled},
+            {"controllers_enabled", InputSystem::enabled()},
             {"fix_jump_cancellation", movementCfg.fixJumpCancellation}
         };
         settings["gameplay"] = {
@@ -1952,6 +1953,7 @@ int RunGameApp(int argc, char** argv) {
         j["key_pause"] = (int)keybinds.pause;
         j["android_pause_button_enabled"] = androidPauseButtonEnabled;
         j["graphics_device"] = graphics.state.saved;
+        j["controllers_enabled"] = InputSystem::enabled();
         j["fix_jump_cancellation"] = movementCfg.fixJumpCancellation;
         j["ui_layout_version"] = 1;
         j["ui_scale_percent"] = uiScalePercent;
@@ -2122,6 +2124,8 @@ int RunGameApp(int argc, char** argv) {
                     if (c.contains("pause")) keybinds.pause = parseScancode(c["pause"], keybinds.pause);
                     if (c.contains("android_pause_button_enabled") && c["android_pause_button_enabled"].is_boolean())
                         androidPauseButtonEnabled = c["android_pause_button_enabled"].get<bool>();
+                    if (c.contains("controllers_enabled") && c["controllers_enabled"].is_boolean())
+                        InputSystem::setEnabled(c["controllers_enabled"].get<bool>());
                     if (c.contains("fix_jump_cancellation") && c["fix_jump_cancellation"].is_boolean())
                         movementCfg.fixJumpCancellation = c["fix_jump_cancellation"].get<bool>();
                     if (c.contains("slide")) keybinds.moveDown = parseScancode(c["slide"], keybinds.moveDown);
@@ -2210,6 +2214,8 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("key_pause")) keybinds.pause = parseScancode(j["key_pause"], keybinds.pause);
             if (j.contains("android_pause_button_enabled") && j["android_pause_button_enabled"].is_boolean())
                 androidPauseButtonEnabled = j["android_pause_button_enabled"].get<bool>();
+            if (j.contains("controllers_enabled") && j["controllers_enabled"].is_boolean())
+                InputSystem::setEnabled(j["controllers_enabled"].get<bool>());
             if (j.contains("fix_jump_cancellation") && j["fix_jump_cancellation"].is_boolean())
                 movementCfg.fixJumpCancellation = j["fix_jump_cancellation"].get<bool>();
             if (j.contains("key_slide")) keybinds.moveDown = parseScancode(j["key_slide"], keybinds.moveDown);
@@ -10068,4 +10074,5 @@ int RunGameApp(int argc, char** argv) {
     SDL_Quit();
     return updateRequested ? GameSandbox::updateExitCode : (restartRequested ? kGameRestartExitCode : 0);
 }
+
 

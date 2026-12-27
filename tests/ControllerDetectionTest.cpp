@@ -12,7 +12,7 @@ struct SDL_Gamepad {
     bool attached=true, mapped=true, openable=true;
     SDL_JoystickType type=SDL_JOYSTICK_TYPE_GAMEPAD;
     Sint16 x=0;
-    bool jump=false;
+    bool jump=false, start=false;
 };
 static std::map<SDL_JoystickID, SDL_Gamepad> devices;
 static bool initialized=true, initAllowed=true, enumerationFails=false;
@@ -36,6 +36,11 @@ SDL_Gamepad* SDL_OpenGamepad(SDL_JoystickID id){
     auto& p=devices.at(id);if(!p.attached||!p.mapped||!p.openable)return nullptr;++opens;return &p;
 }
 void SDL_CloseGamepad(SDL_Gamepad*){++closes;}
+SDL_Joystick* SDL_GetGamepadJoystick(SDL_Gamepad* pad){
+    static SDL_Joystick borrowed{};
+    for(auto& entry:devices)if(&entry.second==pad){borrowed.id=entry.first;return &borrowed;}
+    return nullptr;
+}
 bool SDL_GamepadConnected(SDL_Gamepad* p){return p->attached;}
 const char* SDL_GetGamepadName(SDL_Gamepad*){return "Test controller";}
 const char* SDL_GetJoystickNameForID(SDL_JoystickID){return "Test gamepad";}
@@ -45,6 +50,9 @@ void SDL_CloseJoystick(SDL_Joystick* p){delete p;}
 int SDL_GetNumJoystickAxes(SDL_Joystick*){return 2;}
 int SDL_GetNumJoystickButtons(SDL_Joystick*){return 8;}
 int SDL_GetNumJoystickHats(SDL_Joystick*){return 1;}
+Sint16 SDL_GetJoystickAxis(SDL_Joystick* joy,int axis){return axis==0?devices.at(joy->id).x:0;}
+bool SDL_GetJoystickButton(SDL_Joystick* joy,int button){return button==0&&devices.at(joy->id).jump;}
+Uint8 SDL_GetJoystickHat(SDL_Joystick*,int){return SDL_HAT_CENTERED;}
 bool SDL_SetGamepadMapping(SDL_JoystickID id,const char* mapping){
     assert(std::strstr(mapping,"a:b0")&&std::strstr(mapping,"dpup:h0.1"));
     ++mappings;devices.at(id).mapped=true;return true;
@@ -61,7 +69,7 @@ const char* SDL_GetError(){return "simulated SDL error";}
 void SDL_Log(const char*,...){}
 void SDL_free(void* p){std::free(p);}
 Sint16 SDL_GetGamepadAxis(SDL_Gamepad* pad,SDL_GamepadAxis axis){return axis==SDL_GAMEPAD_AXIS_LEFTX?pad->x:0;}
-bool SDL_GetGamepadButton(SDL_Gamepad* pad,SDL_GamepadButton b){return pad->jump&&b==SDL_GAMEPAD_BUTTON_SOUTH;}
+bool SDL_GetGamepadButton(SDL_Gamepad* pad,SDL_GamepadButton b){return (pad->jump&&b==SDL_GAMEPAD_BUTTON_SOUTH)||(pad->start&&b==SDL_GAMEPAD_BUTTON_START);}
 }
 static SDL_Event button(SDL_JoystickID id){
     SDL_Event e{};e.type=SDL_EVENT_GAMEPAD_BUTTON_DOWN;e.gbutton.which=id;e.gbutton.button=SDL_GAMEPAD_BUTTON_SOUTH;return e;
@@ -106,11 +114,50 @@ int main(){
     devices[4].attached=false;InputSystem::dispatch(e);
     assert(input.connectedCount()==2&&!input.gameplayJumpHeld());
 
+    // The global switch filters both navigation and held gameplay input,
+    // yet controller discovery and diagnostics remain available.
+    devices[1].jump=true;
+    e=button(1);assert(InputSystem::dispatch(e));assert(input.gameplayJumpHeld());
+    InputSystem::setEnabled(false);
+    assert(!InputSystem::enabled()&&!input.hasGamepad()&&!input.gameplayJumpHeld());
+    e=button(1);assert(!InputSystem::dispatch(e));
+    assert(InputSystem::diagnostics().detected==3);
+    e={};e.type=SDL_EVENT_KEY_DOWN;assert(InputSystem::dispatch(e));
+    InputSystem::setEnabled(true);
+    assert(InputSystem::enabled()&&input.hasGamepad());
+    // Selected device can be disabled without losing other connected pads.
+    while(InputSystem::diagnostics().selection.rfind("1/",0)!=0)InputSystem::nextDevice();
+    InputSystem::toggleSelectedDevice();
+    e=button(1);assert(!InputSystem::dispatch(e));
+    assert(input.hasGamepad()&&!input.gameplayJumpHeld());
+    assert(!InputSystem::diagnostics().deviceEnabled);
+    InputSystem::toggleSelectedDevice();
+    e=button(1);assert(InputSystem::dispatch(e)&&input.gameplayJumpHeld());
+    {
+        InputSystem::TestScope test;
+        InputSystem::setTesting(true);
+        assert(!input.gameplayJumpHeld());
+        e=button(1);assert(!InputSystem::dispatch(e));
+        assert(InputSystem::diagnostics().face=="South");
+        assert(InputSystem::diagnostics().rawButtons.find(" 0")!=std::string::npos);
+        devices[1].start=true;
+        assert(InputSystem::testExitHeld());
+        devices[1].start=false;
+        // An unmapped device remains selectable and raw axes are readable.
+        InputSystem::nextDevice();InputSystem::nextDevice();
+        assert(!InputSystem::diagnostics().gamepad);
+        assert(InputSystem::diagnostics().rawAxes.rfind("2:",0)==0);
+        devices[5].x=16384;devices[5].jump=true;now+=100;
+        assert(InputSystem::diagnostics().rawAxes.find("50%")!=std::string::npos);
+        assert(InputSystem::diagnostics().rawButtons.find(" 0")!=std::string::npos);
+    }
+    e=button(1);assert(InputSystem::dispatch(e)&&input.gameplayJumpHeld());
     input.shutdown();assert(opens==closes);
     // Initial gamepad subsystem failure is nonfatal and retried.
     initialized=false;initAllowed=false;
     input.scanConnected();assert(input.connectedCount()==0);
     initAllowed=true;now+=1000;InputSystem::service();
     assert(input.connectedCount()==2);input.shutdown();assert(opens==closes);
-    std::puts("Controller detection, late open, reconnect, active input and mapping tests passed");
+    std::puts("Controller detection, enablement, input capture, mapping and diagnostics tests passed");
 }
+

@@ -370,6 +370,7 @@ std::string keyBindingValue(const std::string& name, const SlimMenuContext& ctx)
 }
 
 std::string boolSettingValue(const std::string& name, const SlimMenuContext& ctx) {
+    if(name=="controllers_enabled")return InputSystem::enabled()?"ON":"OFF";
     SlimMenuContext mutableCtx = ctx;
     bool* value = boolSettingPtr(name, mutableCtx);
     if (!value) return {};
@@ -466,6 +467,26 @@ std::string contextVarValue(const std::string& name, const SlimRuntime& runtime,
         return value ? "true" : "false";
     }
     const std::string var = normalizeVarName(name);
+    if(var=="controllers_enabled")return InputSystem::enabled()?"ON":"OFF";
+    if(var.rfind("controller_",0)==0) {
+        const auto& d=InputSystem::diagnostics();
+        if(var=="controller_scan")return d.scan;
+        if(var=="controller_detected")return std::to_string(d.detected);
+        if(var=="controller_mapped")return std::to_string(d.mapped);
+        if(var=="controller_active")return d.active;
+        if(var=="controller_selected")return d.selection;
+        if(var=="controller_status")return d.status;
+        if(var=="controller_guid")return d.guid;
+        if(var=="controller_device_toggle")return !d.gamepad?"Unavailable":d.deviceEnabled?"ON":"OFF";
+        if(var=="controller_sticks")return d.sticks;
+        if(var=="controller_triggers")return d.triggers;
+        if(var=="controller_face")return d.face;
+        if(var=="controller_dpad")return d.dpad;
+        if(var=="controller_other")return d.other;
+        if(var=="controller_raw_axes")return d.rawAxes;
+        if(var=="controller_raw_buttons")return d.rawButtons;
+        if(var=="controller_raw_hats")return d.rawHats;
+    }
     if (var == "lite_edition") return Edition::lite?"true":"false";
     if (var == "experiments_allowed") return !Edition::lite && ExperimentPolicy::versionAllows(PLATFORMER_CLIENT_VERSION) ? "true" : "false";
     if (var == "ui_scale_enabled") return UiScale::kUserScalingEnabled ? "true" : "false";
@@ -2471,6 +2492,11 @@ int buttonCount(const SlimMenu& menu) {
 bool toggleBool(const std::string& name, SlimMenuContext& ctx) {
     const std::string var = normalizeVarName(name);
     if (!Edition::commandAllowed("toggle", var) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, "toggle", var)) return false;
+    if(var=="controllers_enabled") {
+        InputSystem::setEnabled(!InputSystem::enabled());
+        if(ctx.saveClientSettings)ctx.saveClientSettings();
+        return true;
+    }
     bool* target = boolSettingPtr(var, ctx);
     if (!target) return false;
     const bool next = !*target;
@@ -2566,6 +2592,14 @@ SlimMenuExit execute(MenuItem& item, SlimRuntime& runtime, SlimMenuContext& ctx,
         command!="android_retirement_continue" && command!="quit")return SlimMenuExit::Continue;
     if(!AndroidRetirement::commandAllowed(command,arg))return SlimMenuExit::Continue;
     if (!Edition::commandAllowed(command, arg) || !ExperimentPolicy::commandAllowed(PLATFORMER_CLIENT_VERSION, command, arg)) return SlimMenuExit::Continue;
+    if(command=="controller_next" || command=="controller_rescan" || command=="controller_toggle_device") {
+        if(currentMenu!="settingscontrollers" && currentMenu!="settingscontrollerdiagnostics")
+            return SlimMenuExit::Continue;
+        if(command=="controller_next")InputSystem::nextDevice();
+        else if(command=="controller_rescan")InputSystem::rescan();
+        else if(currentMenu=="settingscontrollers")InputSystem::toggleSelectedDevice();
+        return SlimMenuExit::Continue;
+    }
     if (command == "apply_audio_quality" || command == "reset_audio_quality") {
         if (currentMenu != "settingsaudioadvanced" || !ctx.audioQuality || !ctx.applyAudioQuality)
             return SlimMenuExit::Continue;
@@ -3416,6 +3450,9 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         if (runtime.sliderTextures[i]) SDL_SetTextureBlendMode(runtime.sliderTextures[i], SDL_BLENDMODE_BLEND);
     }
     std::string currentMenu = menuName;
+    InputSystem::TestScope controllerTestScope;
+    bool controllerTestWasOpen=false, controllerExitArmed=false;
+    Uint64 controllerExitStarted=0;
     std::string viewedMenu;
     bool viewedSidebar=false;
     std::string restoreCommand, restoreArgument, restoreLabel;
@@ -3434,6 +3471,13 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         ctx.session->menu.clear();
     }
     while (ctx.running && *ctx.running) {
+        const bool controllerTestOpen=currentMenu=="settingscontrollerdiagnostics";
+        InputSystem::setTesting(controllerTestOpen);
+        if(controllerTestOpen!=controllerTestWasOpen) {
+            controllerTestWasOpen=controllerTestOpen;
+            controllerExitArmed=false;
+            controllerExitStarted=0;
+        }
         if (!ExperimentPolicy::menuAllowed(PLATFORMER_CLIENT_VERSION, currentMenu)) currentMenu = "settingsextras";
         if (currentMenu != "settingsaccount") {
             stopAccountInput(runtime);
@@ -4173,6 +4217,19 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     }
                 }
             }
+            if(currentMenu=="settingscontrollerdiagnostics") {
+                const bool held=InputSystem::testExitHeld();
+                const auto now=SDL_GetTicks();
+                if(!held){controllerExitArmed=true;controllerExitStarted=0;}
+                else if(controllerExitArmed) {
+                    if(!controllerExitStarted)controllerExitStarted=now;
+                    if(now-controllerExitStarted>=2000) {
+                        const auto result=navigateBack();
+                        if(result!=SlimMenuExit::Continue)return result;
+                        goto next_menu;
+                    }
+                }
+            }
             // Drain input against the displayed recommendation snapshot first.
             // A timer/catalog change must never remap a row while a finger is
             // held down or an existing click/scroll gesture is still active.
@@ -4204,3 +4261,4 @@ next_menu:
     }
     return SlimMenuExit::Quit;
 }
+
