@@ -26,10 +26,16 @@ snap center center
 text "${level_detail_status}"
 button "Play" start "${detail_path}"
 when detail_online
+footer 1
 when local_server_enabled
 otherwise
-footer 1
 button "More by Creator" level_creator "${detail_owner}"
+endwhen
+when account_is_mod
+button "Moderator: Set Difficulty" rate_online_level "${detail_index}"
+endwhen
+when local_server_enabled
+otherwise
 button "Like" vote_online_level "${detail_index}:like"
 footer 2
 button "Creator Profile" creator_profile "${detail_owner}"
@@ -42,10 +48,6 @@ when detail_downloaded
 button "Update Download" update_online_level "${detail_index}"
 otherwise
 button "Save Level" update_online_level "${detail_index}"
-endwhen
-snap center center
-when account_is_mod
-button "Moderator: Set Difficulty" rate_online_level "${detail_index}"
 endwhen
 otherwise
 snap center bottom

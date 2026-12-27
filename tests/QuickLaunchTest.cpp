@@ -77,5 +77,49 @@ int main(){
             require(buildLabel==nightly&&versionLabel!=nightly,"Nightly uses build ID, other channels use the version");
         }
     }
-    std::cout<<"Quick launch tests passed\n";
+    // Verify settings navigation and moderator footer order using the
+    // real menu scripts and the same conditional expansion as the renderer.
+    const auto loadMenu=[](const char* name) {
+        std::ifstream file(std::string("assets/menus/")+name+".menu");
+        require(bool(file),"Menu script exists");
+        return MenuScript::parse(std::string((std::istreambuf_iterator<char>(file)),{}));
+    };
+    const auto targets=[](const std::vector<MenuScript::Line>& rows) {
+        std::vector<std::string> result;
+        for(const auto& row:rows)if(row.parts.size()>=4 && row.parts[0]=="button" && row.parts[2]=="menu")
+            result.push_back(row.parts[3]);
+        return result;
+    };
+    const auto sidebar=loadMenu("settingssidebar");
+    for(bool ios:{false,true}) {
+        const auto condition=[&](const std::string& key){return ios&&key=="platform_ios";};
+        require(targets(MenuScript::expand(sidebar,{},condition))==std::vector<std::string>({
+            "mainsetting","settingsdisplay","settingsaudio","settingscontrols","achievements","settingsabout"}),
+            "Settings sidebar order and no updater");
+        for(const auto* name:{"mainsetting","settingsgeneral"}) {
+            const auto menus=targets(MenuScript::expand(loadMenu(name),{},condition));
+            require(std::count(menus.begin(),menus.end(),"settingscontrols")==0 &&
+                std::count(menus.begin(),menus.end(),"settingsupdater")==int(!ios),
+                "Updater moved into General, except on iOS");
+        }
+    }
+    for(bool local:{false,true})for(bool mod:{false,true}) {
+        const auto rows=MenuScript::expand(loadMenu("leveldetail"),{},[&](const std::string& key){
+            return key=="detail_available"||key=="detail_online"||
+                (local&&key=="local_server_enabled")||(mod&&key=="account_is_mod");
+        });
+        std::vector<std::string> footer;
+        bool firstRow=false;
+        for(const auto& row:rows) {
+            if(row.parts.size()>=2 && row.parts[0]=="footer") firstRow=row.parts[1]=="1";
+            if(firstRow&&row.parts.size()>=3&&row.parts[0]=="button")footer.push_back(row.parts[2]);
+        }
+        std::vector<std::string> expected;
+        if(!local)expected.push_back("level_creator");
+        if(mod)expected.push_back("rate_online_level");
+        if(!local)expected.push_back("vote_online_level");
+        require(footer==expected,"Moderator difficulty between More by Creator and Like, with role/server gates");
+        require(countCommand(rows,"rate_online_level")==int(mod),"No duplicate or unauthorized moderator action");
+    }
+    std::cout<<"Quick launch and menu navigation tests passed\n";
 }

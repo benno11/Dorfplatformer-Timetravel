@@ -34,12 +34,12 @@ inline Rect centered(float x,float y,float w,float h) {
     const int iw=std::max(1,int(std::lround(w))), ih=std::max(1,int(std::lround(h)));
     return {int(std::lround(x-iw*.5f)),int(std::lround(y-ih*.5f)),iw,ih};
 }
-// Reserve the centered header above Play/Edit, away from the corner Settings control.
+// Reserve the centered header above the three primary controls.
 inline Rect logoBounds(const Layout& layout,float width,float height,float centerY) {
     if(width<=0 || height<=0) return {};
     const float s=layout.canvas;
     const float cx=layout.originX+480*s;
-    const float left=std::max(layout.originX+24*s,float(layout.buttons[0].x+layout.buttons[0].w)+12*s);
+    const float left=layout.originX+24*s;
     const float right=layout.originX+936*s;
     const float top=layout.originY+12*s;
     const float bottom=layout.buttons[1].y-12*s;
@@ -51,7 +51,7 @@ inline Rect logoBounds(const Layout& layout,float width,float height,float cente
 }
 inline Layout build(int width,int height,float uiMultiplier,bool editor,
                     float buttonSize,float gap,float centerY,float centerX,
-                    float settingsSize=64,float settingsMargin=20,float footerY=496,
+                    float footerY=496,
                     float quickWidth=260,float quickHeight=48,float quickY=430,int padding=0) {
     Layout out;
     width=std::max(1,width); height=std::max(1,height);
@@ -65,25 +65,22 @@ inline Layout build(int width,int height,float uiMultiplier,bool editor,
     buttonSize=std::clamp(buttonSize,32.f,160.f);gap=std::clamp(gap,8.f,80.f);
     const float cx=out.originX+std::clamp(centerX,320.f,640.f)*out.canvas;
     const float cy=out.originY+std::clamp(centerY,220.f,320.f)*out.canvas;
-    // Keep Play centered and restore Edit to its original smaller position
-    // to the right of Play, without moving Settings out of its corner.
-    constexpr float editorRatio=.85f;
-    const float horizontalRoom=std::min(cx-out.originX,out.originX+960*out.canvas-cx)*2-48*out.canvas;
+    // Restore the original Settings / Play / Editor row. Settings and
+    // Editor are equally sized; Play stays centered in both editions.
+    constexpr float sideRatio=.85f;
+    const float leftRoom=cx-out.originX-24*out.canvas;
     const float rightRoom=out.originX+936*out.canvas-cx;
-    const float maxHeight=190.f*out.canvas;
-    const float editorLimit=editor?rightRoom/((.5f*buttonSize+gap+editorRatio*buttonSize)*out.canvas):4.f;
-    out.buttonScale=std::max(.01f,std::min({std::clamp(uiMultiplier,.5f,4.f),horizontalRoom/(buttonSize*out.canvas),
-        maxHeight/(buttonSize*out.canvas),editorLimit}));
+    const float sideRoom=editor?std::min(leftRoom,rightRoom):leftRoom;
+    const float groupLimit=sideRoom/((.5f*buttonSize+gap+sideRatio*buttonSize)*out.canvas);
+    const float playLimit=rightRoom/(.5f*buttonSize*out.canvas);
+    out.buttonScale=std::max(.01f,std::min({std::clamp(uiMultiplier,.5f,4.f),190.f/buttonSize,groupLimit,playLimit}));
     const float size=buttonSize*out.canvas*out.buttonScale;
     const float spacing=gap*out.canvas*out.buttonScale;
+    const float side=size*sideRatio;
+    const float offset=size*.5f+spacing+side*.5f;
+    out.buttons[0]=centered(cx-offset,cy,side,side);
     out.buttons[1]=centered(cx,cy,size,size);
-    if(editor) {
-        const float side=size*editorRatio;
-        out.buttons[2]=centered(cx+size*.5f+spacing+side*.5f,cy,side,side);
-    }
-    const float cornerSize=std::clamp(settingsSize*out.buttonScale,24.f,110.f)*out.canvas;
-    const float margin=std::clamp(settingsMargin,8.f,40.f)*out.canvas;
-    out.buttons[0]=centered(inset+margin+cornerSize*.5f,inset+margin+cornerSize*.5f,cornerSize,cornerSize);
+    if(editor)out.buttons[2]=centered(cx+offset,cy,side,side);
     out.footerY=int(std::lround(out.originY+std::clamp(footerY,460.f,516.f)*out.canvas));
     const float quickH=std::clamp(quickHeight*out.buttonScale,24.f,52.f)*out.canvas;
     const float quickW=std::clamp(quickWidth*out.buttonScale,130.f,450.f)*out.canvas;

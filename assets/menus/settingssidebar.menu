@@ -3,11 +3,8 @@ align left center
 button "General" menu mainsetting
 button "Display" menu settingsdisplay
 button "Audio" menu settingsaudio
-button "About" menu settingsabout
+button "Controls" menu settingscontrols
 button "Achievements" menu achievements
-when platform_ios
-otherwise
-button "Updater" menu settingsupdater
-endwhen
+button "About" menu settingsabout
 button "Exit" exit
 center

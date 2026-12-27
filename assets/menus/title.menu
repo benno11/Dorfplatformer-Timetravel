@@ -1,6 +1,7 @@
 # Permanent title presentation.
 title "Dorfplatformer Timetravel"
-image logo Main_logo 720 124 lite_logo
+set logo_width 820
+set logo_height 124
 set logo_y 82
 control settings "SETTINGS" menu mainsetting settings_btn_logo
 control play "PLAY" menu mainplay play_btn_logo
@@ -9,8 +10,6 @@ control quicklaunch "QUICK LAUNCH" menu quicklaunch button_genreaic
 set quick_width 260
 set quick_height 48
 set quick_y 521
-set settings_size 64
-set settings_margin 20
 set button_size 126
 set button_gap 38
 set button_center_y 270
