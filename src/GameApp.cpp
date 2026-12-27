@@ -5,6 +5,7 @@
 #include "SlimGameplayStyle.h"
 #include "SlimFpsCounter.h"
 #include "BossTeleport.h"
+#include "BossFightRules.h"
 #include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
@@ -3180,7 +3181,7 @@ int RunGameApp(int argc, char** argv) {
             float vx = 0.0f;
             float vy = 0.0f;
             float hurtFlash = 0.0f;
-            int phase = 0; // world3: 0 wait_near_start, 1 replay_playback, 2 wait_near_fight, 3 fight
+            int phase = 0; // world3: replay/fight stages; main final boss: 0 pending entry, 1 flying
             std::vector<SDL_FPoint> replayPath;
             size_t replayIndex = 0;
             float replayFrameAcc = 0.0f;
@@ -3345,16 +3346,11 @@ int RunGameApp(int argc, char** argv) {
                 bossState.vx = ((bossProfileWorld % 2) == 0) ? -250.0f : 250.0f;
                 bossState.vy = 220.0f + (float)((bossProfileWorld % 3) * 20);
             }
-            if (bossState.sourceWorld == 7) {
-                const float world7MinX = 96.0f + 28.0f;
-                const float world7MaxX = 96.0f + (float)kGameplayViewW - 28.0f;
-                const float minX = std::min(world7MinX, world7MaxX);
-                const float maxX = std::max(world7MinX, world7MaxX);
-                const float rx = (float)std::rand() / (float)RAND_MAX;
-                bossState.x = minX + (maxX - minX) * rx;
-                bossState.y = 32.0f + (float)kGameplayViewH + 28.0f;
+            if (BossFightRules::mainFinalBoss(bossState.sourceWorld, levelId == 59)) {
+                // Pick the first random X only when the actual boss camera is available.
+                bossState.phase = 0;
                 bossState.vx = 0.0f;
-                bossState.vy = -320.0f;
+                bossState.vy = -BossFightRules::finalSpeed;
             }
             if (levelId == 59) {
                 bossState.x = mapW * 0.5f;
@@ -3380,9 +3376,13 @@ int RunGameApp(int argc, char** argv) {
             if (bossState.sourceWorld == 4) {
                 bossState.rainbowTimer = 0.0f;
             }
-            const float spawnBossW = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-            const float spawnBossH = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-            (void)ejectBossFromSolid(bossState.x, bossState.y, spawnBossW, spawnBossH);
+            if (BossFightRules::harmlessContact(bossState.sourceWorld, levelId == 59)) {
+                bossState.maxHealth = bossState.health = BossFightRules::world5Health;
+            }
+            if (!BossFightRules::mainFinalBoss(bossState.sourceWorld, levelId == 59)) {
+                const float spawnBossSize = bossState.sourceWorld == 7 ? 56.0f : 28.0f;
+                (void)ejectBossFromSolid(bossState.x, bossState.y, spawnBossSize, spawnBossSize);
+            }
         };
         struct DemoRuntimeState {
             bool enabled = false;
@@ -3972,10 +3972,13 @@ int RunGameApp(int argc, char** argv) {
                     secretExplosions.push_back(ex);
                 }
             }
-            if (bossState.active) {
-                const float bossW = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-                const float bossH = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-                (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
+            if (BossFightRules::harmlessContact(bossState.sourceWorld, loadedLevelId() == 59)) {
+                bossState.health = BossFightRules::restoreWorld5Health(bossState.health, bossState.maxHealth);
+                bossState.maxHealth = BossFightRules::world5Health;
+            }
+            if (bossState.active && !BossFightRules::mainFinalBoss(bossState.sourceWorld, loadedLevelId() == 59)) {
+                const float bossSize = bossState.sourceWorld == 7 ? 56.0f : 28.0f;
+                (void)ejectBossFromSolid(bossState.x, bossState.y, bossSize, bossSize);
             }
             refreshEndSignState();
             currentLevelId = loadedLevelId();
@@ -7020,7 +7023,9 @@ int RunGameApp(int argc, char** argv) {
             }
 
             if (bossState.active && bossState.activationCooldown <= 0.0f && !levelCompleteActive) {
+                const bool mainFinalBoss = BossFightRules::mainFinalBoss(bossState.sourceWorld, isSecretBossLevel);
                 auto applyBossContactDamageToPlayer = [&]() -> bool {
+                    if (BossFightRules::harmlessContact(bossState.sourceWorld, isSecretBossLevel)) return false;
                     if (absorbShieldDamage()) return false;
                     const bool hasCoins = levelManager.coinCount() > 0;
                     if (hasCoins) {
@@ -7041,8 +7046,10 @@ int RunGameApp(int argc, char** argv) {
                     beginDeathSequence();
                     return true;
                 };
-                auto applyBossDamage = [&](int amount) {
-                    if (amount <= 0 || !bossState.active) return;
+                auto applyBossDamage = [&](int amount) -> bool {
+                    if (amount <= 0 || !bossState.active ||
+                        BossFightRules::flashingImmune(bossState.sourceWorld, isSecretBossLevel,
+                            bossState.rainbowTimer, bossState.hurtFlash)) return false;
                     const int oldHp = bossState.health;
                     bossState.health = std::max(0, bossState.health - amount);
                     if (bossState.health < oldHp) {
@@ -7093,6 +7100,7 @@ int RunGameApp(int argc, char** argv) {
                             startLevelCompleteSequence();
                         }
                     }
+                    return true;
                 };
 
                 const bool bossUsesFinalAnimation = (bossState.sourceWorld == 7);
@@ -7103,7 +7111,7 @@ int RunGameApp(int argc, char** argv) {
                 const float halfH = bossH * 0.5f;
                 // A teleporting World 4 boss is repaired only by the
                 // viewport-aware search below, never the unrestricted ejector.
-                if (bossState.sourceWorld != 4 || bossState.rainbowTimer <= 0.f)
+                if (!mainFinalBoss && (bossState.sourceWorld != 4 || bossState.rainbowTimer <= 0.f))
                     (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
                 const float secretCenterX = (float)(map.w * map.tileSize) * 0.5f;
                 const float secretCenterY = (float)(map.h * map.tileSize) * 0.5f;
@@ -7240,7 +7248,7 @@ int RunGameApp(int argc, char** argv) {
                 }
                 if (arenaLeft > arenaRight) std::swap(arenaLeft, arenaRight);
                 if (arenaTop > arenaBottom) std::swap(arenaTop, arenaBottom);
-                auto visibleBossCenters = [&]() {
+                auto resolvedBossView = [&]() {
                     auto view=bossViewport;
                     // Predict the render camera without changing its state. An
                     // exclusion object may move the locked view away from its target.
@@ -7251,6 +7259,10 @@ int RunGameApp(int argc, char** argv) {
                             verticalWrapActive?static_cast<float>(map.h*map.tileSize):0.f);
                         if (resolved.resolved) view={resolved.x,resolved.y,resolved.x+kGameplayViewW,resolved.y+kGameplayViewH};
                     }
+                    return view;
+                };
+                auto visibleBossCenters = [&]() {
+                    auto view=resolvedBossView();
                     if (!gameplayWrapX) {
                         view.left=std::max(0.f,view.left);
                         view.right=std::min(static_cast<float>(map.w*map.tileSize),view.right);
@@ -7262,17 +7274,14 @@ int RunGameApp(int argc, char** argv) {
                     return BossTeleport::centers(view,bossW,bossH);
                 };
                 auto bossTeleportSolid = [&](float x,float y) { return bossRectHitsSolid(x,y,bossW,bossH); };
-                auto relocateBoss = [&](bool bottomEntry) {
+                auto relocateBoss = [&]() {
                     const auto allowed=visibleBossCenters();
                     auto preferred=BossTeleport::intersect(allowed,
                         BossTeleport::centers({arenaLeft,arenaTop,arenaRight,arenaBottom},bossW,bossH,0.f));
                     if (!BossTeleport::valid(preferred)) preferred=allowed;
                     if (BossTeleport::valid(preferred)) {
-                        if (bottomEntry) preferred.top=preferred.bottom;
-                        else {
-                            preferred.top+=(preferred.bottom-preferred.top)*.5f;
-                            preferred=BossTeleport::inset(preferred,20.f);
-                        }
+                        preferred.top+=(preferred.bottom-preferred.top)*.5f;
+                        preferred=BossTeleport::inset(preferred,20.f);
                     }
                     const auto destination=BossTeleport::find(allowed,preferred,{bossState.x,bossState.y},
                         std::max(1.f,map.tileSize*.25f),bossTeleportSolid,
@@ -7287,31 +7296,30 @@ int RunGameApp(int argc, char** argv) {
                 // A resize or changing collision tile during the flash can
                 // invalidate a previously legal destination. Revalidate it.
                 if (world4RainbowActive && BossTeleport::blocked(visibleBossCenters(),
-                    {bossState.x,bossState.y},bossTeleportSolid)) (void)relocateBoss(false);
+                    {bossState.x,bossState.y},bossTeleportSolid)) (void)relocateBoss();
                 if (bossCanMoveAndTakeDamage && !world4RainbowActive) {
                     if (isSecretBossLevel) {
                         bossState.x = secretCenterX;
                         bossState.y = secretCenterY;
                         bossState.vx = 0.0f;
                         bossState.vy = 0.0f;
-                    } else if (bossState.sourceWorld == 7) {
-                        const int bossHitW = (int)std::lround(bossW);
-                        const int bossHitH = (int)std::lround(bossH);
-                        const float prevY = bossState.y;
-                        bossState.vy += bossGravity * dt;
-                        bossState.y += bossState.vy * dt;
-                        if (RectHitsBossSolid(map, bossState.x - halfW, bossState.y - halfH, bossHitW, bossHitH)) {
-                            bossState.y = prevY;
-                            bossState.vy = -bossState.vy;
-                        }
-                        if (bossState.y + halfH < arenaTop) {
-                            // Re-enter from the lowest free on-screen position.
-                            // If no destination exists, move back toward the
-                            // view instead of teleporting through an obstacle.
-                            if (relocateBoss(true)) bossState.vy = -std::fabs(bossState.vy);
-                            else bossState.vy = std::max(1.f,std::fabs(bossState.vy));
-                        }
-                        (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
+                    } else if (mainFinalBoss) {
+                        // Flight uses the visible sprite bounds instead of the inset arena.
+                        // Terrain, boss barriers and the normal in-view teleport rule do not apply.
+                        const Frame* frame = bossFinalNormalFrame ? bossFinalNormalFrame :
+                            (bossState.hurtFlash > 0.0f && bossHurtFrame ? bossHurtFrame : bossNormalFrame);
+                        const auto size = frame ? BossFightRules::finalSpriteSize(
+                            frame->rotated ? frame->rect.h : frame->rect.w,
+                            frame->rotated ? frame->rect.w : frame->rect.h) : BossFightRules::Size{56,56};
+                        const auto flight = BossFightRules::advanceFinalFlight(
+                            {{bossState.x,bossState.y},bossState.vy,bossState.phase == 1},
+                            resolvedBossView(), size.w * .5f, size.h * .5f, dt,
+                            [] { return float(std::rand()) / float(RAND_MAX); });
+                        bossState.x = flight.center.x;
+                        bossState.y = flight.center.y;
+                        bossState.vx = 0.0f;
+                        bossState.vy = flight.vy;
+                        bossState.phase = flight.entered ? 1 : 0;
                     } else {
                         const int bossHitW = (int)std::lround(bossW);
                         const int bossHitH = (int)std::lround(bossH);
@@ -7432,7 +7440,11 @@ int RunGameApp(int argc, char** argv) {
                 const float by = bossState.y - halfH;
                 float testBx = bx;
                 float testBy = by;
-                const bool overlap = overlapPlayerWithWrappedRect(bx, by, bossW, bossH, testBx, testBy);
+                // Do not wrap the off-screen main boss back into the player's hitbox.
+                const bool overlap = mainFinalBoss
+                    ? (player.x + player.w > bx && player.x < bx + bossW &&
+                       player.y + player.h > by && player.y < by + bossH)
+                    : overlapPlayerWithWrappedRect(bx, by, bossW, bossH, testBx, testBy);
                 bool secretTouchingBoss = overlap;
                 if (isSecretBossLevel && !secretTouchingBoss) {
                     const float playerCx = player.x + player.w * 0.5f;
@@ -7455,16 +7467,21 @@ int RunGameApp(int argc, char** argv) {
                             if (applyBossContactDamageToPlayer()) continue;
                         }
                     } else {
-                        if (bossState.sourceWorld == 1) {
+                        if (BossFightRules::contactAttacksFromAllDirections(bossState.sourceWorld, isSecretBossLevel)) {
                             if (bossState.bossPlayerContactCooldown <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
-                                player.y = testBy - (float)player.h;
-                                player.externalVerticalImpulse(-1000.0f);
-                                player.onGround = false;
-                                playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
+                                // World 5 side/bottom hits leave the player's movement intact.
+                                // Retain the existing bounce for World 1 and downward stomps.
+                                if (bossState.sourceWorld == 1 || (!player.onGround && player.vy > 0.0f &&
+                                    player.y + player.h * .5f < testBy + halfH)) {
+                                    player.y = testBy - (float)player.h;
+                                    player.externalVerticalImpulse(-1000.0f);
+                                    player.onGround = false;
+                                    playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
+                                }
                                 bossState.bossPlayerContactCooldown = 0.12f;
                                 applyBossDamage(1);
                                 audio.playBumperSfx();
-                                continue;
+                                if (bossState.sourceWorld == 1) continue;
                             }
                         } else {
                             // Any airborne downward contact is an attack. A speed
@@ -7477,12 +7494,13 @@ int RunGameApp(int argc, char** argv) {
                                 player.onGround = false;
                                 playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
                                 bossState.bossPlayerContactCooldown = 0.12f;
-                                applyBossDamage(1);
-                                if (bossState.active && bossState.sourceWorld == 4) {
+                                const bool damaged = applyBossDamage(1);
+                                if (damaged && bossState.active && bossState.sourceWorld == 4) {
                                     bossState.rainbowTimer = 3.0f;
-                                    (void)relocateBoss(false);
-                                } else if (bossState.active && bossState.sourceWorld == 7) {
-                                    if (relocateBoss(true)) bossState.vy = -std::fabs(bossState.vy);
+                                    (void)relocateBoss();
+                                } else if (damaged && bossState.active && mainFinalBoss) {
+                                    // Finish a downward pass before choosing the next random entry.
+                                    BossFightRules::knockDown(bossState.vy);
                                 }
                                 audio.playBumperSfx();
                             } else if (!stomp && playerInvincibleTimer <= 0.0f && player.slideTime <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
@@ -8471,16 +8489,15 @@ int RunGameApp(int argc, char** argv) {
             if (bossUsesFinalAnimation && bf) {
                 const int srcW = bf->rotated ? bf->rect.h : bf->rect.w;
                 const int srcH = bf->rotated ? bf->rect.w : bf->rect.h;
-                const double safeW = (double)std::max(1, srcW);
-                const double safeH = (double)std::max(1, srcH);
-                const double scale = std::max(56.0 / safeW, 56.0 / safeH); // cover 56x56 hitbox
-                dstW = std::max(56, (int)std::lround(safeW * scale));
-                dstH = std::max(56, (int)std::lround(safeH * scale));
+                const auto size = BossFightRules::finalSpriteSize(srcW, srcH);
+                dstW = size.w;
+                dstH = size.h;
             }
+            const bool mainFinalBoss = BossFightRules::mainFinalBoss(bossState.sourceWorld, renderSecretBossLevel);
             const auto bossCopies = WrappedView::copies(bossState.x - dstW * 0.5f, bossState.y - dstH * 0.5f,
                 static_cast<float>(dstW), static_cast<float>(dstH), camX, camY, worldViewW, worldViewH,
-                renderWrapX ? static_cast<float>(map.w * map.tileSize) : 0.0f,
-                renderWrapY ? static_cast<float>(map.h * map.tileSize) : 0.0f);
+                renderWrapX && !mainFinalBoss ? static_cast<float>(map.w * map.tileSize) : 0.0f,
+                renderWrapY && !mainFinalBoss ? static_cast<float>(map.h * map.tileSize) : 0.0f);
             for (const auto& copy : bossCopies) {
                 SDL_Rect dst{static_cast<int>(std::lround(copy.x)), static_cast<int>(std::lround(copy.y)), dstW, dstH};
                 if (bossState.sourceWorld == 4 && bossState.rainbowTimer > 0.0f) {
