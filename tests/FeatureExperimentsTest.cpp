@@ -65,34 +65,39 @@ int main() {
 
     const auto root=std::filesystem::temp_directory_path()/("feature-experiments-test-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
-    require(cachedConfig(root)==Configuration{{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}});
+    const Configuration defaults{{mainMenu,100},{slimLoading,7},{slimStartup,7},{slimGameOver,7},
+        {unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
+    require(cachedConfig(root)==defaults);
+    // Previous installations may have both pre-ID and ID-based bucket files.
     require(writeFile(root/"main-menu-ab-bucket.txt","451\n"));
     require(writeFile(root/"main-menu-ab-percentage.txt","15\n"));
-    require(cachedConfig(root)==Configuration{{mainMenu,15},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}});
-    require(loadOrCreateBucket(root,mainMenu)==451);
-    require(readNumber(bucketPath(root,mainMenu),9999)==451);
+    require(cachedConfig(root)==defaults);
+    require(loadOrCreateBucket(root,mainMenu)==invalidBucket);
+    require(!std::filesystem::exists(bucketPath(root,mainMenu)));
+    require(writeFile(bucketPath(root,mainMenu),"451\n"));
+    require(Session(std::filesystem::path{}).enabled(mainMenu));
     require(writeFile(bucketPath(root,2),"1500\n"));
     require(cacheConfig(root,two));
     Session bothEnabled(root);
     require(bothEnabled.enabled(mainMenu) && bothEnabled.enabled(2) && !bothEnabled.enabled(3));
     require(!bothEnabled.enabled(0) && !bothEnabled.enabled(maxFeatureId+1));
 
-    // A changed percentage for ID 1 doesn't affect ID 2 or reroll its bucket.
+    // A stale percentage for retired ID 1 is ignored; ID 2 remains independent.
     require(cacheConfig(root,serializeConfig({{1,0},{2,20},{37,100}})));
     require(!cacheConfig(root,"bad") && cachedConfig(root).at(2)==20);
     require(bothEnabled.enabled(1) && bothEnabled.enabled(2) && !bothEnabled.enabled(37));
     Session next(root);
-    require(!next.enabled(1) && next.enabled(2) && next.enabled(37));
+    require(next.enabled(mainMenu) && next.percentage(mainMenu)==100 && next.enabled(2) && next.enabled(37));
     const auto newBucket=readNumber(bucketPath(root,37),9999);
     require(newBucket && *newBucket>=0 && *newBucket<bucketCount);
     Session afterRestart(root);
     require(afterRestart.enabled(37) && readNumber(bucketPath(root,37),9999)==newBucket);
     require(readNumber(bucketPath(root,1),9999)==451 && readNumber(bucketPath(root,2),9999)==1500);
 
-    // Empty valid config turns off all experiments. Corrupt bucket fails closed.
+    // Empty valid config turns off actual experiments, not the permanent title.
     require(cacheConfig(root,serializeConfig({})));
     Session disabled(root);
-    require(!disabled.enabled(1) && !disabled.enabled(2) && !disabled.enabled(37));
+    require(disabled.enabled(mainMenu) && !disabled.enabled(2) && !disabled.enabled(37));
     require(cacheConfig(root,serializeConfig({{1,100},{2,100}})));
     require(writeFile(bucketPath(root,2),"10000\n"));
     Session corrupt(root);
@@ -115,17 +120,14 @@ int main() {
     require(oldSession.enabled(1) && oldSession.enabled(2) && oldSession.enabled(49));
     require(!std::filesystem::exists(bucketPath(root,1,*generation)));
     require(!std::filesystem::exists(bucketPath(root,2,*generation)));
-    // A reroll must not migrate the old main-menu ID again, even if its old
-    // file is corrupt. A fresh random bucket is generated and persisted.
+    // Reroll never generates a bucket for the graduated main menu.
     require(writeFile(root/"main-menu-ab-bucket.txt","invalid\n"));
-    const int fresh=loadOrCreateBucket(root,1,*generation);
-    require(fresh>=0 && fresh<bucketCount &&
-        readNumber(bucketPath(root,1,*generation),9999)==fresh);
-    require(writeFile(bucketPath(root,1,*generation),"500\n"));
+    require(loadOrCreateBucket(root,mainMenu,*generation)==invalidBucket);
+    require(!std::filesystem::exists(bucketPath(root,mainMenu,*generation)));
     require(writeFile(bucketPath(root,2,*generation),"2000\n"));
     require(writeFile(bucketPath(root,49,*generation),"500\n"));
     Session rerolled(root);
-    require(!rerolled.enabled(1) && !rerolled.enabled(2) && !rerolled.enabled(49));
+    require(rerolled.enabled(mainMenu) && !rerolled.enabled(2) && !rerolled.enabled(49));
     require(rerolled.enabled(37));
     const auto rerolled37=readNumber(bucketPath(root,37,*generation),9999);
     require(rerolled37 && *rerolled37>=0 && *rerolled37<bucketCount);
@@ -140,10 +142,10 @@ int main() {
     require(!validGeneration("../bad"));
     require(writeFile(generationPath(root),"../bad\n"));
     Session invalidGeneration(root);
-    require(!invalidGeneration.enabled(37));
+    require(!invalidGeneration.enabled(37) && invalidGeneration.enabled(mainMenu));
     require(reroll(root) && currentGeneration(root) && validGeneration(*currentGeneration(root)));
     require(!reroll({}));
-    require(isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && isRegistered(unifiedMenus) && isRegistered(slimLevelIntro) && isRegistered(slimGameplayHud) && !isRegistered(17));
+    require(!isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && isRegistered(unifiedMenus) && isRegistered(slimLevelIntro) && isRegistered(slimGameplayHud) && !isRegistered(17));
     const auto hudRoot=root/"intro-and-hud";
     for(int introBucket:{499,500}) for(int hudBucket:{499,500}) {
         require(writeFile(bucketPath(hudRoot,slimLevelIntro),std::to_string(introBucket)));
@@ -168,33 +170,35 @@ int main() {
     // The preview reserves the next launch's actual random bucket; listing
     // it repeatedly does not reroll. Unknown server IDs are only informational.
     const auto listRoot=root/"list-preview";
-    require(cacheConfig(listRoot,serializeConfig({{1,5},{17,100}})));
-    require(writeFile(bucketPath(listRoot,1),"499\n"));
+    require(cacheConfig(listRoot,serializeConfig({{mainMenu,0},{slimLoading,5},{17,100}})));
+    require(writeFile(bucketPath(listRoot,slimLoading),"499\n"));
     Session listCurrent(listRoot);
     auto rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==8 && rows[0].id==mainMenu && rows[0].available &&
-        rows[0].name=="New main menu" && rows[0].currentEnabled && rows[0].nextEnabled);
-    require(rows[4].id==unifiedMenus && rows[4].available && !rows[4].currentEnabled);
-    require(rows[5].id==slimLevelIntro && rows[5].available && rows[6].id==slimGameplayHud && rows[6].available);
-    require(rows[7].id==17 && !rows[7].available && !rows[7].currentEnabled &&
-        !rows[7].nextEnabled && rows[7].nextPercentage==100);
+    require(rows.size()==7 && rows[0].id==slimLoading && rows[0].available &&
+        rows[0].name=="Slim loading screen" && rows[0].currentEnabled && rows[0].nextEnabled);
+    require(rows[3].id==unifiedMenus && rows[3].available && !rows[3].currentEnabled);
+    require(rows[4].id==slimLevelIntro && rows[4].available && rows[5].id==slimGameplayHud && rows[5].available);
+    require(rows[6].id==17 && !rows[6].available && !rows[6].currentEnabled &&
+        !rows[6].nextEnabled && rows[6].nextPercentage==100);
+    for(const auto& row:rows) require(row.id!=mainMenu);
     require(!std::filesystem::exists(bucketPath(listRoot,17)));
     require(reroll(listRoot));
     const auto listGeneration=currentGeneration(listRoot);
     require(listGeneration && validGeneration(*listGeneration));
-    require(cacheConfig(listRoot,serializeConfig({{1,5},{18,20}})));
+    require(cacheConfig(listRoot,serializeConfig({{mainMenu,5},{slimLoading,5},{18,20}})));
     rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==9 && rows[0].currentEnabled && rows[0].nextPercentage==5);
-    require(rows[7].id==17 && rows[7].currentPercentage==100 && rows[7].nextPercentage==0 &&
-        !rows[7].available);
-    require(rows[8].id==18 && !rows[8].available && rows[8].nextPercentage==20);
-    const auto previewBucket=readNumber(bucketPath(listRoot,1,*listGeneration),9999);
+    require(rows.size()==8 && rows[0].currentEnabled && rows[0].nextPercentage==5);
+    require(rows[6].id==17 && rows[6].currentPercentage==100 && rows[6].nextPercentage==0 &&
+        !rows[6].available);
+    require(rows[7].id==18 && !rows[7].available && rows[7].nextPercentage==20);
+    const auto previewBucket=readNumber(bucketPath(listRoot,slimLoading,*listGeneration),9999);
     require(previewBucket && rows[0].nextEnabled==selected(*previewBucket,5));
     const auto repeat=collectStatus(listCurrent,listRoot);
     require(repeat[0].nextEnabled==rows[0].nextEnabled &&
-        readNumber(bucketPath(listRoot,1,*listGeneration),9999)==previewBucket);
+        readNumber(bucketPath(listRoot,slimLoading,*listGeneration),9999)==previewBucket);
+    require(!std::filesystem::exists(bucketPath(listRoot,mainMenu,*listGeneration)));
     Session actualNextLaunch(listRoot);
-    require(actualNextLaunch.enabled(mainMenu)==rows[0].nextEnabled);
+    require(actualNextLaunch.enabled(slimLoading)==rows[0].nextEnabled && actualNextLaunch.enabled(mainMenu));
     require(cacheConfig(listRoot,serializeConfig({})));
     const auto disabledPreview=collectStatus(listCurrent,listRoot);
     require(disabledPreview[0].available && disabledPreview[0].currentEnabled &&
@@ -203,7 +207,7 @@ int main() {
     // Explicit overrides work independently, and global disable takes priority.
     const auto overrideRoot=root/"override-test";
     require(cacheConfig(overrideRoot,serializeConfig({{1,6.75},{2,0},{3,100},{4,7},{5,3}})));
-    require(cachedConfig(overrideRoot).at(1)==6.75);
+    require(cachedConfig(overrideRoot).at(mainMenu)==100);
     require(writeFile(bucketPath(overrideRoot,slimStartup),"0\n"));
     require(writeFile(bucketPath(overrideRoot,slimGameOver),"699\n"));
     require(writeFile(bucketPath(overrideRoot,unifiedMenus),"299\n"));
@@ -214,14 +218,14 @@ int main() {
     require(!outsideUnified.enabled(unifiedMenus) && beforeOverrides.enabled(unifiedMenus));
     require(!beforeOverrides.enabled(slimLoading) && beforeOverrides.enabled(slimStartup) && beforeOverrides.enabled(slimGameOver));
     Preferences prefs;
-    prefs.overrides={{slimLoading,Override::ForceOn},{slimStartup,Override::ForceOff},{unifiedMenus,Override::ForceOn}};
+    prefs.overrides={{mainMenu,Override::ForceOff},{slimLoading,Override::ForceOn},{slimStartup,Override::ForceOff},{unifiedMenus,Override::ForceOn}};
     require(savePreferences(overrideRoot,prefs));
     Session forced(overrideRoot);
-    require(forced.enabled(unifiedMenus));
+    require(forced.enabled(unifiedMenus) && forced.enabled(mainMenu) && forced.preferences().mode(mainMenu)==Override::Automatic);
     require(forced.enabled(slimLoading) && !forced.enabled(slimStartup) && forced.enabled(slimGameOver));
     require(!beforeOverrides.enabled(slimLoading) && beforeOverrides.enabled(slimStartup));
     auto preview=collectStatus(beforeOverrides,overrideRoot);
-    require(preview[1].nextEnabled && preview[1].nextOverride==Override::ForceOn && !preview[2].nextEnabled);
+    require(preview[0].nextEnabled && preview[0].nextOverride==Override::ForceOn && !preview[1].nextEnabled);
     prefs.overrides[unifiedMenus]=Override::ForceOff;
     require(savePreferences(overrideRoot,prefs));
     require(!Session(overrideRoot).enabled(unifiedMenus));
@@ -230,6 +234,7 @@ int main() {
     require(savePreferences(overrideRoot,prefs));
     Session allOff(overrideRoot);
     for(const auto& feature:registeredFeatures) require(!allOff.enabled(feature.id));
+    require(allOff.enabled(mainMenu));
     require(reroll(overrideRoot));
     require(loadPreferences(overrideRoot).mode(slimLoading)==Override::ForceOn);
     prefs.disabled=false;
@@ -238,7 +243,7 @@ int main() {
     require(reenabled.enabled(slimLoading) && !reenabled.enabled(slimStartup) && reenabled.enabled(unifiedMenus));
     require(writeFile(preferencesPath(overrideRoot),"corrupt"));
     Session corruptPreferences(overrideRoot);
-    require(!corruptPreferences.enabled(slimLoading));
+    require(!corruptPreferences.enabled(slimLoading) && corruptPreferences.enabled(mainMenu));
 
     // Check the installed MenuScript expands the status rows and exposes the
     // reroll action, including in Lite and stable builds.
@@ -246,7 +251,7 @@ int main() {
     require(bool(menuFile));
     const std::string menuSource((std::istreambuf_iterator<char>(menuFile)),std::istreambuf_iterator<char>());
     MenuScript::Tables data;
-    data["feature_experiments"].push_back({{"id","1"},{"name","New main menu"},
+    data["feature_experiments"].push_back({{"id","2"},{"name","Slim loading screen"},
         {"current","ENABLED"},{"next","DISABLED"},{"current_percent","5"},{"next_percent","0"},{"available","true"},{"override","AUTOMATIC"}});
     const auto expanded=MenuScript::expand(MenuScript::parse(menuSource),data,[](const std::string&){return false;});
     bool foundCurrent=false,foundNext=false,foundReroll=false,foundOverride=false,foundToggle=false;
@@ -258,7 +263,7 @@ int main() {
         if(line.parts.size()>=3 && line.parts[0]=="button") {
             foundReroll|=line.parts[2]=="reroll_feature_experiments";
             foundToggle|=line.parts[2]=="toggle_feature_experiments";
-            foundOverride|=line.parts.size()==4 && line.parts[2]=="override_feature_experiment" && line.parts[3]=="1";
+            foundOverride|=line.parts.size()==4 && line.parts[2]=="override_feature_experiment" && line.parts[3]=="2";
         }
     }
     require(foundCurrent && foundNext && foundReroll && foundOverride && foundToggle);

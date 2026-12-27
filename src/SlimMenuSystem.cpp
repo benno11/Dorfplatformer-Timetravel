@@ -13,6 +13,7 @@
 #include "ExperimentPolicy.h"
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
+#include "SlimButtonSurface.h"
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
@@ -1874,19 +1875,9 @@ size_t buttonItemIndex(const SlimMenu& menu, int button) {
 
 bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* name,
                     const SDL_Rect& dst, float border = 0.0f) {
-    const auto it = runtime.menuFrames.find(name);
-    if (!runtime.menuTexture || it == runtime.menuFrames.end()) return false;
-    const Frame& frame = it->second;
-    if (border > 0.0f && !frame.rotated) {
-        const SDL_FRect src{(float)frame.rect.x, (float)frame.rect.y, (float)frame.rect.w, (float)frame.rect.h};
-        const SDL_FRect out{(float)dst.x, (float)dst.y, (float)dst.w, (float)dst.h};
-        // Keep the atlas corners and bevels intact when resizing a panel or button.
-        const float scale = std::min(1.0f, std::min(dst.w, dst.h) / (border * 2.0f));
-        return SDL_RenderTexture9Grid(ren, runtime.menuTexture, &src, border, border, border, border, scale, &out);
-    } else {
-        renderFrame(ren, runtime.menuTexture, frame, dst);
-    }
-    return true;
+    const auto it=runtime.menuFrames.find(name);
+    return it!=runtime.menuFrames.end() &&
+        SlimButtonSurface::sprite(ren,runtime.menuTexture,it->second,dst,border);
 }
 
 // Preserve the existing window art but let the blurred originating scene show
@@ -1917,27 +1908,9 @@ void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, con
 // blurred parent backdrop, so it can use the same translucent artwork.
 void drawFrostedMenuButton(SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& rect,
                            SDL_Color fallback, ModalBackdrop* backdrop = nullptr) {
-    constexpr Uint8 opacity = 242; // ~95% opaque.
-    if (backdrop && rect.w > 6 && rect.h > 6) {
-        const SDL_FRect inside{float(rect.x+3), float(rect.y+3), float(rect.w-6), float(rect.h-6)};
-        backdrop->drawRegion(ren, inside);
-    }
-    bool textured = false;
-    if (runtime.menuTexture) {
-        Uint8 previousAlpha = 255;
-        SDL_GetTextureAlphaMod(runtime.menuTexture, &previousAlpha);
-        SDL_SetTextureAlphaMod(runtime.menuTexture, opacity);
-        textured = drawMenuSprite(runtime, ren, "button_genreaic", rect, 6.0f);
-        SDL_SetTextureAlphaMod(runtime.menuTexture, previousAlpha);
-    }
-    if (!textured) {
-        SDL_BlendMode previousBlend = SDL_BLENDMODE_NONE;
-        SDL_GetRenderDrawBlendMode(ren, &previousBlend);
-        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(ren, fallback.r, fallback.g, fallback.b, opacity);
-        SDL_RenderFillRect(ren, &rect);
-        SDL_SetRenderDrawBlendMode(ren, previousBlend);
-    }
+    const auto it=runtime.menuFrames.find("button_genreaic");
+    SlimButtonSurface::draw(ren,runtime.menuTexture,it!=runtime.menuFrames.end()?&it->second:nullptr,
+        rect,fallback,backdrop);
 }
 
 int* audioSliderValue(const MenuItem& item, SlimRuntime& runtime, const SlimMenuContext& ctx) {

@@ -12,15 +12,6 @@ int main() {
     for (auto size : {std::pair<int,int>{667,375}, {1334,750}, {2400,1080}, {1920,1080}, {640,480}, {375,667}}) {
         for (float scale : {0.5f,1.0f,2.0f,4.0f}) {
             for (bool editor : {false,true}) {
-                const auto classic=TitleMenuLayout::buildClassic(size.first,size.second,scale,editor,112,44,266,480);
-                require(classic.count==(editor?3:2) && classic.quickLaunch.w==0);
-                require(classic.logo.w>0 && classic.logo.h>0 && classic.logo.y+classic.logo.h<classic.buttons[0].y);
-                for(int i=0;i<classic.count;++i) {
-                    const auto r=classic.buttons[i];
-                    require(r.w>0 && r.h==r.w && r.x>=0 && r.y>=0 && r.x+r.w<=size.first && r.y+r.h<=size.second);
-                    if(i) require(classic.buttons[i-1].x+classic.buttons[i-1].w<r.x);
-                    require(std::abs(r.y+r.h/2-classic.buttons[1].y-classic.buttons[1].h/2)<=1);
-                }
                 auto l=TitleMenuLayout::build(size.first,size.second,scale,editor,126,38,270,480,64,20,496);
                 require(l.count==(editor?3:2));
                 for(int i=0;i<l.count;++i) {
@@ -41,10 +32,12 @@ int main() {
                 const auto lite=MenuScript::fitImage({logo.x,logo.y,logo.w,logo.h},862,148);
                 require(full.w<=logo.w && full.h<=logo.h && lite.w<=logo.w && lite.h<=logo.h);
                 require(full.h>0 && lite.h>full.h);
+                require(std::abs(play.x+play.w/2-size.first/2)<=1);
                 if(editor) {
-                    require(play.w==edit.w && play.y==edit.y && play.x+play.w<edit.x);
-                    require(std::abs((play.x+edit.x+edit.w)/2-size.first/2)<=2);
-                } else require(std::abs(play.x+play.w/2-size.first/2)<=1);
+                    require(edit.w<play.w && play.x+play.w<edit.x);
+                    require(std::abs((edit.y+edit.h/2)-(play.y+play.h/2))<=1);
+                    require(std::abs(edit.w-play.w*.85f)<=1.5f);
+                }
             }
         }
     }
@@ -61,12 +54,11 @@ int main() {
     const auto version=[&](FontSize font){return metrics(16,font);}; // nightly build ID
     const auto copyright=[&](FontSize font){return metrics(34,font);};
     for(auto screen:{std::pair<int,int>{667,375},{375,667},{1280,720},{1920,1080},{2400,1080}}) {
-        for(int requestedPad:{0,32,192}) for(bool classic:{false,true}) {
+        for(int requestedPad:{0,32,192}) {
             const int w=screen.first,h=screen.second,pad=std::min(requestedPad,std::min(w,h)/5);
             float last=0;
             for(float scale:{.5f,1.f,1.5f,2.f,3.f,4.f}) {
-                const auto l=classic?buildClassic(w,h,scale,true,112,44,266,480,pad):
-                    build(w,h,scale,true,126,38,270,480,64,20,496,260,48,521,pad);
+                const auto l=build(w,h,scale,true,126,38,270,480,64,20,496,260,48,521,pad);
                 require(std::abs(l.textScale-l.canvas*scale)<.001f);
                 const auto slot=footerBounds(l,w,h,pad);
                 require(slot.w>0 && slot.h>0 && slot.x>=pad && slot.y>=pad);
@@ -91,7 +83,7 @@ int main() {
                 for(int i=0;i<l.count;++i) {
                     const auto b=l.buttons[i];
                     const auto label=fitText(2.f*l.textScale,b.w*8/10,b.h*28/100,
-                        [&](FontSize font){return metrics(i==0?8:4,font);});
+                        [&](FontSize font){return metrics(i==0?8:i==2?6:4,font);});
                     if(b.w>=20 && b.h>=20)require(label.units>0);
                     if(label.units>0)require(label.size.w<=b.w*8/10 && label.size.h<=b.h*28/100);
                 }
