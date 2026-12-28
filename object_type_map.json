@@ -19,6 +19,7 @@
   "99": "camera_exclusion",
   "100": "diagonal_camera_exclusion",
   "1001": "pickup",
-  "1002": "goal"
+  "1002": "goal",
+  "1003": "boss_camera_override"
 }
 

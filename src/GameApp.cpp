@@ -6,6 +6,7 @@
 #include "SlimFpsCounter.h"
 #include "BossTeleport.h"
 #include "BossFightRules.h"
+#include "BossCameraOverride.h"
 #include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
@@ -3051,6 +3052,7 @@ int RunGameApp(int argc, char** argv) {
         std::vector<SDL_FPoint> platformDeltas;
         std::vector<bool> platformCarried;
         std::vector<CameraExclusion::Rect> cameraExclusions;
+        std::vector<SDL_FPoint> bossCameraCenters;
         CameraExclusion::Controller exclusionCamera;
         std::vector<ShellChraker::State> shellChrakerStates;
         std::vector<MovingPlatform::State> movingPlatformStates;
@@ -3134,10 +3136,12 @@ int RunGameApp(int argc, char** argv) {
             objectWaterStates.assign(objects.size(), WaterVisuals::InteractionState{});
             objectIds.clear();
             cameraExclusions.clear();
+            bossCameraCenters.clear();
             objectIds.reserve(objects.size());
             for (const auto& obj : objects) {
                 const int id = parseObjectId(obj.id);
                 objectIds.push_back(id);
+                if (id == ObjectIds::BossCameraOverride) bossCameraCenters.push_back({obj.x, obj.y});
                 if (id == ObjectIds::CameraExclusion || id == ObjectIds::DiagonalCameraExclusion)
                     cameraExclusions.push_back({obj.x - map.tileSize * 0.5f, obj.y - map.tileSize * 0.5f,
                         static_cast<float>(map.tileSize), static_cast<float>(map.tileSize),
@@ -3834,6 +3838,7 @@ int RunGameApp(int argc, char** argv) {
                 meta.area = std::clamp(mj.value("area", meta.area), 0, 3);
                 meta.time = std::clamp(mj.value("time", meta.time), 0, 4);
                 meta.bouncyTile12 = mj.value("bouncy_tile_12", meta.bouncyTile12);
+                meta.useInDevelopmentFeatures = mj.value("use_in_development_features", meta.useInDevelopmentFeatures);
                 map.bouncyTile12 = meta.bouncyTile12;
                 levelManager.applyLevelConfig(meta);
                 meta.entitySpawnPos = mj.value("entity_spawn_pos", meta.entitySpawnPos);
@@ -4909,7 +4914,7 @@ int RunGameApp(int argc, char** argv) {
                         {"slideDirection",player.slideDirection},{"tilePushDirection",player.tilePushDirection},{"tile12BounceActive",player.tile12BounceActive},
                         {"jumpAscent",player.jumpAscent}}},
                     {"meta", {{"world",meta.world},{"area",meta.area},{"time",meta.time},{"wrap_x",wrapTriggerXActive},{"wrap_y",wrapTriggerYActive},
-                        {"theme_override",meta.themeOverride},{"bouncy_tile_12",meta.bouncyTile12}}},
+                        {"theme_override",meta.themeOverride},{"bouncy_tile_12",meta.bouncyTile12},{"use_in_development_features",meta.useInDevelopmentFeatures}}},
                     {"checkpoint", {{"active",checkpointActive},{"level_path",checkpointLevelPath},{"tile_x",checkpointTileX},{"tile_y",checkpointTileY}}},
                     {"active_button_world_areas",levelManager.activeButtonWorldAreas()},
                     {"level_timer_seconds",levelTimerSeconds},{"lives_count",livesCount},{"score_count",scoreCount},{"coin_count",levelManager.coinCount()},
@@ -7164,6 +7169,8 @@ int RunGameApp(int argc, char** argv) {
                     }
                 }
                 const bool hasBossCameraLock =
+                    (LevelAllowsInDevelopmentFeatures(meta) && !bossCameraCenters.empty() &&
+                     (bossState.sourceWorld != 3 || bossState.phase == 3)) ||
                     isSecretBossLevel ||
                     (bossState.sourceWorld == 1 || bossState.sourceWorld == 2) ||
                     (bossState.sourceWorld == 4) ||
@@ -7192,6 +7199,9 @@ int RunGameApp(int argc, char** argv) {
                         lockCx = 2528.0f + kGameplayViewW * 0.5f;
                         lockCy = 976.0f + kGameplayViewH * 0.5f;
                     }
+                    const auto overrideCenter = BossCameraOverride::resolve({lockCx, lockCy}, bossCameraCenters, LevelAllowsInDevelopmentFeatures(meta));
+                    lockCx = overrideCenter.x;
+                    lockCy = overrideCenter.y;
                     const float bossMinCamX = (minCamXOverride >= 0.0f)
                         ? std::max((float)map.tileSize, minCamXOverride)
                         : (float)map.tileSize;
@@ -7883,7 +7893,9 @@ int RunGameApp(int argc, char** argv) {
             endSignState.phase != EndSignPhase::Done;
         const bool forceBossCamera =
             bossState.active &&
-            (renderSecretBossLevel ||
+            ((LevelAllowsInDevelopmentFeatures(meta) && !bossCameraCenters.empty() &&
+                     (bossState.sourceWorld != 3 || bossState.phase == 3)) ||
+             renderSecretBossLevel ||
              bossState.sourceWorld == 1 ||
              bossState.sourceWorld == 2 ||
              bossState.sourceWorld == 4 ||
@@ -7912,6 +7924,9 @@ int RunGameApp(int argc, char** argv) {
             forcedBossCameraY = 976.0f + kGameplayViewH * 0.5f;
         }
         if (forceBossCamera) {
+            const auto overrideCenter = BossCameraOverride::resolve({forcedBossCameraX, forcedBossCameraY}, bossCameraCenters, LevelAllowsInDevelopmentFeatures(meta));
+            forcedBossCameraX = overrideCenter.x;
+            forcedBossCameraY = overrideCenter.y;
             const float bossMinCamX = (minCamXOverride >= 0.0f)
                 ? std::max((float)map.tileSize, minCamXOverride)
                 : (float)map.tileSize;
@@ -8282,7 +8297,7 @@ int RunGameApp(int argc, char** argv) {
             // Wrap controls affect wrap state through levelWrap*Enabled(). They
             // are editor-only triggers and must not borrow an entity frame (or
             // the fallback frame) during gameplay.
-            if (isWrapControl || objId == ObjectIds::CameraExclusion || objId == ObjectIds::DiagonalCameraExclusion || LevelParameters::definition(objId)) continue;
+            if (isWrapControl || objId == ObjectIds::CameraExclusion || objId == ObjectIds::DiagonalCameraExclusion || objId == ObjectIds::BossCameraOverride || LevelParameters::definition(objId)) continue;
             const auto objectCopies = [&](float width, float height) {
                 return ObjectWrapping::copies(obj.x,obj.y,width,height,camX,camY,worldViewW,worldViewH,
                     renderWrapX ? static_cast<float>(map.w*map.tileSize) : 0.0f,

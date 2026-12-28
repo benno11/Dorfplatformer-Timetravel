@@ -32,6 +32,7 @@ struct GameplayObjectIndex {
             if (id == 70) wrapYOff.push_back(index);
             if (id >= 0 && !(id >= 57 && id <= 63) && id != 69 && id != 70 &&
                 id != ObjectIds::CameraExclusion && id != ObjectIds::DiagonalCameraExclusion &&
+                id != ObjectIds::BossCameraOverride &&
                 !LevelParameters::definition(id)) water.push_back(index);
         }
         EditorObjects::renderOrder(objects, renderOrder);
