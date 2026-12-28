@@ -62,7 +62,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SELECTION_MODE: ${{ inputs.selection_mode || 'updater' }}
-        run: python3 comp/publish-sidestore.py --output public --selection-mode "$SELECTION_MODE"
+        # The platform pins are published before the API Pages deployment.
+        # Retry only their temporary disagreement; preserve the existing feed
+        # on any unrelated verification failure.
+        run: |
+          set -o pipefail
+          for attempt in $(seq 1 36); do
+            if python3 comp/publish-sidestore.py --output public --selection-mode "$SELECTION_MODE" 2>&1 | tee "$RUNNER_TEMP/sidestore-publish.log"; then
+              exit 0
+            fi
+            if ! grep -qF 'Stable API and iOS platform manifest disagree; retry after promotion' "$RUNNER_TEMP/sidestore-publish.log"; then
+              exit 1
+            fi
+            if [ "$attempt" -lt 36 ]; then sleep 15; fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: sidestore-source

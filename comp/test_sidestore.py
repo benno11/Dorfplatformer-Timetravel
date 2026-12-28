@@ -158,6 +158,62 @@ class UpdaterSelection(unittest.TestCase):
         self.assertEqual(publisher.updater_package(self.manifest('build-505-1-ios-arm64-full', 505))[0],
                          'build-505-1-ios-arm64-full')
 
+    def test_stable_release_branch_uses_verified_version_and_exact_build(self):
+        import hashlib
+        from unittest.mock import patch
+        tag = 'draft-release-stable-3.0.3-632'
+        build = 1798501200
+        manifest = {**self.manifest(tag, build), 'channel': 'stable',
+                    'source_release': tag, 'version': '3.0.3'}
+        self.assertEqual(publisher.updater_package(manifest)[0], tag)
+        stable = dict(channel='stable', version='3.0.3', version_id=build, installer_urls=manifest['installer_urls'])
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=None), \
+                patch.object(publisher, 'read_stable_manifest', return_value=stable), \
+                patch.object(publisher, 'read_platform_manifest', return_value=manifest):
+            self.assertEqual(publisher.read_updater_manifest('stable'), manifest)
+        with patch.object(publisher, 'read_stable_rollout_plan', return_value=None), \
+                patch.object(publisher, 'read_stable_manifest', return_value={**stable, 'version_id':build-1}), \
+                patch.object(publisher, 'read_platform_manifest', return_value=manifest):
+            with self.assertRaisesRegex(ValueError, 'Stable API and iOS platform manifest disagree'):
+                publisher.read_updater_manifest('stable')
+        for bad in ({**manifest, 'channel': 'nightly'}, {**manifest, 'version': '3.1.0'},
+                    {**manifest, 'source_release': 'draft-release-stable-3.0.3-633'}):
+            with self.assertRaises(ValueError):
+                publisher.updater_package(bad)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / 'fixture.ipa'
+            with zipfile.ZipFile(fixture, 'w') as archive:
+                archive.writestr('Payload/game.app/Info.plist', plistlib.dumps(dict(
+                    CFBundleIdentifier='com.benno111.dorfplatformertimetravel',
+                    CFBundleVersion=str(build), CFBundleShortVersionString='3.0.3',
+                    MinimumOSVersion='15.0')))
+            data = fixture.read_bytes()
+            url = manifest['installer_urls']['ios']['arm64']
+            asset = dict(name='platformer-ios-device.ipa', size=len(data),
+                         digest='sha256:' + hashlib.sha256(data).hexdigest(),
+                         browser_download_url=url)
+            release = dict(draft=False, prerelease=False, published_at='2026-12-28T15:00:00Z',
+                           assets=[asset])
+            def download(*args):
+                (Path(args[args.index('--dir')+1]) / asset['name']).write_bytes(data)
+            with patch.object(publisher, 'read_updater_manifest', return_value=manifest), \
+                    patch.object(publisher, 'api', side_effect=[release, dict(sha=manifest['commit'])]), \
+                    patch.object(publisher, 'gh', side_effect=download):
+                publisher.publish_updater(source, root/'feed', 'stable')
+            version = json.loads((root/'feed/source.json').read_text())['apps'][0]['versions'][0]
+            self.assertEqual(version['downloadURL'], url)
+            self.assertEqual(version['version'], '3.0.3')
+            self.assertEqual(version['buildVersion'], str(build))
+            ipa = root / asset['name']
+            ipa.write_bytes(data)
+            for bad_release in ({**release, 'draft':True}, {**release, 'prerelease':True},
+                                {**release, 'published_at':None}):
+                with self.assertRaises(ValueError):
+                    publisher.verify_updater_asset(ipa, bad_release, manifest, manifest['commit'])
+            with self.assertRaises(ValueError):
+                publisher.check_updater_build(manifest, tag, '632', 'stable')
+
     def test_rejects_mutable_channel_alias_and_non_device_assets(self):
         for tag in ('nightly-ios-arm64-full', 'prerelease-ios-arm64-full', '../evil'):
             with self.subTest(tag=tag), self.assertRaises(ValueError):

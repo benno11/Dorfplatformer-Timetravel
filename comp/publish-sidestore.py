@@ -155,18 +155,24 @@ def updater_package(manifest):
     except (KeyError, TypeError) as error:
         raise ValueError('Updater manifest has no iOS device package') from error
     pattern = (r'https://github\.com/' + re.escape(REPO)
-               + r'/releases/download/(draft-main-\d+|build-\d+-\d+-ios-arm64-full)/platformer-ios-device\.ipa')
+               + r'/releases/download/(draft-main-\d+|draft-release-stable-\d+\.\d+\.\d+-\d+|build-\d+-\d+-ios-arm64-full)/platformer-ios-device\.ipa')
     match = re.fullmatch(pattern, url, re.IGNORECASE) if isinstance(url, str) else None
     if not match:
         raise ValueError('Updater package must be a build-specific public device IPA')
-    return match[1], url
+    tag = match[1]
+    stable_branch = re.fullmatch(r'draft-release-stable-(\d+\.\d+\.\d+)-\d+', tag, re.IGNORECASE)
+    if stable_branch and (manifest.get('channel') != 'stable' or
+                          manifest.get('version') != stable_branch[1] or
+                          manifest.get('source_release') != tag):
+        raise ValueError('Stable release branch metadata does not match the selected IPA')
+    return tag, url
 
 
 def verify_updater_asset(ipa, release, manifest, commit):
-    _, url = updater_package(manifest)
+    tag, url = updater_package(manifest)
     if release.get('draft') or commit != manifest.get('commit'):
         raise ValueError('Updater package release is private or points to a different commit')
-    if manifest.get('require_stable_release') and (
+    if (manifest.get('require_stable_release') or tag.lower().startswith('draft-release-stable-')) and (
             release.get('draft') is not False or release.get('prerelease') is not False
             or not release.get('published_at')):
         raise ValueError('Selected stable release is not publicly published as stable')
@@ -323,7 +329,7 @@ def publish_updater(module, output, channel):
         # under a build number that could have been reused by another run.
         source = module.generate(ipa, url, manifest['built_at'], output, channel)
         version = source['apps'][0]['versions'][0]
-        if manifest.get('require_stable_release') and version['version'] != manifest['version']:
+        if (manifest.get('require_stable_release') or source_tag.lower().startswith('draft-release-stable-')) and version['version'] != manifest['version']:
             raise ValueError('Selected stable IPA contains a different app version')
         if check_updater_build(manifest, source_tag, version['buildVersion'], channel):
             print(f"::warning::{channel} updater reports release/workflow number {manifest['version_id']}; "
