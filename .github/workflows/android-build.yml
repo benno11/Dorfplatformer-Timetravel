@@ -2,7 +2,7 @@ name: Build Game
 
 on:
   push:
-    branches: [main, develop, nightly, prerelease, "agent/**"]
+    branches: [main, develop, nightly, prerelease, "agent/**", "release/stable-3.0.3"]
     tags:
       - "v*"
   pull_request:
@@ -167,6 +167,9 @@ jobs:
           if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
             release_enabled=true
             release_tag="${GITHUB_REF#refs/tags/}"
+          elif [[ "$GITHUB_REF" == "refs/heads/release/stable-3.0.3" ]]; then
+            release_enabled=true
+            release_tag="draft-release-stable-3.0.3-${GITHUB_RUN_NUMBER}"
           elif [[ -n "${{ inputs.release_tag }}" ]]; then
             release_enabled=true
             release_tag="${{ inputs.release_tag }}"
@@ -1178,3 +1181,31 @@ jobs:
           python3 comp/update-channels.py publish --target ios-arm64 --package release/platformer-ios-device.ipa
 
 
+
+  publish_stable_303:
+    name: Verify and publish stable 3.0.3
+    if: github.repository == 'benno11/Dorfplatformer-Timetravel' && github.ref == 'refs/heads/release/stable-3.0.3' && needs.prepare_release.outputs.release_name == '3.0.3'
+    needs: [prepare_release, desktop, android, ios, launcher_panel, linux_launcher]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: manual-stable
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RELEASE: ${{ needs.prepare_release.outputs.release_tag }}
+      EXPECTED_BUILD_ID: ${{ needs.prepare_release.outputs.build_timestamp }}
+      EXPECTED_SOURCE_COMMIT: ${{ github.sha }}
+      UPDATE_CHANNEL: stable
+      STABLE_ROLLOUT_PERCENT: '100'
+      DEFER_STABLE_API: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify complete matching release and publish
+        run: python3 comp/verify-stable-3.0.3.py
+      - name: Pin and verify all stable platform manifests
+        run: python3 comp/pin-prerelease.py
+      - name: Report API handoff
+        run: echo "All nine stable platform/edition manifests point to $SOURCE_RELEASE; API synchronization verifies and publishes the global manifest." >> "$GITHUB_STEP_SUMMARY"
