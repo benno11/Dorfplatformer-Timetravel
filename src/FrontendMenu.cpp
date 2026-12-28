@@ -1108,12 +1108,14 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Texture* popupWindowTex = nullptr;
                 const Frame* popupWindow = getMenuFrame("window", popupWindowTex);
                 if (!popupWindow) popupWindow = getMenuFrame("window.png", popupWindowTex);
-                if (!UnifiedMenu::enabled() && popupWindow && popupWindowTex) {
+                if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::window(ctx.ren,modal);
+                } else if (popupWindow && popupWindowTex) {
                     SDL_SetTextureBlendMode(popupWindowTex, SDL_BLENDMODE_BLEND);
                     SDL_SetTextureAlphaMod(popupWindowTex, kQuitWindowAlpha);
                     renderFrame(ctx.ren, popupWindowTex, *popupWindow, modal);
                     SDL_SetTextureAlphaMod(popupWindowTex, 255);
-                } else if (!UnifiedMenu::enabled()) {
+                } else {
                     SDL_SetRenderDrawColor(ctx.ren, 26, 32, 42, kQuitWindowAlpha);
                     SDL_RenderFillRect(ctx.ren, &modal);
                     SDL_SetRenderDrawColor(ctx.ren, 170, 190, 220, 255);

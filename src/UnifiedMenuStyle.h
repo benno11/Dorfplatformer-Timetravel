@@ -16,7 +16,8 @@ inline bool activeSession=false;
 inline void setEnabled(bool value) { activeSession=value; }
 inline bool enabled() { return activeSession; }
 
-// Flat frosted glass controls; containers have no surface of their own.
+// Flat frosted glass controls and bounded windows. HUD and full-screen overlays
+// keep their transparent backgrounds; real windows retain a visible frame.
 inline constexpr SDL_Color borderColor{174,180,185,225};
 inline constexpr SDL_Color accent{211,226,240,240};
 inline constexpr SDL_Color textColor{248,248,248,255};
@@ -89,6 +90,55 @@ inline void button(SDL_Renderer* ren,SDL_FRect r,bool focused=false,bool destruc
 inline void button(SDL_Renderer* ren,const SDL_Rect& r,bool focused=false,bool destructive=false,Uint8 alpha=255,
                    bool disabled=false) {
     button(ren,rect(r),focused,destructive,alpha,disabled);
+}
+// A window is not a full-screen overlay or a large button. Its border and
+// subtle tint stay visible without introducing a solid background. Dimming
+// and blur are confined to its rounded bounds and use the existing scene cache.
+struct WindowMaterial {
+    SDL_Color fill, outerEdge, innerEdge;
+};
+inline constexpr WindowMaterial windowMaterial(bool blurred) {
+    return {{24,32,43,static_cast<Uint8>(blurred ? 96 : 128)},
+            {10,15,23,215},{211,225,239,210}};
+}
+inline constexpr Uint8 windowBlurOpacity=190;
+inline float windowRadius(SDL_FRect bounds) {
+    return std::clamp(std::min(bounds.w,bounds.h)*.065f,0.f,18.f);
+}
+inline void window(SDL_Renderer* ren,SDL_FRect bounds,Uint8 alpha=255) {
+    if(!ren || !alpha || bounds.w<=0.f || bounds.h<=0.f) return;
+    PaintState paint(ren);
+    // Keep both outlines inside the supplied clip (right/bottom are exclusive).
+    const auto frame=inset(bounds,std::min(1.f,std::min(bounds.w,bounds.h)*.15f));
+    const auto radius=windowRadius(frame);
+    auto shape=GlassButton::mesh(frame,radius);
+    bool blurred=false;
+    if(skinState.renderer==ren && skinState.backdrop) {
+        auto sampled=shape.vertices;
+        blurred=skinState.backdrop->drawMaskedGeometry(ren,sampled.data(),int(sampled.size()),
+            GlassButton::indices.data(),int(GlassButton::indices.size()),Uint8(unsigned(windowBlurOpacity)*alpha/255));
+    }
+    const auto face=windowMaterial(blurred);
+    for(auto& vertex:shape.vertices)vertex.color=GlassButton::tint(face.fill,alpha);
+    const auto fill=faded(face.fill,alpha);
+    if(!SDL_RenderGeometry(ren,nullptr,shape.vertices.data(),int(shape.vertices.size()),
+            GlassButton::indices.data(),int(GlassButton::indices.size()))) {
+        // A renderer without masked geometry must still show a usable window.
+        SDL_SetRenderDrawColor(ren,fill.r,fill.g,fill.b,fill.a);
+        SDL_RenderFillRect(ren,&frame);
+    }
+    auto outline=[&](SDL_FRect r,const auto& points,SDL_Color ink) {
+        ink=faded(ink,alpha);
+        SDL_SetRenderDrawColor(ren,ink.r,ink.g,ink.b,ink.a);
+        if(!SDL_RenderLines(ren,points.data(),int(points.size()))) SDL_RenderRect(ren,&r);
+    };
+    outline(frame,shape.outline,face.outerEdge);
+    const auto inner=inset(frame,std::min(1.f,std::min(frame.w,frame.h)*.15f));
+    const auto innerShape=GlassButton::mesh(inner,std::max(0.f,radius-1.f));
+    outline(inner,innerShape.outline,face.innerEdge);
+}
+inline void window(SDL_Renderer* ren,const SDL_Rect& bounds,Uint8 alpha=255) {
+    window(ren,rect(bounds),alpha);
 }
 enum class Icon { Play, Settings, Edit, Back, Forward, Close, Check, ToggleOn, ToggleOff,
     Refresh, Search, Save, Folder, Globe, User, Trophy, Speaker, Music, Display, Controller,

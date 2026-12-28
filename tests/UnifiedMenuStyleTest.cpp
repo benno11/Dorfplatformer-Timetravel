@@ -51,6 +51,27 @@ int main() {
     assert(forAction("decrease")==Icon::Minus);
     assert(forAction("unknown")==Icon::Forward);
     assert(destructive(Icon::Trash)&&destructive(Icon::Close)&&!destructive(Icon::Back));
+    // Real windows must remain visible even without a cached blur. Their
+    // fill is translucent and their high-contrast frame is never disabled.
+    const auto windowGlass = windowMaterial(true);
+    const auto windowFallback = windowMaterial(false);
+    assert(windowGlass.fill.a > 0 && windowGlass.fill.a < 128);
+    assert(windowFallback.fill.a >= windowGlass.fill.a && windowFallback.fill.a < 255);
+    assert(windowGlass.outerEdge.a > 180 && windowGlass.innerEdge.a > 180);
+    assert(windowFallback.outerEdge.a == windowGlass.outerEdge.a);
+    assert(windowBlurOpacity > 0 && windowBlurOpacity < 255);
+    assert(faded(windowGlass.innerEdge,0).a == 0);
+    for(float width:{1.f,24.f,72.f,300.f}) for(float height:{1.f,20.f,60.f,300.f}) {
+        const SDL_FRect bounds{13,27,width,height};
+        const auto frame=inset(bounds,std::min(1.f,std::min(width,height)*.15f));
+        const auto radius=windowRadius(frame);
+        assert(radius>=0 && radius<=std::min(frame.w,frame.h)*.5f);
+        const auto shape=GlassButton::mesh(frame,radius);
+        for(const auto& v:shape.vertices) {
+            assert(v.position.x>bounds.x && v.position.y>bounds.y);
+            assert(v.position.x<bounds.x+width && v.position.y<bounds.y+height);
+        }
+    }
     const auto normal=GlassButton::material(false,false,false,true);
     const auto focus=GlassButton::material(true,false,false,true);
     const auto disabled=GlassButton::material(true,false,true,true);

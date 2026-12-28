@@ -1917,7 +1917,7 @@ bool drawMenuSprite(const SlimRuntime& runtime, SDL_Renderer* ren, const char* n
 // Preserve the existing window art but let the blurred originating scene show
 // through the whole panel, while keeping the menu art readable.
 void drawTranslucentMenuPanel(const SlimRuntime& runtime, SDL_Renderer* ren, const SDL_Rect& panel) {
-    if(UnifiedMenu::enabled())return;
+    if(UnifiedMenu::enabled()) { UnifiedMenu::window(ren,panel); return; }
     constexpr Uint8 panelOpacity = 224; // About 88% opaque; keep the frosted scene subtle.
     bool textured = false;
     if (runtime.menuTexture) {

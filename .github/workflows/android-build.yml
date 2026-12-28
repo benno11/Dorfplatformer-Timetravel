@@ -455,6 +455,17 @@ jobs:
           python3 comp/check-native-nx.py @images
           if ($LASTEXITCODE -ne 0) { throw "Windows NX binary audit failed" }
 
+      - name: Verify unified menu window rendering
+        if: runner.os == 'Windows' && matrix.platform == 'windows-x64' && matrix.edition == 'full'
+        shell: pwsh
+        run: |
+          cmake --build build-ci --target glass_button_render_test
+          if ($LASTEXITCODE -ne 0) { throw "Unified window regression test compilation failed" }
+          $dependencyBin = Join-Path $env:GITHUB_WORKSPACE ".ci/vcpkg/installed/${{ matrix.triplet }}/bin"
+          $env:PATH = "$dependencyBin;$env:PATH"
+          & "./build-ci/glass_button_render_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Unified window rendering regression" }
+
       - name: Verify Linux runtime compatibility
         if: runner.os == 'Linux'
         shell: bash

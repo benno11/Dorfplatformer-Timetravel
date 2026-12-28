@@ -46,7 +46,11 @@ inline void DrawSilentLoadingScreen(SDL_Renderer* renderer, const std::string& l
         const auto content=UnifiedMenu::rect(fixed.content);
         const float w=content.w;
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        if(!UnifiedMenu::enabled()) {
+        if(UnifiedMenu::enabled()) {
+            // Startup/loading may not have a captured scene; the fallback tint is visible too.
+            UnifiedMenu::ScopedSkin loadingSkin(renderer);
+            UnifiedMenu::window(renderer,panel);
+        } else {
         SDL_SetRenderDrawColor(renderer, 8, 12, 19, 110);
         SDL_FRect shadow{panel.x+3*unit,panel.y+4*unit,panel.w,panel.h};
         SDL_RenderFillRect(renderer,&shadow);

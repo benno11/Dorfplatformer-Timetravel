@@ -9133,6 +9133,7 @@ int RunGameApp(int argc, char** argv) {
                 auto fixedPanel=UiScale::fixedWindow(screenW,screenH,panelWidth,panelHeight,pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
                 fixedPanel.y+=pauseSlideY;
                 if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::window(ren,fixedPanel,pausePanelAlpha);
                     DrawTextColored(ren,screenW/2-MeasureTextWidth(3,pauseMenuScript.title)/2,
                         panelDst.y+std::max(1,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
                         UnifiedMenu::faded(UnifiedMenu::textColor,pausePanelAlpha));
@@ -9190,7 +9191,8 @@ int RunGameApp(int argc, char** argv) {
                 panel.y += pauseSlideY;
                 auto outerPause=UiScale::fixedWindow(screenW,screenH,int(pauseMenuScript.number("fallback_width")),int(pauseMenuScript.number("fallback_height")),pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
                 outerPause.y+=pauseSlideY;
-                if (!UnifiedMenu::enabled()) {
+                if (UnifiedMenu::enabled()) UnifiedMenu::window(ren,outerPause,pausePanelAlpha);
+                else {
                 SDL_SetRenderDrawColor(ren, 30, 30, 38, (Uint8)std::clamp((int)std::lround(230.0f * pauseEase), 0, 230));
                 SDL_RenderFillRect(ren, &outerPause);
                 SDL_SetRenderDrawColor(ren, 80, 90, 110, pausePanelAlpha);

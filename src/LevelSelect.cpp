@@ -561,7 +561,8 @@ NewLevelPromptResult RunNewLevelPrompt(SDL_Window* win, SDL_Renderer* ren) {
         if(UnifiedMenu::enabled())promptBlur.drawOriginal(ren);
         UnifiedMenu::ScopedSkin promptSkin(ren,&promptBlur);
         const auto outer=fixed.frame;
-        if (!UnifiedMenu::enabled()) {
+        if (UnifiedMenu::enabled()) UnifiedMenu::window(ren,outer);
+        else {
         SDL_SetRenderDrawColor(ren, 30, 34, 44, 255);
         SDL_RenderFillRect(ren, &outer);
         SDL_SetRenderDrawColor(ren, 200, 210, 230, 255);
@@ -644,7 +645,8 @@ public:
     ~EditorSkin() { if (texture) SDL_DestroyTexture(texture); }
     void draw(SDL_Renderer* ren, const SDL_Rect& rect, bool active = false, bool panel = false) {
         if (UnifiedMenu::enabled()) {
-            if (!panel) UnifiedMenu::button(ren,rect,active,false,255,false);
+            if (panel) UnifiedMenu::window(ren,rect);
+            else UnifiedMenu::button(ren,rect,active,false,255,false);
             return;
         }
         auto frame = frames.find(panel ? "window" : "button_genreaic");
