@@ -37,6 +37,10 @@ struct SlimMenuContext {
     // Exactly one origin: the title's parallax scene, or the pre-pause gameplay blur.
     std::function<void()> renderTitleBackground;
     ModalBackdrop* pausedGameplayBackdrop = nullptr;
+    // Named, preloaded render-only menus. Providers paint into the currently
+    // selected target at unit scale; they must never poll or dispatch input,
+    // start a menu loop, present, or queue native-window text.
+    std::unordered_map<std::string,std::function<void(SDL_Texture*)>> backgroundMenus;
     // Optional assets borrowed from the frontend for this menu session.
     SDL_Texture* menuTexture = nullptr;
     const std::unordered_map<std::string, Frame>* menuFrames = nullptr;

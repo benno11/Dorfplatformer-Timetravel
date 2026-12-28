@@ -17,4 +17,17 @@ Each ordinary gameplay frame starts with a cleared world target and a work deadl
 
 This is a cooperative CPU submission budget, not a way to interrupt GPU work already submitted to SDL. A long indivisible draw/upload, GPU/compositor stall or VSync can still delay presentation. Missing objects or HUD details and visual flicker are expected when time runs out. Disable the experiment for the normal complete-frame path.
 
+## Slim menu background layers
+
+A Slim menu script can declare `background_menu <provider>` to display a prepared
+render-only menu from its frontend context. Quick Launch declares `background_menu title`;
+the full title screen is drawn underneath its slide-up sheet, using the same assets,
+layout and live parallax as the interactive title. The background layer updates at
+10 Hz and never receives input, focus, hover/press sounds or its own event loop.
+The title stays prepared in memory and becomes visible again when returning to
+Quick Launch or closing the sheet. Navigating into any other menu drops the title
+controls immediately and restores the normal title scenery; only a menu that
+explicitly selects a registered provider can display that layer. Background labels
+are composited into the canvas rather than drawn over the foreground at native resolution.
+
 Stable 3.0.3 update manifests remain unchanged.

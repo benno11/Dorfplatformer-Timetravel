@@ -1,4 +1,5 @@
 #include "QuickLaunch.h"
+#include "SlimMenuBackground.h"
 #include "MenuScriptTemplate.h"
 #include "AndroidRetirement.h"
 #include "EditionPolicy.h"
@@ -54,6 +55,23 @@ int main(){
         {"quick_levels",{{{"label","Example level"},{"index","0"}}}}
     };
     auto lines=MenuScript::parse(script);
+    // The title provider is ready even before the first interactive title frame.
+    // The selection belongs to a foreground script, not to the entire visit.
+    auto requestedBackground=[](const std::vector<MenuScript::Line>& rows) {
+        for(const auto& row:rows)
+            if(row.parts.size()>=2 && row.parts[0]=="background_menu")return row.parts[1];
+        return std::string{};
+    };
+    SlimMenuBackground::Selection background;
+    require(requestedBackground(lines)=="title","Quick Launch declares its prepared title provider");
+    require(background.select(requestedBackground(lines),true)&&background.visible()&&background.name=="title",
+        "Opening Quick Launch selects its passive title");
+    require(!background.select("title",true),"Recommendation refresh keeps the prepared layer");
+    require(background.select("",false)&&!background.visible(),"Any navigation without a provider discards the layer");
+    require(!background.select("",false),"Submenus cannot inherit the Quick Launch title");
+    require(background.select("title",true)&&background.visible(),"Back to Quick Launch reselects the title");
+    require(background.select("another_menu",true)&&background.name=="another_menu","Layer can select another registered menu");
+    require(background.select("unknown",false)&&!background.visible(),"Unregistered layer falls back to default scenery");
     auto countCommand=[](const std::vector<MenuScript::Line>& rows,const std::string& command){
         return std::count_if(rows.begin(),rows.end(),[&](const auto& line){return line.parts.size()>=3 && line.parts[0]=="button" && line.parts[2]==command;});
     };
@@ -92,6 +110,12 @@ int main(){
         return result;
     };
     const auto sidebar=loadMenu("settingssidebar");
+    for(const auto* name:{"mainplay","onlinelevels","savedlevels","leveldetail"}) {
+        const auto next=requestedBackground(loadMenu(name));
+        require(next.empty(),"Quick Launch destinations must not declare the title backdrop");
+        require(background.select("title",true)&&background.select(next,false)&&!background.visible(),
+            "Opening a destination clears the Quick Launch layer");
+    }
     for(bool ios:{false,true})for(bool lite:{false,true}) {
         const auto condition=[&](const std::string& key){return (ios&&key=="platform_ios")||(lite&&key=="lite_edition");};
         require(targets(MenuScript::expand(sidebar,{},condition))==std::vector<std::string>({

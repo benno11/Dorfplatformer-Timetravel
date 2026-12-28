@@ -1,5 +1,6 @@
 # Title-screen bottom sheet. All actions use established save and level detail paths.
 sheet 88
+background_menu title
 title "Quick Launch"
 center
 when quick_two_columns

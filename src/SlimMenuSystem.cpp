@@ -2,6 +2,7 @@
 #include "LevelListPagination.h"
 #include "LevelCatalogIndex.h"
 #include "QuickLaunch.h"
+#include "SlimMenuBackground.h"
 #include "SliderTexture.h"
 #include "Platform.h"
 #include "AndroidRetirement.h"
@@ -108,6 +109,7 @@ struct MenuItem {
 struct SlimMenu {
     std::string name;
     std::string title;
+    std::string backgroundMenu;
     std::vector<MenuItem> items;
     int cutTop = 0, cutBottom = 0;
     int dialogWidth = 0, dialogHeight = 0;
@@ -184,6 +186,7 @@ struct SlimRuntime {
     bool audioQualityMenuOpen = false;
     std::string audioQualityStatus;
     ModalBackdrop titleBackdrop, dialogBackdrop, difficultyBackdrop, buttonBackdrop;
+    SlimMenuBackground::Selection backgroundLayer;
     Uint64 lastTitleBackdropTicks = 0, lastButtonBackdropTicks = 0;
     Uint64 fpsSampleTicks = 0;
     int fpsSampleFrames = 0;
@@ -631,6 +634,9 @@ SlimMenu loadMenu(const std::string& name, SlimRuntime& runtime, const SlimMenuC
         const std::string& op = parts[0];
         if (op == "title" && parts.size() >= 2) {
             menu.title = expandVars(parts[1], runtime, ctx);
+            ++i;
+        } else if(op=="background_menu" && parts.size()>=2) {
+            menu.backgroundMenu=parts[1];
             ++i;
         } else if(op=="sheet" && parts.size()>=2) {
             menu.sheetPercent=std::clamp(std::atoi(parts[1].c_str()),50,95);
@@ -2107,7 +2113,7 @@ std::string fitSheetLabel(std::string text,int width) {
 }
 
 void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContext& ctx, int selected,
-                const SlimMenuLayout::Layout& layout) {
+                const SlimMenuLayout::Layout& layout, const SDL_Rect& nativeTextDst) {
     SDL_SetRenderTarget(ctx.ren, ctx.gameTarget);
     SDL_SetRenderViewport(ctx.ren, nullptr);
     SDL_SetRenderClipRect(ctx.ren, nullptr);
@@ -2117,21 +2123,32 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     const bool parentDialog = menu.dialogWidth > 0 && runtime.dialogCaptured;
     if (parentDialog) {
         backgroundDrawn = transparent ? runtime.dialogBackdrop.drawOriginal(ctx.ren) : runtime.dialogBackdrop.draw(ctx.ren);
-    } else if (ctx.renderTitleBackground) {
+    } else if (runtime.backgroundLayer.visible() || ctx.renderTitleBackground) {
+        const auto provider=ctx.backgroundMenus.find(runtime.backgroundLayer.name);
+        const bool layered=runtime.backgroundLayer.visible() && provider!=ctx.backgroundMenus.end();
+        const auto paintOrigin=[&]() {
+            if (layered) provider->second(ctx.gameTarget);
+            else if (ctx.renderTitleBackground) ctx.renderTitleBackground();
+            SDL_SetRenderScale(ctx.ren,1,1);
+            SDL_SetRenderViewport(ctx.ren,nullptr);
+            SDL_SetRenderClipRect(ctx.ren,nullptr);
+        };
         const Uint64 now = SDL_GetTicks();
-        // Keep the parallax moving at 10 Hz under the menu, rather than doing
-        // a full modal blur on every UI frame. Never sample the menu itself.
+        // Repaint the prepared passive menu (or plain scenery) at 10 Hz.
+        // Never sample the foreground menu or retain a previous menu's layer.
         if (!runtime.titleBackdropAttempted || now - runtime.lastTitleBackdropTicks >= 100) {
             runtime.titleBackdropAttempted = true;
             runtime.lastTitleBackdropTicks = now;
-            ctx.renderTitleBackground();
-            runtime.titleBackdrop.capture(ctx.ren,ctx.gameTarget,transparent?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,transparent);
+            paintOrigin();
+            runtime.titleBackdrop.capture(ctx.ren,ctx.gameTarget,
+                transparent?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,transparent||layered);
             backgroundDrawn = true;
         }
-        if (transparent) {
+        // Keep the passive title legible even with the legacy Slim skin.
+        if (layered || transparent) {
             if (!backgroundDrawn) backgroundDrawn=runtime.titleBackdrop.drawOriginal(ctx.ren);
         } else if (runtime.titleBackdrop.texture()) backgroundDrawn=runtime.titleBackdrop.draw(ctx.ren);
-        if (!backgroundDrawn) { ctx.renderTitleBackground(); backgroundDrawn=true; }
+        if (!backgroundDrawn) { paintOrigin(); backgroundDrawn=true; }
     } else if (ctx.pausedGameplayBackdrop) {
         // The pause renderer captured this before drawing its own panel.
         backgroundDrawn = transparent ? ctx.pausedGameplayBackdrop->drawOriginal(ctx.ren) : ctx.pausedGameplayBackdrop->draw(ctx.ren);
@@ -2147,10 +2164,14 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
         SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
     }
 
+    // Background text was drawn directly into the canvas so foreground
+    // windows cover it. Only foreground text may be queued at native resolution.
+    if (!runtime.difficultyPopupOpen)
+        BeginNativeTextOverlay(ctx.ren,ctx.baseScreenW,ctx.baseScreenH,nativeTextDst);
     runtime.scrollY = SlimMenuLayout::clamped(layout,runtime.scrollY);
     const SDL_Rect panel=layout.panel;
     const ModalBackdrop* origin=parentDialog?&runtime.dialogBackdrop:
-        ctx.renderTitleBackground?&runtime.titleBackdrop:ctx.pausedGameplayBackdrop;
+        (runtime.backgroundLayer.visible()||ctx.renderTitleBackground)?&runtime.titleBackdrop:ctx.pausedGameplayBackdrop;
     UnifiedMenu::ScopedSkin menuSkin(ctx.ren,origin);
     // Draw the window at scale 1, then scale only the controls and text.
     SDL_SetRenderClipRect(ctx.ren,&layout.window);
@@ -2161,7 +2182,7 @@ void renderMenu(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenuContex
     // lightweight cache serves every scrolling/animated button at 10 Hz.
     const Uint64 now = SDL_GetTicks();
     const bool sheetMoving=menu.sheetPercent&&(runtime.sheetClosingAt || (runtime.sheetOpenedAt && now-runtime.sheetOpenedAt<QuickLaunch::slideMilliseconds));
-    if (!transparent && !sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && ctx.renderTitleBackground && now - runtime.lastButtonBackdropTicks >= 100) ||
+    if (!transparent && !sheetMoving && (!runtime.buttonBackdropAttempted || (!parentDialog && (runtime.backgroundLayer.visible()||ctx.renderTitleBackground) && now - runtime.lastButtonBackdropTicks >= 100) ||
         !SDL_RectsEqual(&runtime.buttonBackdropPanel, &panel) || runtime.buttonBackdropScale != layout.scale)) {
         runtime.buttonBackdropAttempted = true;
         runtime.lastButtonBackdropTicks = now;
@@ -2431,9 +2452,9 @@ void presentMenuFrame(const SlimMenu& menu, SlimRuntime& runtime, const SlimMenu
     int outputW = 0, outputH = 0;
     SDL_GetRenderOutputSize(ctx.ren, &outputW, &outputH);
     const SDL_Rect dst = computePresentRect(outputW, outputH, ctx.baseScreenW, ctx.baseScreenH);
-    if (runtime.difficultyPopupOpen) CancelNativeTextOverlay(ctx.ren);
-    else BeginNativeTextOverlay(ctx.ren, ctx.baseScreenW, ctx.baseScreenH, dst);
-    renderMenu(menu, runtime, ctx, UiHoverInput::allowsKeyboardSelection()?selected:-1, prepared ? *prepared : computed);
+    CancelNativeTextOverlay(ctx.ren);
+    renderMenu(menu, runtime, ctx, UiHoverInput::allowsKeyboardSelection()?selected:-1,
+        prepared ? *prepared : computed,dst);
     runtime.hasRenderedMenu = true;
     // Scripted menus have only a render rate. Sample actual presented frames,
     // not the simulation cap or the animation update rate.
@@ -3494,6 +3515,14 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
         }
         runtime.audioQualityMenuOpen = qualityMenu;
         SlimMenu menu = loadMenu(currentMenu, runtime, ctx);
+        const bool backgroundChanged=runtime.backgroundLayer.select(menu.backgroundMenu,
+            ctx.backgroundMenus.count(menu.backgroundMenu)!=0);
+        if (backgroundChanged) {
+            runtime.titleBackdrop.reset();
+            runtime.titleBackdropAttempted=false;
+            runtime.dialogBackdrop.reset();
+            runtime.dialogCaptured=false;
+        }
         if(menu.sheetPercent) {
             if(runtime.sheetOwner!=currentMenu){
                 runtime.sheetOwner=currentMenu;runtime.sheetOpenedAt=SDL_GetTicks();runtime.sheetClosingAt=0;
@@ -3501,7 +3530,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             }
         }else{runtime.sheetOwner.clear();runtime.sheetOpenedAt=runtime.sheetClosingAt=0;}
         const bool enteringDialog = menu.dialogWidth > 0 && !runtime.dialogOpen;
-        if (enteringDialog && runtime.hasRenderedMenu)
+        if (enteringDialog && runtime.hasRenderedMenu && !backgroundChanged)
             runtime.dialogCaptured = runtime.dialogBackdrop.capture(ctx.ren,ctx.gameTarget,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled());
         if (menu.dialogWidth <= 0 && runtime.dialogOpen) {
             runtime.dialogBackdrop.reset();
