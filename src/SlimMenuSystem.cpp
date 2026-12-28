@@ -17,6 +17,7 @@
 #include "SandboxVersion.h"
 #include "SlimMenuSystem.h"
 #include "SlimMenuLayout.h"
+#include "MenuFocus.h"
 #include "SavedLevels.h"
 #include "LevelLoader.h"
 #include "ModalBackdrop.h"
@@ -3763,6 +3764,16 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
             const auto layout = layoutFor(menu, runtime, ctx);
             runtime.scrollY = SlimMenuLayout::clamped(layout,runtime.scrollY);
             auto scrollTo = [&](int col,float y) { if(col>=0 && col<3)runtime.scrollY[col]=std::clamp(y,0.f,float(layout.columnLimits[col])); };
+            auto moveFocus = [&](MenuFocus::Direction direction) {
+                if(direction==MenuFocus::Direction::None)return;
+                std::vector<size_t> items;
+                items.reserve(exitIndex);
+                for(size_t i=0;i<menu.items.size();++i)if(menu.items[i].interactive())items.push_back(i);
+                const auto exit=menu.sheetPercent?sheetExitRect(layout):menuExitRect(ctx);
+                const SDL_Rect exitRect{int(exit.x/layout.scale),int(exit.y/layout.scale),
+                    std::max(1,int(exit.w/layout.scale)),std::max(1,int(exit.h/layout.scale))};
+                selected=SlimMenuLayout::moveFocus(layout,items,exitRect,selected,runtime.scrollY,direction);
+            };
             auto pointer = [&](float x, float y, bool normalized, float& outX, float& outY) {
                 int winW = 0, winH = 0, gx = 0, gy = 0;
                 SDL_GetWindowSize(ctx.win, &winW, &winH);
@@ -4014,8 +4025,7 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                         }
                     }
                     const int before = selected;
-                    if (e.key.key == SDLK_UP || e.key.key == SDLK_LEFT) selected = (selected + count - 1) % count;
-                    if (e.key.key == SDLK_DOWN || e.key.key == SDLK_RIGHT) selected = (selected + 1) % count;
+                    moveFocus(MenuFocus::fromEvent(e));
                     const int page = std::max(1, layout.body.h / 66);
                     if (e.key.key == SDLK_PAGEUP) selected = std::max(0, selected - page);
                     if (e.key.key == SDLK_PAGEDOWN) selected = std::min(count - 1, selected + page);
@@ -4054,9 +4064,13 @@ SlimMenuExit RunSlimMenu(SlimMenuContext& ctx, const std::string& menuName) {
                     if ((left || right) && item && audioSliderValue(*item, runtime, ctx)) {
                         changeSlider(*item, runtime, ctx, right ? 8 : -8, true);
                     } else {
-                        if (button == SDL_GAMEPAD_BUTTON_DPAD_UP || left) selected = (selected + count - 1) % count;
-                        if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN || right) selected = (selected + 1) % count;
-                        runtime.scrollY = SlimMenuLayout::reveal(layout, buttonItemIndex(menu, selected), runtime.scrollY);
+                        const auto direction=MenuFocus::fromEvent(e);
+                        if(exitIndex==0 && MenuFocus::vertical(direction))
+                            scrollTo(1,runtime.scrollY[1]+(direction==MenuFocus::Direction::Down?36:-36));
+                        else {
+                            moveFocus(direction);
+                            runtime.scrollY=SlimMenuLayout::reveal(layout,buttonItemIndex(menu,selected),runtime.scrollY);
+                        }
                     }
                     if (button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_START) activate = selected;
                 }

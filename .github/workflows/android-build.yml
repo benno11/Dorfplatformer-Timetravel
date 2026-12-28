@@ -112,6 +112,8 @@ jobs:
           /tmp/linux_controller_access_test
           g++ -std=c++17 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc -Ideps/android/include tests/LinuxControllerBridgeTest.cpp -o /tmp/linux_controller_bridge_test
           /tmp/linux_controller_bridge_test
+          g++ -std=c++17 -Isrc -Ideps/android/include tests/MenuFocusTest.cpp -o /tmp/menu_focus_test
+          /tmp/menu_focus_test
           for lite in 0 1; do
             g++ -std=c++17 -Isrc -DPLATFORMER_LITE_EDITION="$lite" tests/ControllerMenuTest.cpp -o /tmp/controller_menu_test
             /tmp/controller_menu_test

@@ -113,6 +113,7 @@
 #include "GeneratedTerrain.h"
 #include "ButtonAnimation.h"
 #include "PauseAudioSliders.h"
+#include "MenuFocus.h"
 #include "DeathAnimation.h"
 #include "SignpostRendering.h"
 #include "AsyncAssetLoader.h"
@@ -5301,21 +5302,18 @@ int RunGameApp(int argc, char** argv) {
             if (slidersInteractive) {
                 bool changed=false;
                 bool consumed=pauseAudioSliders.input(e,win,kBaseScreenW,kBaseScreenH,musicVolume,sfxVolume,pauseSelection,changed);
-                const bool key=e.type==SDL_EVENT_KEY_DOWN;
-                const bool pad=e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-                const bool up=(key && e.key.key==SDLK_UP) || (pad && e.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_UP);
-                const bool down=(key && e.key.key==SDLK_DOWN) || (pad && e.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-                if(up || down) {
-                    if(down) pauseSelection=pauseSelection<4?4:5;
-                    else pauseSelection=pauseSelection==5?4:0;
-                    consumed=true;
-                } else if(pauseSelection>=4) {
-                    const bool left=InputSystem::isLeftEvent(e),right=InputSystem::isRightEvent(e);
-                    if(left || right) {
+                const auto direction=MenuFocus::fromEvent(e);
+                if(direction!=MenuFocus::Direction::None) {
+                    if(pauseSelection>=4 && !MenuFocus::vertical(direction)) {
                         int& volume=pauseSelection==4?musicVolume:sfxVolume;
-                        const int next=std::clamp(volume+(right?4:-4),0,128);
-                        changed=changed || volume!=next;volume=next;consumed=true;
+                        const int next=std::clamp(volume+(direction==MenuFocus::Direction::Right?4:-4),0,128);
+                        changed=changed || volume!=next;volume=next;
+                    } else {
+                        const std::array<SDL_Rect,6> controls{{pauseBtnContinue,pauseBtnRestart,pauseBtnExit,pauseBtnSettings,
+                            pauseAudioSliders.rows[0],pauseAudioSliders.rows[1]}};
+                        pauseSelection=MenuFocus::move(pauseSelection,controls,direction);
                     }
+                    consumed=true;
                 }
                 if(changed) { applyAudioVolumes(); pauseVolumeDirty=true; }
                 if(pauseVolumeDirty && !pauseAudioSliders.dragging()) {saveClientSettings();pauseVolumeDirty=false;}
@@ -5628,14 +5626,11 @@ int RunGameApp(int argc, char** argv) {
                     togglePauseMenu();
                 }
                 if (paused) {
-                    if (e.key.key == SDLK_UP) pauseSelection = 3;
-                    if (e.key.key == SDLK_DOWN && pauseSelection == 3) pauseSelection = 0;
-                    if (e.key.key == SDLK_LEFT || e.key.key == SDLK_a) {
-                        pauseSelection = pauseSelection == 3 || pauseSelection == 0 ? 3 : pauseSelection - 1;
-                    }
-                    if (e.key.key == SDLK_RIGHT || e.key.key == SDLK_d) {
-                        pauseSelection = pauseSelection == 3 ? 0 : std::min(2, pauseSelection + 1);
-                    }
+                    auto direction=MenuFocus::fromEvent(e);
+                    if(e.key.key==SDLK_a)direction=MenuFocus::Direction::Left;
+                    if(e.key.key==SDLK_d)direction=MenuFocus::Direction::Right;
+                    const std::array<SDL_Rect,4> controls{{pauseBtnContinue,pauseBtnRestart,pauseBtnExit,pauseBtnSettings}};
+                    pauseSelection=MenuFocus::move(pauseSelection,controls,direction);
                     if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) {
                         handlePauseSelect(pauseSelection);
                     }
@@ -5647,14 +5642,8 @@ int RunGameApp(int argc, char** argv) {
             }
             if (paused && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button==SDL_GAMEPAD_BUTTON_EAST) {closePauseMenu();continue;}
             if (paused && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) pauseSelection = 3;
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN && pauseSelection == 3) pauseSelection = 0;
-            }
-            if (paused && InputSystem::isLeftEvent(e)) {
-                pauseSelection = pauseSelection == 3 || pauseSelection == 0 ? 3 : pauseSelection - 1;
-            }
-            if (paused && InputSystem::isRightEvent(e)) {
-                pauseSelection = pauseSelection == 3 ? 0 : std::min(2, pauseSelection + 1);
+                const std::array<SDL_Rect,4> controls{{pauseBtnContinue,pauseBtnRestart,pauseBtnExit,pauseBtnSettings}};
+                pauseSelection=MenuFocus::move(pauseSelection,controls,MenuFocus::fromEvent(e));
             }
             if (paused && InputSystem::isAcceptEvent(e)) {
                 handlePauseSelect(pauseSelection);

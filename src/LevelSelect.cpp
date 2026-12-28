@@ -9,6 +9,7 @@
 #include "GeneratedTerrain.h"
 #include "TileRendering.h"
 #include "IosAppSleep.h"
+#include "MenuFocus.h"
 #include "MenuScriptTemplate.h"
 #include "BuildInfo.h"
 #include "LevelSelect.h"
@@ -1474,8 +1475,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     continue;
                 }
                 if (paused) {
-                    if (e.key.key == SDLK_LEFT || e.key.key == SDLK_UP || e.key.key == SDLK_a) pauseSel = std::max(0, pauseSel - 1);
-                    if (e.key.key == SDLK_RIGHT || e.key.key == SDLK_DOWN || e.key.key == SDLK_d) pauseSel = std::min(3, pauseSel + 1);
+                    pauseSel=MenuFocus::move(pauseSel,4,MenuFocus::fromEvent(e),[&](int i){return pauseBtns[i];});
                     if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) pauseAction(pauseSel);
                     continue;
                 }
@@ -1523,8 +1523,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     continue;
                 }
                 if (paused) {
-                    if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) pauseSel = std::max(0, pauseSel - 1);
-                    if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) pauseSel = std::min(3, pauseSel + 1);
+                    pauseSel=MenuFocus::move(pauseSel,4,MenuFocus::fromEvent(e),[&](int i){return pauseBtns[i];});
                     if (isAcceptBtn) pauseAction(pauseSel);
                     continue;
                 }

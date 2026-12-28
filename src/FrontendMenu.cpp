@@ -29,6 +29,7 @@
 #include "NetworkTransport.h"
 #include "GameSupport.h"
 #include "InputSystem.h"
+#include "MenuFocus.h"
 #include "LevelSelect.h"
 #include "Platform.h"
 #include "SlimMenuSystem.h"
@@ -789,7 +790,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
             if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_FINGER_CANCELED)quickGesture=false;
             if (SDL_GetTicks() < inputBlockUntilTicks) continue;
-            int direction = 0;
+            auto direction = MenuFocus::Direction::None;
             bool accept = false, back = false;
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 if (e.key.key == SDLK_F11) {
@@ -801,13 +802,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 const bool right = e.key.key == SDLK_RIGHT || (ctx.keyMoveRight && e.key.scancode == *ctx.keyMoveRight);
                 const bool up = e.key.key == SDLK_UP || (ctx.keyJump && e.key.scancode == *ctx.keyJump);
                 const bool down = e.key.key == SDLK_DOWN || (ctx.keyMoveDown && e.key.scancode == *ctx.keyMoveDown);
-                direction = left || up ? -1 : right || down ? 1 : 0;
+                direction = left ? MenuFocus::Direction::Left : right ? MenuFocus::Direction::Right :
+                    up ? MenuFocus::Direction::Up : down ? MenuFocus::Direction::Down : MenuFocus::Direction::None;
                 accept = e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER;
                 back = e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK;
             }
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                direction = e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP ? -1 :
-                    e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? 1 : 0;
+                direction = MenuFocus::fromEvent(e);
                 accept = e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START;
                 back = e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
             }
@@ -845,7 +846,12 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 } else continue;
             }
             if (closeMenuOpen) {
-                if (direction) closeMenuSel = 1 - closeMenuSel;
+                if (direction != MenuFocus::Direction::None) {
+                    const auto modal=quitModalRect();
+                    closeMenuSel=MenuFocus::move(closeMenuSel,2,direction,[&](int i){
+                        return i==0?quitResumeBtnRect(modal):quitCloseBtnRect(modal);
+                    });
+                }
                 if (back) { UiClickRelease::request(); closeMenuOpen = false; blockMenuInput(); }
                 if (clicked) {
                     const auto modal = quitModalRect();
@@ -880,7 +886,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
 #endif
             const int count = mainMenuButtonCount();
-            if (direction) menuSel = (std::clamp(menuSel, 0, count - 1) + direction + count) % count;
+            if (direction != MenuFocus::Direction::None)
+                menuSel = MenuFocus::move(menuSel,count,direction,mainMenuBtnRect);
             if (back) { UiClickRelease::request(); closeMenuOpen = true; closeMenuSel = 0; blockMenuInput(); continue; }
             if (clicked) {
                 for (int i = 0; i < count; ++i) {
