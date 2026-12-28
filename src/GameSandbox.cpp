@@ -1,5 +1,6 @@
 #include "GameSandbox.h"
 #include "LinuxAudioRuntime.h"
+#include "LinuxControllerAccess.h"
 #include "SandboxUpdates.h"
 #include "ProcessEnvironment.h"
 #include "EditionPolicy.h"
@@ -21,6 +22,7 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstddef>
@@ -194,6 +196,19 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     // System runtime data only. No home, Documents, Downloads, credentials or arbitrary /tmp access.
     for(auto p:{"/usr","/lib","/lib64","/etc/fonts","/etc/ssl","/etc/pki","/etc/ld.so.cache","/etc/hosts","/etc/resolv.conf","/etc/nsswitch.conf","/etc/localtime","/etc/os-release","/etc/alsa","/var/cache/fontconfig","/sys/devices","/sys/class/drm","/proc/self"})allow(p,read);
     for(auto p:{"/dev/null","/dev/zero","/dev/urandom","/dev/random","/dev/dri","/dev/snd","/dev/shm"})allow(p,read|write);
+    // SDL is initialized after confinement. Grant only verified evdev
+    // gamepads, and the matching udev device records.
+    allow("/run/udev/data",1ULL<<3);
+    const auto controllerPaths=LinuxControllerAccess::collect("/dev/input",
+        [&](int device,const std::filesystem::path&) {
+            struct stat st{};
+            if(fstat(device,&st)!=0)return false;
+            LandlockPath rule{(1ULL<<1)|(1ULL<<2),device};
+            if(syscall(__NR_landlock_add_rule,fd,1,&rule,0)!=0)return false;
+            const auto metadata="c"+std::to_string(major(st.st_rdev))+":"+std::to_string(minor(st.st_rdev));
+            allow(std::filesystem::path("/run/udev/data")/metadata,read);
+            return true;
+        },LinuxControllerAccess::isEvdevController);
     // Keep access to the precise graphics runtime configuration and GPU
     // device nodes; do not broaden access to the user's files or all of /dev.
     for(auto p:{"/etc/vulkan/icd.d","/etc/vulkan/implicit_layer.d","/etc/glvnd/egl_vendor.d",
@@ -226,6 +241,9 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     if(ok)ok=prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0;
     if(ok)ok=syscall(__NR_landlock_restrict_self,fd,0)==0;
     close(fd); if(!ok)return false;
+    LinuxControllerAccess::sandboxActive=true;
+    LinuxControllerAccess::permittedPaths=controllerPaths;
+    SDL_Log("Linux sandbox controller devices: %s",controllerPaths.empty()?"none":controllerPaths.c_str());
     return true;
 #else
     return false;

@@ -5,7 +5,7 @@ include settingssidebar
 snap center top
 button "Controller Input: ${controllers_enabled}" toggle controllers_enabled
 text "Use keyboard, mouse or touch to re-enable controller input." wrap
-text "${controller_scan}"
+text "${controller_scan}" wrap
 text "Detected: ${controller_detected}   Mapped and open: ${controller_mapped}"
 text "Active: ${controller_active}"
 button "Device: ${controller_selected}" controller_next

@@ -6,7 +6,7 @@ snap center top
 text "Test buttons and sticks without triggering game actions." wrap
 text "Hold Start for 2 seconds to return, or use Back with keyboard, mouse or touch." wrap
 button "Device: ${controller_selected}" controller_next
-text "${controller_scan}"
+text "${controller_scan}" wrap
 text "${controller_status}"
 text "GUID: ${controller_guid}"
 text "Sticks: ${controller_sticks}"

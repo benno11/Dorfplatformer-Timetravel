@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include "ControllerNavigation.h"
+#include "LinuxControllerAccess.h"
 #include <cmath>
 #include <cctype>
 #include <unordered_set>
@@ -120,6 +121,14 @@ public:
         nextScan_ = SDL_GetTicks() + 1000;
         snapshotAt_ = 0;
         if (!(SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD)) {
+#if defined(__linux__) && !defined(__ANDROID__)
+            // Prefer the exact evdev nodes allowed by Landlock. HIDRAW is
+            // deliberately not exposed by the sandbox. User hints win.
+            if(LinuxControllerAccess::sandboxActive && !LinuxControllerAccess::permittedPaths.empty()) {
+                SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_DEVICE,LinuxControllerAccess::permittedPaths.c_str(),SDL_HINT_DEFAULT);
+                SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI,"0",SDL_HINT_DEFAULT);
+            }
+#endif
             if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
                 if (!initFailureLogged_) SDL_Log("controller subsystem unavailable: %s", SDL_GetError());
                 initFailureLogged_ = true;
@@ -139,6 +148,13 @@ public:
             return; // A failed enumeration is not a disconnect.
         }
         scanStatus_ = "SDL ready";
+#if defined(__linux__) && !defined(__ANDROID__)
+        if(count==0 && LinuxControllerAccess::sandboxActive) {
+            scanStatus_ = LinuxControllerAccess::permittedPaths.empty() ?
+                "No controller permitted at startup. Connect and restart the game." :
+                "SDL sees no controller. Reconnect and restart the game.";
+        }
+#endif
         devices_.assign(ids,ids+count);
         std::sort(devices_.begin(),devices_.end());
         std::unordered_set<SDL_JoystickID> present;

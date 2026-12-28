@@ -18,6 +18,9 @@ static std::map<SDL_JoystickID, SDL_Gamepad> devices;
 static bool initialized=true, initAllowed=true, enumerationFails=false;
 static Uint64 now=0;
 static int opens=0, closes=0, mappings=0;
+#if defined(__linux__) && !defined(__ANDROID__)
+static std::map<std::string,std::string> hints;
+#endif
 struct SDL_Joystick { SDL_JoystickID id; };
 static SDL_JoystickID* enumerate(int* count,bool mappedOnly) {
     if(enumerationFails){*count=0;return nullptr;}
@@ -61,6 +64,11 @@ SDL_GUID SDL_GetJoystickGUIDForID(SDL_JoystickID){return {};}
 void SDL_GUIDToString(SDL_GUID,char* s,int size){std::snprintf(s,size,"03000000123400005678000000000000");}
 SDL_InitFlags SDL_WasInit(SDL_InitFlags flags){return initialized?flags:0;}
 bool SDL_InitSubSystem(SDL_InitFlags){initialized=initAllowed;return initialized;}
+#if defined(__linux__) && !defined(__ANDROID__)
+bool SDL_SetHintWithPriority(const char* name,const char* value,SDL_HintPriority priority) {
+    assert(priority==SDL_HINT_DEFAULT);hints[name]=value;return true;
+}
+#endif
 void SDL_SetGamepadEventsEnabled(bool){}
 void SDL_SetJoystickEventsEnabled(bool){}
 void SDL_UpdateGamepads(){}
@@ -158,6 +166,22 @@ int main(){
     input.scanConnected();assert(input.connectedCount()==0);
     initAllowed=true;now+=1000;InputSystem::service();
     assert(input.connectedCount()==2);input.shutdown();assert(opens==closes);
+#if defined(__linux__) && !defined(__ANDROID__)
+    devices.clear();
+    LinuxControllerAccess::sandboxActive=true;
+    input.scanConnected();
+    assert(InputSystem::diagnostics().scan.find("Connect and restart")!=std::string::npos);
+    LinuxControllerAccess::permittedPaths="/dev/input/event19";
+    initialized=false;
+    input.scanConnected();
+    assert(hints[SDL_HINT_JOYSTICK_DEVICE]=="/dev/input/event19");
+    assert(hints[SDL_HINT_JOYSTICK_HIDAPI]=="0");
+    assert(InputSystem::diagnostics().scan.find("SDL sees no controller")!=std::string::npos);
+    devices[19]={};input.scanConnected();
+    assert(InputSystem::diagnostics().scan=="SDL ready");
+    assert(InputSystem::diagnostics().detected==1);
+    input.shutdown();assert(opens==closes);
+#endif
     std::puts("Controller detection, enablement, input capture, mapping and diagnostics tests passed");
 }
 
