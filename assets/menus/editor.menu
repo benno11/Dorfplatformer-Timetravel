@@ -1,14 +1,18 @@
 title "PAUSED"
 set autosave "AUTO SAVE EVERY 15 SECONDS"
-set configure_hint "TAP OBJECT TO CONFIGURE"
 set pan_hint "DRAG TO PAN"
 set delete_hint "DELETE MODE"
 set place_hint "PLACE / OVERRIDE"
-set keys_hint "F2: LEVEL  F3: OBJECT  ESC: MENU"
+set keys_hint "F2: LEVEL CONFIG   ESC: MENU"
 set tile_short "TILE"
 set tiles "TILES"
 set object_short "OBJ"
 set objects "OBJECTS"
+set view "VIEW"
+set select "SELECT"
+set move "MOVE"
+set select_hint "TAP / DRAG TO SELECT"
+set move_hint "DRAG OBJECTS / ARROW KEYS"
 set ground "Main Ground Tiles"
 set boss_barrier "Boss Barrier (98)"
 control resume "RESUME" resume
@@ -17,7 +21,6 @@ control exit "SAVE & PLAY" save_play
 control save_exit "SAVE & EXIT" save_exit
 control config "LEVEL CONFIG" config
 control object_config "CONFIGURE OBJECT" object_config
-control pan "PAN" pan
 control delete "DELETE" delete
 
 control pause "PAUSE" pause

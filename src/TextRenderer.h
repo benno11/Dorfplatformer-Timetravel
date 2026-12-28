@@ -25,6 +25,9 @@ void SetNativeTextResolutionEnabled(bool enabled);
 bool GetNativeTextResolutionEnabled();
 void BeginNativeTextOverlay(SDL_Renderer* ren, int logicalW, int logicalH, const SDL_Rect& outputRect);
 void FlushNativeTextOverlay(SDL_Renderer* ren);
+// Retain the completed draw list for an on-demand title backdrop snapshot.
+void FlushNativeTextOverlay(SDL_Renderer* ren, bool retainForBackdrop);
+bool CompositeRetainedNativeTextOverlay(SDL_Renderer* ren, SDL_Texture* target);
 void CancelNativeTextOverlay(SDL_Renderer* ren);
 
 void DrawGameText(SDL_Renderer* ren, int x, int y, int scale, const std::string& text);

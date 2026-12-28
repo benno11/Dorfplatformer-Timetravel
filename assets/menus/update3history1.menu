@@ -74,4 +74,4 @@ text "516f31b - fixed buggy patch" wrap
 text "c19ccac - uhhh" wrap
 button "Next history page" menu update3history2
 snap center bottom
-button "Back" menu update3welcome
+button "Back" back update3welcome

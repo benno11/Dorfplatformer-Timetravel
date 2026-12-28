@@ -1,5 +1,6 @@
 #pragma once
 #include "IosBackgroundAudio.h"
+#include "AudioQuality.h"
 #include "GraphicsPolicy.h"
 #include "FpsCounterPolicy.h"
 
@@ -77,6 +78,8 @@ struct FrontendMenuContext {
     int* musicVolume = nullptr;
     int* sfxVolume = nullptr;
     IosBackgroundAudio::Mode* iosBackgroundAudio = nullptr;
+    const AudioQuality::Settings* audioQuality = nullptr;
+    std::function<std::string(AudioQuality::Settings)> applyAudioQuality;
     int* uiScalePercent = nullptr;
     int* uiEdgePadding = nullptr;
     int* uiMenuPadding = nullptr;

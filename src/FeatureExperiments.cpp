@@ -38,8 +38,9 @@ void beginSession() {
     (void)experimentSession();
     revision.fetch_add(1,std::memory_order_release);
 }
+void refreshConfiguration() { startConfigRefresh(); }
 bool enabledCached(FeatureId id) {
-    return isRegistered(id) && experimentSession().enabled(id);
+    return id==mainMenu || (isRegistered(id) && experimentSession().enabled(id));
 }
 bool setDisabledForNextLaunch(bool disabled) {
     (void)experimentSession();
@@ -65,6 +66,7 @@ bool cycleOverrideForNextLaunch(FeatureId id) {
 bool disabledNow() { return experimentSession().preferences().disabled; }
 bool disabledNextLaunch() { return loadPreferences(experimentSaveRoot()).disabled; }
 bool enabled(FeatureId id) {
+    if(id==mainMenu) return true;
     if(!isRegistered(id)) return false;
     auto& session=experimentSession();
     startConfigRefresh();

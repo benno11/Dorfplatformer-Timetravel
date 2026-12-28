@@ -34,36 +34,6 @@
 				<key>textureRotated</key>
 				<false/>
 			</dict>
-			<key>lite_logo.png</key>
-			<dict>
-				<key>aliases</key>
-				<array/>
-				<key>spriteOffset</key>
-				<string>{0,0}</string>
-				<key>spriteSize</key>
-				<string>{862,148}</string>
-				<key>spriteSourceSize</key>
-				<string>{862,148}</string>
-				<key>textureRect</key>
-				<string>{{0,0},{862,148}}</string>
-				<key>textureRotated</key>
-				<false/>
-			</dict>
-			<key>Main_logo.png</key>
-			<dict>
-				<key>aliases</key>
-				<array/>
-				<key>spriteOffset</key>
-				<string>{0,0}</string>
-				<key>spriteSize</key>
-				<string>{862,87}</string>
-				<key>spriteSourceSize</key>
-				<string>{862,87}</string>
-				<key>textureRect</key>
-				<string>{{0,158},{862,87}}</string>
-				<key>textureRotated</key>
-				<false/>
-			</dict>
 			<key>play_btn_logo.png</key>
 			<dict>
 				<key>aliases</key>

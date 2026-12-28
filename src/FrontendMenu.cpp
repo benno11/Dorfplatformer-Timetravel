@@ -7,7 +7,6 @@
 #include "ModalBackdrop.h"
 #include "AndroidRetirement.h"
 #include "MenuScriptTemplate.h"
-#include "MenuImage.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
@@ -30,6 +29,7 @@
 #include "NetworkTransport.h"
 #include "GameSupport.h"
 #include "InputSystem.h"
+#include "MenuFocus.h"
 #include "LevelSelect.h"
 #include "Platform.h"
 #include "SlimMenuSystem.h"
@@ -39,12 +39,16 @@
 #include "TitleMenuText.h"
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
+#include "SlimButtonSurface.h"
 #include "SlimFpsCounter.h"
 #include "ButtonAnimation.h"
 #include "QuickLaunch.h"
 
 FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool welcomeOnly) {
     bool& running = *ctx.running;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    SDL_ShowCursor();
+#endif
     bool& fullscreen = *ctx.fullscreen;
     bool& vsyncEnabled = *ctx.vsyncEnabled;
     int& uiScalePercent = *ctx.uiScalePercent;
@@ -124,9 +128,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     Uint64 lastTitleControlBlur=0;
     bool titleFrameReady=false;
     int closeMenuSel = 0;
-    const bool useNewTitleMenu = !settingsOnly && !welcomeOnly &&
-        FeatureExperiments::enabled(FeatureExperiments::mainMenu);
-    int menuSel = useNewTitleMenu ? 1 : -1;
+    if(!settingsOnly && !welcomeOnly) FeatureExperiments::refreshConfiguration();
+    int menuSel = 1; // Play is the default selection on the permanent title.
     ButtonAnimations buttonAnimations;
     Uint64 inputBlockUntilTicks = 0;
     auto blockMenuInput = [&]() { inputBlockUntilTicks = SDL_GetTicks() + 250; };
@@ -308,20 +311,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         return false;
 #endif
     };
-    MenuImage::Cache titleImages;
     const auto titleMenu = MenuScript::view(ReadTextFile("assets/menus/title.menu"));
     const auto quitMenu = MenuScript::view(ReadTextFile("assets/menus/quitconfirm.menu"));
     const char* titleControls[] = {"settings", "play", "editor"};
     auto titleLayout = [&]() {
-        if(!useNewTitleMenu) {
-            return TitleMenuLayout::buildClassic(titleOutput.width,titleOutput.height,UiScale::multiplier(uiScalePercent),
-                levelSelectEnabled && !AndroidRetirement::active(),112,44,266,480,safeInset());
-        }
         return TitleMenuLayout::build(titleOutput.width,titleOutput.height,UiScale::multiplier(uiScalePercent),
             levelSelectEnabled && !AndroidRetirement::active(),titleMenu.number("button_size"),
             titleMenu.number("button_gap"),titleMenu.number("button_center_y"),titleMenu.number("canvas_center_x"),
-            titleMenu.number("settings_size"),titleMenu.number("settings_margin"),titleMenu.number("footer_y"),
-            titleMenu.number("quick_width"),titleMenu.number("quick_height"),titleMenu.number("quick_y"),safeInset());
+            titleMenu.number("footer_y"),
+            titleMenu.number("quick_width"),titleMenu.number("quick_height"),titleMenu.number("quick_y"),safeInset(),!Edition::lite);
     };
     auto mainMenuBtnRect = [&](int idx) -> SDL_Rect {
         const auto layout=titleLayout();
@@ -329,8 +327,21 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         return SDL_Rect{rect.x,rect.y,rect.w,rect.h};
     };
     auto mainMenuButtonCount = [&]() -> int {
-        return titleLayout().count+(useNewTitleMenu?1:0);
+        return titleLayout().count+int(!Edition::lite);
     };
+#if PLATFORMER_IOS
+    auto closeTouchRect = [&]() {
+        const int size=std::max(32,int(std::lround(52*titleLayout().canvas)));
+        int x=safeInset()+TitleMenuLayout::gap(titleLayout()),y=x;
+        SDL_Rect safe{};int w=0,h=0;
+        SDL_GetWindowSize(ctx.win,&w,&h);
+        if(w>0&&h>0&&SDL_GetWindowSafeArea(ctx.win,&safe)) {
+            x=std::max(x,int(std::ceil(safe.x*titleOutput.width/float(w)))+4);
+            y=std::max(y,int(std::ceil(safe.y*titleOutput.height/float(h)))+4);
+        }
+        return SDL_Rect{x,y,size,size};
+    };
+#endif
 #if defined(__ANDROID__)
     auto androidInfoRect = [&]() {
         const int maxSize=std::max(1,std::min(titleOutput.width,titleOutput.height)/4);
@@ -573,9 +584,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.gameTarget = (ctx.gameTargetRef && *ctx.gameTargetRef) ? *ctx.gameTargetRef : ctx.gameTarget;
         ModalBackdrop quickBackdrop;
         if (settingsOnly) slim.pausedGameplayBackdrop = ctx.pausedGameplayBackdrop;
-        else if(menuName=="quicklaunch" && titleFrameReady && quickBackdrop.capture(ctx.ren,slim.gameTarget,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled()))
-            slim.pausedGameplayBackdrop=&quickBackdrop;
-        else slim.renderTitleBackground = renderTitleBackground;
+        else if(menuName=="quicklaunch" && titleFrameReady && slim.gameTarget) {
+            // The window's native-resolution title text is normally drawn
+            // after presenting the canvas. Recompose it only when capturing
+            // the sheet backdrop, so the complete title stays behind it.
+            CompositeRetainedNativeTextOverlay(ctx.ren,slim.gameTarget);
+            if(quickBackdrop.capture(ctx.ren,slim.gameTarget,UnifiedMenu::enabled()?ModalBackdrop::Profile::GlassButtons:ModalBackdrop::Profile::Modal,UnifiedMenu::enabled()))
+                slim.pausedGameplayBackdrop=&quickBackdrop;
+            else slim.renderTitleBackground=renderTitleBackground;
+        } else slim.renderTitleBackground = renderTitleBackground;
         slim.baseScreenW = ctx.baseScreenW;
         slim.baseScreenH = ctx.baseScreenH;
         slim.buildUuid = ctx.buildUuid;
@@ -610,6 +627,8 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         slim.musicVolume = ctx.musicVolume;
         slim.sfxVolume = ctx.sfxVolume;
         slim.iosBackgroundAudio = ctx.iosBackgroundAudio;
+        slim.audioQuality = ctx.audioQuality;
+        slim.applyAudioQuality = ctx.applyAudioQuality;
         slim.uiScalePercent = ctx.uiScalePercent;
         slim.uiEdgePadding = ctx.uiEdgePadding;
         slim.uiMenuPadding = ctx.uiMenuPadding;
@@ -692,13 +711,12 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
     };
     auto mainMenuSelectionAction = [&](int selection) {
         const auto primaryCount=titleLayout().count;
-        if (selection < 0 || selection >= primaryCount+(useNewTitleMenu?1:0)) return false;
+        if (selection < 0 || selection >= primaryCount+int(!Edition::lite)) return false;
         const auto& control = titleMenu.control(selection==primaryCount?"quicklaunch":titleControls[selection]);
         if (control.action == "quit") { running = false; return false; }
         return control.action == "menu" && runScriptMenu(control.target);
     };
     auto mainMenuLabelForIndex = [&](int index) -> std::string {
-        if(!useNewTitleMenu && index==2) return "EDITOR";
         return index >= 0 && index < 3 ? titleMenu.control(titleControls[index]).label : std::string();
     };
     bool retirementGateShown=false;
@@ -733,8 +751,6 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         if (runScriptMenu(resumeMenu)) return FrontendAction::StartGame;
         if (!running) return FrontendAction::Quit;
     }
-    InputSystem menuInput;
-    menuInput.scanConnected();
     Uint64 fpsLastSampleTicks = SDL_GetTicks();
     int fpsFramesSinceSample = 0;
     int menuFps = 0;
@@ -766,7 +782,6 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         SDL_Event e;
         int eventsProcessed = 0;
         while (eventsProcessed++ < 256 && IosAppSleep::pollEvent(&e)) {
-            menuInput.handleEvent(e);
             if (e.type == SDL_QUIT) { running = false; break; }
             if ((e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
                 e.window.windowID == SDL_GetWindowID(ctx.win)) {
@@ -775,7 +790,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
             if (e.type==SDL_EVENT_WINDOW_FOCUS_LOST || e.type==SDL_EVENT_FINGER_CANCELED)quickGesture=false;
             if (SDL_GetTicks() < inputBlockUntilTicks) continue;
-            int direction = 0;
+            auto direction = MenuFocus::Direction::None;
             bool accept = false, back = false;
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 if (e.key.key == SDLK_F11) {
@@ -787,13 +802,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 const bool right = e.key.key == SDLK_RIGHT || (ctx.keyMoveRight && e.key.scancode == *ctx.keyMoveRight);
                 const bool up = e.key.key == SDLK_UP || (ctx.keyJump && e.key.scancode == *ctx.keyJump);
                 const bool down = e.key.key == SDLK_DOWN || (ctx.keyMoveDown && e.key.scancode == *ctx.keyMoveDown);
-                direction = left || up ? -1 : right || down ? 1 : 0;
+                direction = left ? MenuFocus::Direction::Left : right ? MenuFocus::Direction::Right :
+                    up ? MenuFocus::Direction::Up : down ? MenuFocus::Direction::Down : MenuFocus::Direction::None;
                 accept = e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER;
                 back = e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK;
             }
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                direction = e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP ? -1 :
-                    e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? 1 : 0;
+                direction = MenuFocus::fromEvent(e);
                 accept = e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH || e.gbutton.button == SDL_GAMEPAD_BUTTON_START;
                 back = e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
             }
@@ -811,7 +826,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
             // A swipe starting on the handle opens the same sheet as a tap.
             // Track the originating finger so a release over Play cannot trigger it.
-            if(useNewTitleMenu && !closeMenuOpen && e.type==SDL_EVENT_FINGER_DOWN && !quickGesture) {
+            if(!Edition::lite && !closeMenuOpen && e.type==SDL_EVENT_FINGER_DOWN && !quickGesture) {
                 int w=0,h=0;SDL_GetWindowSize(ctx.win,&w,&h);
                 const auto handle=mainMenuBtnRect(mainMenuButtonCount()-1);
                 if(windowToGamePoint(int(e.tfinger.x*w),int(e.tfinger.y*h),w,h,titleOutput.width,titleOutput.height,quickStart.x,quickStart.y,1.0f)
@@ -831,7 +846,12 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 } else continue;
             }
             if (closeMenuOpen) {
-                if (direction) closeMenuSel = 1 - closeMenuSel;
+                if (direction != MenuFocus::Direction::None) {
+                    const auto modal=quitModalRect();
+                    closeMenuSel=MenuFocus::move(closeMenuSel,2,direction,[&](int i){
+                        return i==0?quitResumeBtnRect(modal):quitCloseBtnRect(modal);
+                    });
+                }
                 if (back) { UiClickRelease::request(); closeMenuOpen = false; blockMenuInput(); }
                 if (clicked) {
                     const auto modal = quitModalRect();
@@ -857,8 +877,17 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 }
             }
 #endif
+#if PLATFORMER_IOS
+            if(clicked) {
+                const auto close=closeTouchRect();
+                if(SDL_PointInRect(&point,&close)) {
+                    UiClickRelease::request();closeMenuOpen=true;closeMenuSel=0;blockMenuInput();continue;
+                }
+            }
+#endif
             const int count = mainMenuButtonCount();
-            if (direction) menuSel = (std::clamp(menuSel, 0, count - 1) + direction + count) % count;
+            if (direction != MenuFocus::Direction::None)
+                menuSel = MenuFocus::move(menuSel,count,direction,mainMenuBtnRect);
             if (back) { UiClickRelease::request(); closeMenuOpen = true; closeMenuSel = 0; blockMenuInput(); continue; }
             if (clicked) {
                 for (int i = 0; i < count; ++i) {
@@ -887,8 +916,9 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         SDL_SetRenderClipRect(ctx.ren,nullptr);
         SDL_SetRenderScale(ctx.ren,1,1);
         renderTitleBackground();
-        if(UnifiedMenu::enabled() && (!titleControlBlur.texture()||SDL_GetTicks()-lastTitleControlBlur>=100)) {
-            titleControlBlur.capture(ctx.ren,gameTarget,ModalBackdrop::Profile::GlassButtons);
+        if(!titleControlBlur.texture()||SDL_GetTicks()-lastTitleControlBlur>=100) {
+            titleControlBlur.capture(ctx.ren,gameTarget,UnifiedMenu::enabled()
+                ? ModalBackdrop::Profile::GlassButtons : ModalBackdrop::Profile::SlimButtons);
             lastTitleControlBlur=SDL_GetTicks();
         }
         // Draw in output-pixel coordinates. Native text overlay stores this
@@ -912,36 +942,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             const Frame* editorLogo = getMenuFrame(titleMenu.control("editor").sprite.c_str(), editorLogoTex);
             const auto titleLayoutNow = titleLayout();
             const float titleTextScale=titleLayoutNow.textScale;
-            const auto fallbackTitle=[&](TitleMenuLayout::Rect box) {
-                const std::string title=Edition::lite?"Dorfplatformer Timetravel Lite":"Dorfplatformer Timetravel";
-                TitleMenuText::centered(ctx.ren,TitleMenuLayout::inset(box,TitleMenuLayout::gap(titleLayoutNow)),
-                    3.f*titleTextScale,title);
-            };
-            if(useNewTitleMenu) {
-                const auto& logo=titleMenu.image("logo");
-                const auto logoRect=TitleMenuLayout::logoBounds(titleLayoutNow,logo.width,logo.height,titleMenu.number("logo_y"));
-                if(!MenuImage::draw(ctx.ren,logo,Edition::lite,TitleMenuText::sdl(logoRect),titleImages,
-                    [&](const std::string& name,SDL_Texture*& texture){return getMenuFrame(name.c_str(),texture);}))
-                    fallbackTitle(logoRect.w>0?logoRect:TitleMenuLayout::logoBounds(titleLayoutNow,720,124,82));
-            } else {
-                SDL_Texture* mainLogoTex=nullptr;
-                const Frame* mainLogo=getMenuFrame(Edition::lite?"lite_logo":"Main_logo",mainLogoTex);
-                if (mainLogoTex && mainLogo) {
-                    const auto box=titleLayoutNow.logo;
-                    // Keep the entire logo inside the fitted title area, without
-                    // stretching it or upscaling beyond the source artwork.
-                    const float sourceW=float(mainLogo->rotated?mainLogo->rect.h:mainLogo->rect.w);
-                    const float sourceH=float(mainLogo->rotated?mainLogo->rect.w:mainLogo->rect.h);
-                    if(sourceW>0 && sourceH>0) {
-                        const float fit=std::min({1.0f,box.w/sourceW,box.h/sourceH});
-                        const auto fitted=TitleMenuLayout::centered(box.x+box.w*.5f,box.y+box.h*.5f,sourceW*fit,sourceH*fit);
-                        SDL_Rect dst{fitted.x,fitted.y,fitted.w,fitted.h};
-                        renderFrame(ctx.ren,mainLogoTex,*mainLogo,dst);
-                    }
-                } else {
-                    fallbackTitle(titleLayoutNow.logo);
-                }
-            }
+            const auto logoRect=TitleMenuLayout::logoBounds(titleLayoutNow,titleMenu.number("logo_width"),
+                titleMenu.number("logo_height"),titleMenu.number("logo_y"));
+            const std::string logoText=titleMenu.title.empty()?"Dorfplatformer Timetravel":titleMenu.title;
+            const auto logoBox=TitleMenuLayout::inset(logoRect,TitleMenuLayout::gap(titleLayoutNow));
+            if(Edition::lite) {
+                const auto rows=TitleMenuLayout::liteLogoRows(logoBox);
+                TitleMenuText::centered(ctx.ren,rows[0],9.f*titleTextScale,logoText);
+                TitleMenuText::centered(ctx.ren,rows[1],4.f*titleTextScale,"Lite");
+            } else TitleMenuText::centered(ctx.ren,logoBox,9.f*titleTextScale,logoText);
             const int menubuttoncount=titleLayoutNow.count;
             SDL_Rect menuBtns[3]{};
             for(int i=0;i<menubuttoncount;++i) {
@@ -949,13 +958,13 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 menuBtns[i]=SDL_Rect{rect.x,rect.y,rect.w,rect.h};
             }
             for (int i = 0; i < menubuttoncount; ++i)
-                menuBtns[i] = buttonAnimations.drawRect(i, menuBtns[i], i == menuSel, ctx.win,
+                menuBtns[i] = buttonAnimations.drawRect(i, menuBtns[i], UiHoverInput::allowsKeyboardSelection() && i == menuSel, ctx.win,
                     titleOutput.width, titleOutput.height);
             if(UnifiedMenu::enabled()) {
                 constexpr UnifiedMenu::Icon glyphs[]{UnifiedMenu::Icon::Settings,UnifiedMenu::Icon::Play,UnifiedMenu::Icon::Edit};
                 for(int i=0;i<menubuttoncount;++i) {
                     const auto b=menuBtns[i];
-                    UnifiedMenu::button(ctx.ren,b,i==menuSel,false,255,false);
+                    UnifiedMenu::button(ctx.ren,b,UiHoverInput::allowsKeyboardSelection() && i==menuSel,false,255,false);
                     const int pad=std::max(2,b.h/12);
                     const int labelY=b.y+int(b.h*.63f);
                     const TitleMenuLayout::Rect labelBox{b.x+pad,labelY,std::max(1,b.w-2*pad),std::max(1,b.y+b.h-pad-labelY)};
@@ -976,7 +985,7 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 }
             }
             for (int i = 0; i < menubuttoncount; ++i) {
-                if (i == menuSel) {
+                if (UiHoverInput::allowsKeyboardSelection() && i == menuSel) {
                     SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_ADD);
                     SDL_SetRenderDrawColor(ctx.ren, 45, 45, 45, 255);
                     SDL_RenderFillRect(ctx.ren, &menuBtns[i]);
@@ -1034,40 +1043,44 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 {"client_version_id", ctx.versionIdString.empty() ? "dev" : ctx.versionIdString},
                 {"edition_label", Edition::lite ? " | Lite" : ""}
             };
-            const std::string versionText=PLATFORMER_BUILD_NIGHTLY||!useNewTitleMenu
+            const std::string versionText=PLATFORMER_BUILD_NIGHTLY
                 ? BuildVersionDisplay::title(ctx.versionString,ctx.versionIdString,PLATFORMER_BUILD_NIGHTLY!=0)
                 : MenuScript::substitute(titleMenu.text("version_label"),versionFields);
             const std::string copyrightText=titleMenu.text("copyright_label");
-            if(useNewTitleMenu) {
-                // The handle remains above the version footer at every aspect ratio.
-                const auto handle=titleLayoutNow.quickLaunch;
-                SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
-                    menuSel==titleLayoutNow.count,ctx.win,titleOutput.width,titleOutput.height);
-                if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::button(ctx.ren,quickRect,menuSel==titleLayoutNow.count,false,255,false);
-                    const int pad=std::max(2,quickRect.h/8);
-                    const int iconSize=std::max(1,std::min(quickRect.h-2*pad,quickRect.w/5));
-                    UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Up,
-                        SDL_Rect{quickRect.x+pad,quickRect.y+(quickRect.h-iconSize)/2,iconSize,iconSize});
-                    TitleMenuText::centered(ctx.ren,{quickRect.x+2*pad+iconSize,quickRect.y+pad,
-                        std::max(1,quickRect.w-3*pad-iconSize),std::max(1,quickRect.h-2*pad)},
-                        2.f*titleTextScale,titleMenu.control("quicklaunch").label);
-                } else {
-                SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(ctx.ren,26,38,50,menuSel==titleLayoutNow.count?242:213);
-                SDL_RenderFillRect(ctx.ren,&quickRect);
-                SDL_SetRenderDrawColor(ctx.ren,220,232,245,240);
-                SDL_RenderRect(ctx.ren,&quickRect);
-                const auto quickLabel=titleMenu.control("quicklaunch").label;
-                const float qcx=quickRect.x+quickRect.w*.5f,qcy=quickRect.y+quickRect.h*.23f;
-                const float qsize=std::max(3.f,quickRect.h*.11f);
-                SDL_RenderLine(ctx.ren,qcx-qsize,qcy+qsize*.4f,qcx,qcy-qsize*.5f);
-                SDL_RenderLine(ctx.ren,qcx,qcy-qsize*.5f,qcx+qsize,qcy+qsize*.4f);
-                const int pad=std::max(2,quickRect.h/12), labelY=quickRect.y+int(quickRect.h*.40f);
-                TitleMenuText::centered(ctx.ren,{quickRect.x+pad,labelY,std::max(1,quickRect.w-2*pad),
-                    std::max(1,quickRect.y+quickRect.h-pad-labelY)},2.f*titleTextScale,quickLabel);
-                SDL_SetRenderDrawBlendMode(ctx.ren,SDL_BLENDMODE_NONE);
-                }
+            // The handle remains above the footer and always uses the same
+            // white textured surface as an ordinary Slim menu button.
+            if(!Edition::lite) {
+            const auto handle=titleLayoutNow.quickLaunch;
+            const bool quickFocused=UiHoverInput::allowsKeyboardSelection()&&menuSel==titleLayoutNow.count;
+            const SDL_Rect quickRect=buttonAnimations.drawRect(titleLayoutNow.count,{handle.x,handle.y,handle.w,handle.h},
+                quickFocused,ctx.win,titleOutput.width,titleOutput.height);
+            const auto& quickControl=titleMenu.control("quicklaunch");
+            const std::string quickSprite=quickControl.sprite.empty()?"button_genreaic":quickControl.sprite;
+            auto sprite=menuFallbackFrames.find(quickSprite);
+            if(sprite==menuFallbackFrames.end()) sprite=menuFallbackFrames.find(quickSprite+".png");
+            const Frame* quickFrame=sprite==menuFallbackFrames.end()?nullptr:&sprite->second;
+            Uint8 oldR=255,oldG=255,oldB=255;
+            const Uint8 brightness=quickFocused?255:205;
+            if(menuFallbackTex) {
+                SDL_GetTextureColorMod(menuFallbackTex,&oldR,&oldG,&oldB);
+                SDL_SetTextureColorMod(menuFallbackTex,brightness,brightness,brightness);
+            }
+            SlimButtonSurface::draw(ctx.ren,menuFallbackTex,quickFrame,quickRect,
+                SDL_Color{brightness,brightness,brightness,255},&titleControlBlur);
+            if(menuFallbackTex) SDL_SetTextureColorMod(menuFallbackTex,oldR,oldG,oldB);
+            const int pad=std::max(2,quickRect.h/8);
+            const int iconSize=std::max(1,std::min(quickRect.h-2*pad,quickRect.w/5));
+            // The shared textured button has a darker gray surface. Use
+            // white ink and a dark edge, matching the outlined menu text.
+            constexpr SDL_Color quickInk{255,255,255,255};
+            const SDL_Rect iconRect{quickRect.x+pad,quickRect.y+(quickRect.h-iconSize)/2,iconSize,iconSize};
+            const int shadow=std::max(1,iconSize/16);
+            UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Up,
+                SDL_Rect{iconRect.x,iconRect.y+shadow,iconRect.w,iconRect.h},SDL_Color{0,0,0,255});
+            UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Up,iconRect,quickInk);
+            TitleMenuText::centered(ctx.ren,{quickRect.x+2*pad+iconSize,quickRect.y+pad,
+                std::max(1,quickRect.w-3*pad-iconSize),std::max(1,quickRect.h-2*pad)},
+                2.f*titleTextScale,quickControl.label,quickInk);
             }
             TitleMenuLayout::Rect footerObstruction{};
 #if defined(__ANDROID__)
@@ -1095,12 +1108,14 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 SDL_Texture* popupWindowTex = nullptr;
                 const Frame* popupWindow = getMenuFrame("window", popupWindowTex);
                 if (!popupWindow) popupWindow = getMenuFrame("window.png", popupWindowTex);
-                if (!UnifiedMenu::enabled() && popupWindow && popupWindowTex) {
+                if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::window(ctx.ren,modal);
+                } else if (popupWindow && popupWindowTex) {
                     SDL_SetTextureBlendMode(popupWindowTex, SDL_BLENDMODE_BLEND);
                     SDL_SetTextureAlphaMod(popupWindowTex, kQuitWindowAlpha);
                     renderFrame(ctx.ren, popupWindowTex, *popupWindow, modal);
                     SDL_SetTextureAlphaMod(popupWindowTex, 255);
-                } else if (!UnifiedMenu::enabled()) {
+                } else {
                     SDL_SetRenderDrawColor(ctx.ren, 26, 32, 42, kQuitWindowAlpha);
                     SDL_RenderFillRect(ctx.ren, &modal);
                     SDL_SetRenderDrawColor(ctx.ren, 170, 190, 220, 255);
@@ -1113,14 +1128,14 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                 TitleMenuText::centered(ctx.ren,{content.x+titlePad,content.y+titlePad,
                     std::max(1,content.w-2*titlePad),std::max(1,titleBottom-content.y-titlePad)},2.f*quitScale(),quitMenu.title);
 
-                SDL_Rect resumeBtn = buttonAnimations.drawRect(10, quitResumeBtnRect(modal), closeMenuSel == 0,
+                SDL_Rect resumeBtn = buttonAnimations.drawRect(10, quitResumeBtnRect(modal), (UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 0),
                     ctx.win, titleOutput.width, titleOutput.height);
-                SDL_Rect closeBtn = buttonAnimations.drawRect(11, quitCloseBtnRect(modal), closeMenuSel == 1,
+                SDL_Rect closeBtn = buttonAnimations.drawRect(11, quitCloseBtnRect(modal), (UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 1),
                     ctx.win, titleOutput.width, titleOutput.height);
                 if(UnifiedMenu::enabled()) {
-                    UnifiedMenu::button(ctx.ren,resumeBtn,closeMenuSel==0,false,255,false);
+                    UnifiedMenu::button(ctx.ren,resumeBtn,(UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 0),false,255,false);
                     UnifiedMenu::label(ctx.ren,resumeBtn,UnifiedMenu::Icon::Back,quitMenu.control("resume").label);
-                    UnifiedMenu::button(ctx.ren,closeBtn,closeMenuSel==1,true,255,false);
+                    UnifiedMenu::button(ctx.ren,closeBtn,(UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 1),true,255,false);
                     UnifiedMenu::label(ctx.ren,closeBtn,UnifiedMenu::Icon::Close,quitMenu.control("close").label);
                 } else {
                 SDL_Texture* popupBtnTex = nullptr;
@@ -1133,15 +1148,15 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
                     renderFrame(ctx.ren, popupBtnTex, *popupBtnFrame, closeBtn);
                     SDL_SetTextureAlphaMod(popupBtnTex, 255);
                 } else {
-                    SDL_SetRenderDrawColor(ctx.ren, closeMenuSel == 0 ? 120 : 70, 95, 85, kQuitButtonAlpha);
+                    SDL_SetRenderDrawColor(ctx.ren, (UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 0) ? 120 : 70, 95, 85, kQuitButtonAlpha);
                     SDL_RenderFillRect(ctx.ren, &resumeBtn);
-                    SDL_SetRenderDrawColor(ctx.ren, closeMenuSel == 1 ? 120 : 70, 70, 75, kQuitButtonAlpha);
+                    SDL_SetRenderDrawColor(ctx.ren, (UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 1) ? 120 : 70, 70, 75, kQuitButtonAlpha);
                     SDL_RenderFillRect(ctx.ren, &closeBtn);
                 }
                 // Keep selection opacity consistent regardless of textured/fallback button path.
                 SDL_SetRenderDrawColor(ctx.ren, 255, 255, 255, kQuitSelectAlpha);
-                SDL_Rect selectedBtn = (closeMenuSel == 0) ? resumeBtn : closeBtn;
-                SDL_RenderFillRect(ctx.ren, &selectedBtn);
+                SDL_Rect selectedBtn = ((UiHoverInput::allowsKeyboardSelection() && closeMenuSel == 0)) ? resumeBtn : closeBtn;
+                if(UiHoverInput::allowsKeyboardSelection())SDL_RenderFillRect(ctx.ren, &selectedBtn);
                 SDL_SetRenderDrawBlendMode(ctx.ren, SDL_BLENDMODE_NONE);
                 SDL_SetRenderDrawColor(ctx.ren, 190, 200, 220, 255);
                 SDL_RenderRect(ctx.ren, &resumeBtn);
@@ -1178,12 +1193,22 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
             }
         }
 #endif
+#if PLATFORMER_IOS
+        if(!closeMenuOpen) {
+            const auto close=closeTouchRect();
+            UnifiedMenu::ScopedSkin closeSkin(ctx.ren,&titleControlBlur);
+            UnifiedMenu::button(ctx.ren,close,false,true,255,false);
+            const int pad=std::max(2,close.w/6);
+            UnifiedMenu::icon(ctx.ren,UnifiedMenu::Icon::Close,
+                SDL_Rect{close.x+pad,close.y+pad,close.w-2*pad,close.h-2*pad},SDL_Color{255,255,255,255});
+        }
+#endif
         if (defaultShowFpsCounter) {
             const auto layout=titleLayout();
             const int gap=TitleMenuLayout::gap(layout), right=titleOutput.width-safeInset()-gap;
             const int top=safeInset()+gap;
-            const auto logo=useNewTitleMenu?TitleMenuLayout::logoBounds(layout,titleMenu.image("logo").width,
-                titleMenu.image("logo").height,titleMenu.number("logo_y")):layout.logo;
+            const auto logo=TitleMenuLayout::logoBounds(layout,titleMenu.number("logo_width"),
+                titleMenu.number("logo_height"),titleMenu.number("logo_y"));
             const int maxH=std::max(1,std::min(titleOutput.height-top-safeInset(),
                 int(std::lround(60.f*layout.textScale))));
             int maxW=std::max(0,std::min((titleOutput.width-2*safeInset())/4,right-safeInset()));
@@ -1204,10 +1229,10 @@ FrontendAction runFrontendMenu(FrontendMenuContext& ctx, bool settingsOnly, bool
         SDL_SetRenderDrawColor(ctx.ren, 118, 225, 255, 255); // #76e1ff
         SDL_RenderClear(ctx.ren);
         SDL_RenderCopy(ctx.ren, gameTarget, nullptr, &presentDst);
-        FlushNativeTextOverlay(ctx.ren);
+        FlushNativeTextOverlay(ctx.ren,!closeMenuOpen);
         AudioSystem::pumpEventSfx();
         SDL_RenderPresent(ctx.ren); IosAppSleep::framePresented();
-        titleFrameReady=true;
+        titleFrameReady=!closeMenuOpen;
         FrameRateCaps::wait(frameStartNs,ctx.renderFpsCap ? *ctx.renderFpsCap : 60);
     }
     cleanupMenuAssets();

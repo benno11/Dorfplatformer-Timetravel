@@ -8,6 +8,9 @@ button "Mute All: ${mute_all_audio}" toggle mute_all_audio
 center
 slider "Music Volume" music_volume
 slider "Sound Effects Volume" sfx_volume
+when audio_quality_available
+button "Advanced Audio Settings" menu settingsaudioadvanced
+endwhen
 when platform_ios
 button "Background Audio: ${ios_background_audio}" cycle_ios_background_audio
 text "Lower uses iOS's fixed reduction."

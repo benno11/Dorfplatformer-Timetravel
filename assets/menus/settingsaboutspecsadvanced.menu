@@ -1,0 +1,10 @@
+cut 8 8
+center
+title "Advanced Hardware"
+include settingssidebar
+button "GPU: ${about_gpu_selection}" copy "${about_gpu_selection}"
+button "CPU Cache Line: ${about_cpu_cache}" copy "${about_cpu_cache}"
+button "CPU Features: ${about_cpu_simd}" copy "${about_cpu_simd}"
+button "Connected Controllers: ${about_gamepads}" copy "${about_gamepads}"
+snap center bottom
+button "Back" back settingsaboutspecs

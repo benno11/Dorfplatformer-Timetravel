@@ -1,6 +1,6 @@
 cut 8 8
 center
-title "Placeholder Characters [Experimental]"
+title "Placeholder Characters"
 when character_available
 text "Choose a starter character. All parts remain editable."
 foreach character_presets
@@ -11,7 +11,7 @@ button "${row.name}" character "preset:${row.id}"
 endwhen
 endfor
 otherwise
-text "Enable Experimental Features in General Settings."
+text "Character Creator is unavailable in this edition."
 endwhen
 snap center bottom
-button "Back" menu charactercreator
+button "Back" back charactercreator

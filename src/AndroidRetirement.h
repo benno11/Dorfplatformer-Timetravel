@@ -34,7 +34,7 @@ inline bool menuAllowedWhen(bool retired,const std::string& menu){
 }
 inline bool commandAllowedWhen(bool retired,const std::string& command,const std::string& arg){
     if(!retired)return true;
-    if(command=="menu" || command=="popup")return menuAllowedWhen(retired,arg);
+    if(command=="menu" || command=="popup" || command=="back")return menuAllowedWhen(retired,arg);
     if(command=="toggle" && arg=="level_select_enabled")return false;
     for(const char* blocked:{"get","updater","updater_progress","update_channel","server_update",
         "levels","custom","create_level","edit_level","delete_level","rename_level","resize_level",

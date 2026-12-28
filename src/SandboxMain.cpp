@@ -73,7 +73,7 @@ static int loadGame(int argc, char** argv) {
         MessageBoxW(nullptr,L"platformer.dll or one of its dependencies could not be loaded. Reinstall the complete game package.",L"Game startup failed",MB_OK|MB_ICONERROR);
         if(directory)RemoveDllDirectory(directory);return 1;
     }
-    SandboxUpdates::configureWindows(root);
+    if(!Edition::lite)SandboxUpdates::configureWindows(root);
     using Entry=DFSandboxGameEntry;
     auto entry=reinterpret_cast<Entry>(GetProcAddress(game,"DFGameMain"));
     int result=1;

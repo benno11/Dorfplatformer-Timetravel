@@ -12,4 +12,4 @@ button "Restore Encrypted Backup" save_restore
 button "Copy Backup File Path" backup_path
 button "Delete Saves" menu savedelete
 snap center bottom
-button "Back" menu mainplay
+button "Back" back mainplay

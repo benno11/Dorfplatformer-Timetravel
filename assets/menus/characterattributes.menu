@@ -1,6 +1,6 @@
 cut 8 8
 center
-title "Character Attributes [Experimental]"
+title "Character Attributes"
 when character_available
 text "Movement stats apply while the custom character is enabled."
 button "Visual Build: ${visual_build}" character build
@@ -11,7 +11,7 @@ button "Jump Strength: ${attribute_jump}%" character jump
 button "Gravity: ${attribute_gravity}%" character gravity
 button "Reset Attributes" character reset_attributes
 otherwise
-text "Enable Experimental Features in General Settings."
+text "Character Creator is unavailable in this edition."
 endwhen
 snap center bottom
-button "Back" menu charactercreator
+button "Back" back charactercreator

@@ -1,0 +1,18 @@
+cut 8 8
+center
+title "Controllers"
+include settingssidebar
+snap center top
+button "Controller Input: ${controllers_enabled}" toggle controllers_enabled
+text "Use keyboard, mouse or touch to re-enable controller input." wrap
+text "${controller_scan}" wrap
+text "Detected: ${controller_detected}   Mapped and open: ${controller_mapped}"
+text "Active: ${controller_active}"
+button "Device: ${controller_selected}" controller_next
+text "${controller_status}"
+button "Selected Controller: ${controller_device_toggle}" controller_toggle_device
+text "Device choice applies until disconnect."
+button "Rescan Controllers" controller_rescan
+button "Input Diagnostics" menu settingscontrollerdiagnostics
+snap center bottom
+button "Back" back settingscontrols

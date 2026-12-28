@@ -8,4 +8,4 @@ text "Downloads: ${profile_downloads}"
 text "Likes: ${profile_likes} / Dislikes: ${profile_dislikes}"
 button "View Published Levels" level_creator "${profile_username}"
 snap center bottom
-button "Back" menu "${profile_back}"
+button "Back" back "${profile_back}"

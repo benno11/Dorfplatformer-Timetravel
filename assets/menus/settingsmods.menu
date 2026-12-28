@@ -30,4 +30,4 @@ text "Native mod loader is unavailable."
 endwhen
 button "Logging" menu settingslogging
 snap center bottom
-button "Back" menu settingsextras
+button "Back" back settingsextras

@@ -2,6 +2,7 @@
 #include "Platform.h"
 #include "UiClickRelease.h"
 #include "UiHoverInput.h"
+#include "InputSystem.h"
 #include <SDL3/SDL.h>
 #include <functional>
 #include <utility>
@@ -43,6 +44,9 @@ inline void waitForForeground(SDL_Event* event) {
     std::vector<SDL_Event> deferred;
     while (sleeping) {
         if (!SDL_WaitEvent(event)) { SDL_Delay(50); continue; }
+        if(event->type==SDL_EVENT_GAMEPAD_ADDED||event->type==SDL_EVENT_GAMEPAD_REMOVED||
+           event->type==SDL_EVENT_JOYSTICK_ADDED||event->type==SDL_EVENT_JOYSTICK_REMOVED||
+           event->type==SDL_EVENT_GAMEPAD_REMAPPED)InputSystem::dispatch(*event);
         observe(*event);
         if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_TERMINATING) return;
         if (event->type == SDL_EVENT_RENDER_TARGETS_RESET || event->type == SDL_EVENT_RENDER_DEVICE_RESET ||
@@ -58,7 +62,12 @@ inline void waitForForeground(SDL_Event* event) {
     *event = background;
 }
 inline bool pollEvent(SDL_Event* event, bool enabled = PLATFORMER_IOS != 0) {
-    if (!SDL_PollEvent(event)) return false;
+    while (!InputSystem::pendingEvent(event)) {
+        if(!SDL_PollEvent(event)) { InputSystem::service(); return false; }
+        const bool deliver=InputSystem::dispatch(*event);
+        InputSystem::service();
+        if(deliver) break;
+    }
     UiClickRelease::observe(*event);
     UiHoverInput::observe(*event);
     if (!enabled) return true;
@@ -68,3 +77,5 @@ inline bool pollEvent(SDL_Event* event, bool enabled = PLATFORMER_IOS != 0) {
     return true;
 }
 }
+
+

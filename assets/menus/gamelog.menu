@@ -14,4 +14,4 @@ otherwise
 text "No log messages recorded."
 endwhen
 snap center bottom
-button "Back" menu settingslogging
+button "Back" back settingslogging

@@ -1,6 +1,6 @@
 cut 8 8
 center
-title "Character Creator [Experimental]"
+title "Character Creator"
 when character_available
 when character_file_status
 text "${character_file_status}" wrap
@@ -36,7 +36,7 @@ button "Headwear: ${hat_style}" character hat
 button "Accent: ${accent_color}" character accent
 button "Reset to Default Character" character reset
 otherwise
-text "Enable Experimental Features in General Settings."
+text "Character Creator is unavailable in this edition."
 endwhen
 snap center bottom
-button "Back" menu settingsextras
+button "Back" back settingsextras

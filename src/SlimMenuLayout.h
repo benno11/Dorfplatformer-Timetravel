@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL_rect.h>
+#include "MenuFocus.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -285,6 +286,31 @@ inline ScrollPositions reveal(const Layout& l,size_t item,ScrollPositions scroll
         scroll[col]=reveal(l,item,scroll[col]);
     }
     return clamped(l,scroll);
+}
+// Button indices map to all layout items (including noninteractive labels).
+inline int moveFocus(const Layout& layout,const std::vector<size_t>& items,SDL_Rect exitRect,
+                     int selected,const ScrollPositions& scroll,MenuFocus::Direction direction) {
+    const int exitIndex=int(items.size());
+    selected=std::clamp(selected,0,exitIndex);
+    std::vector<SDL_Rect> rects;
+    rects.reserve(items.size()+1);
+    for(auto i:items)rects.push_back(itemRect(layout,i,scroll));
+    rects.push_back(exitRect);
+    // Follow the scrollable column before moving into fixed footer/header
+    // controls, even when the next row is currently below the viewport.
+    if(MenuFocus::vertical(direction)&&selected<exitIndex&&!layout.fixed[items[selected]]) {
+        const int col=layout.itemColumns[items[selected]];
+        const int next=MenuFocus::move(selected,exitIndex,direction,[&](int i) {
+            return !layout.fixed[items[i]]&&layout.itemColumns[items[i]]==col?rects[i]:SDL_Rect{};
+        });
+        if(next!=selected)return next;
+    }
+    // Sideways navigation only selects visible controls in another column.
+    for(int i=0;i<exitIndex;++i)if(i!=selected) {
+        const auto& r=rects[i];const auto& clip=layout.clips[items[i]];
+        if(r.x>=clip.x+clip.w||r.x+r.w<=clip.x||r.y>=clip.y+clip.h||r.y+r.h<=clip.y)rects[i]={};
+    }
+    return MenuFocus::move(selected,rects,direction);
 }
 inline int scrollColumnAt(const Layout& l,float x,float y) {
     // Side columns take precedence over a full-width shared center zone.

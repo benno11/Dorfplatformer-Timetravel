@@ -15,4 +15,4 @@ button "Override: ${row.override}" override_feature_experiment "${row.id}"
 endwhen
 endfor
 snap center bottom
-button "Back" menu settingsgeneral
+button "Back" back settingsgeneral

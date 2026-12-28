@@ -42,6 +42,7 @@ static MIX_Mixer* g_mix_mixer = nullptr;
 static std::vector<MIX_Track*> g_mix_channels;
 static MIX_Track* g_mix_music_track = nullptr;
 static bool g_mix_initialized = false;
+static int g_mix_voice_limit = 32;
 static float g_music_gain = 1.0f;
 static float g_gameplay_gain = 1.0f;
 struct TrackGain { float volume; bool uiSound; };
@@ -99,7 +100,7 @@ static int mix_find_channel() {
     for (int i = 0; i < (int)g_mix_channels.size(); ++i) {
         if (!g_mix_channels[i] || !MIX_TrackPlaying(g_mix_channels[i])) return i;
     }
-    if(g_mix_channels.size()>=32)return -1;
+    if (g_mix_channels.size() >= static_cast<size_t>(g_mix_voice_limit)) return -1;
     g_mix_channels.push_back(nullptr);
     return (int)g_mix_channels.size() - 1;
 }
@@ -111,7 +112,8 @@ static int Mix_InitCompat(int flags) {
 }
 
 static int Mix_OpenAudioCompat(int frequency, SDL_AudioFormat format, int channels, int chunksize) {
-    (void)chunksize;
+    // SDL may negotiate a different hardware buffer for the selected device.
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(chunksize).c_str());
     if (g_mix_mixer) return 0;
     // Guard against calling without an initialised audio subsystem: on Android
     // this can crash inside the aaudio backend rather than returning an error.
@@ -383,26 +385,31 @@ struct AudioSystem::Impl {
 
 AudioSystem::~AudioSystem() { shutdown(); }
 
-bool AudioSystem::initialize() {
+bool AudioSystem::initialize(bool allowDriverFallback) {
     eventAudio = this;
     if (!impl_) impl_ = new Impl();
     if (impl_->shuttingDown) return false;
     if (impl_->ready) return true;
 
 #if defined(__ANDROID__)
-    impl_->usingJavaBackend = AndroidAudioBridge::initialize();
+    impl_->usingJavaBackend = AndroidAudioBridge::initialize(quality_.voices);
     impl_->ready = impl_->usingJavaBackend;
     applyOutputGain();
     return impl_->ready;
 #endif
 
 #if AUDIO_HAS_SDL3_MIXER
+    g_mix_voice_limit = quality_.voices;
+    const auto openMixer = [&] {
+        return Mix_OpenAudioCompat(quality_.rate, quality_.depth == 32 ? SDL_AUDIO_F32 : SDL_AUDIO_S16,
+                                   quality_.channels, quality_.buffer) == 0;
+    };
     constexpr int mixerFlags = MIX_INIT_MP3;
     impl_->ready = (Mix_InitCompat(mixerFlags) & mixerFlags) == mixerFlags;
     if (impl_->ready) {
-        impl_->ready = (Mix_OpenAudioCompat(44100, MIX_DEFAULT_FORMAT, 2, 2048) == 0);
+        impl_->ready = openMixer();
     }
-    if (!impl_->ready) {
+    if (!impl_->ready && allowDriverFallback) {
         const char* activeDriver = SDL_GetCurrentAudioDriver();
         const std::string firstError = Mix_GetErrorCompat() ? Mix_GetErrorCompat() : "";
         const bool pipewireHotplugFailed =
@@ -443,7 +450,7 @@ bool AudioSystem::initialize() {
                         switchedDriver ? switchedDriver : "<none>");
                 continue;
             }
-            if (Mix_OpenAudioCompat(44100, MIX_DEFAULT_FORMAT, 2, 2048) == 0) {
+            if (openMixer()) {
                 impl_->ready = true;
                 SDL_Log("Audio mixer init recovered with SDL_AUDIODRIVER=%s", driver);
                 break;
@@ -461,8 +468,71 @@ bool AudioSystem::initialize() {
     return impl_->ready;
 }
 
+std::string AudioSystem::qualityOutputDescription() const {
+    if (!isReady()) return "Audio unavailable";
+#if defined(__ANDROID__)
+    return "System-managed output";
+#elif AUDIO_HAS_SDL3_MIXER
+    SDL_AudioSpec actual{};
+    if (g_mix_mixer && MIX_GetMixerFormat(g_mix_mixer, &actual)) {
+        return std::to_string(actual.freq) + " Hz, " +
+            std::to_string(SDL_AUDIO_BITSIZE(actual.format)) + "-bit" +
+            (SDL_AUDIO_ISFLOAT(actual.format) ? " float, " : ", ") +
+            std::to_string(actual.channels) + " ch";
+    }
+#endif
+    return "Output format unavailable";
+}
+
+AudioQuality::ReloadResult AudioSystem::reloadQuality(AudioQuality::Settings requested) {
+    requested = AudioQuality::validated(requested);
+    const auto previous = quality_;
+    if (requested == previous && isReady()) return AudioQuality::ReloadResult::Applied;
+    const bool looping = isLoopingEnabled();
+    const bool globalAssets = !isReady() || (impl_ && impl_->globalAssetsStarted);
+    const bool menuRequested = menuMusicRequested_;
+    const bool halted = musicHalted_;
+    const std::string levelPath = levelMusicPath_;
+    // Reopen only the active driver; never silently fall back to a dummy device
+    // or change the user's driver just to accept an unsupported quality setting.
+    const auto reopen = [&](AudioQuality::Settings settings) {
+        shutdown(); // Joins the asset worker and releases tracks/streams first.
+        quality_ = settings;
+        if (!initialize(false)) return false;
+        setLoopingEnabled(looping);
+        applyVolumes(muted_, musicVolume_, sfxVolume_);
+        applyMenuMusicToggle(false);
+        if (globalAssets) {
+            loadGlobalAssets();
+            finishGameplayAssetLoading();
+        }
+        if (!levelPath.empty()) {
+            loadLevelMusic(levelPath);
+            menuMusicRequested_ = menuRequested;
+        } else {
+            applyMenuMusicToggle(menuRequested && !halted);
+            menuMusicRequested_ = menuRequested;
+        }
+        if (halted) haltMusic();
+        applyOutputGain();
+        if (sleeping_) setSleeping(true);
+        return true;
+    };
+    if (reopen(requested)) return AudioQuality::ReloadResult::Applied;
+    SDL_Log("Audio quality reload failed; restoring previous settings: %s", SDL_GetError());
+    if (reopen(previous)) return AudioQuality::ReloadResult::Restored;
+    shutdown();
+    quality_ = previous;
+    levelMusicPath_ = levelPath;
+    menuMusicRequested_ = menuRequested;
+    musicHalted_ = halted;
+    SDL_Log("Audio quality rollback failed; audio unavailable");
+    return AudioQuality::ReloadResult::Unavailable;
+}
+
 void AudioSystem::shutdown() {
     if (eventAudio == this) { eventAudio = nullptr; SoundEvents::take(); }
+    levelMusicPath_.clear();
     if (!impl_) return;
     if (impl_->shuttingDown) return;
 #if PLATFORMER_IOS
@@ -729,6 +799,7 @@ void AudioSystem::setEditorActive(bool active) {
 
 void AudioSystem::applyMenuMusicToggle(bool menuMusicEnabled) {
     menuMusicRequested_ = menuMusicEnabled;
+    if (menuMusicEnabled) musicHalted_ = false;
     menuMusicEnabled = menuMusicEnabled && !editorActive_;
     if (!isReady() || impl_->shuttingDown) return;
 #if defined(__ANDROID__)
@@ -750,6 +821,8 @@ void AudioSystem::applyMenuMusicToggle(bool menuMusicEnabled) {
 }
 
 void AudioSystem::loadLevelMusic(const std::string& musicPath) {
+    musicHalted_ = false;
+    levelMusicPath_ = musicPath;
     if (!isReady() || impl_->shuttingDown) return;
 #if defined(__ANDROID__)
     if (impl_->usingJavaBackend) {
@@ -759,6 +832,7 @@ void AudioSystem::loadLevelMusic(const std::string& musicPath) {
 #endif
 #if AUDIO_HAS_SDL3_MIXER
     unloadLevelMusic();
+    levelMusicPath_ = musicPath;
     if (musicPath.empty()) return;
     impl_->levelMusic = Mix_LoadMUSCompat(ResolveAssetPath(musicPath).c_str());
     if (impl_->levelMusic) {
@@ -775,6 +849,7 @@ void AudioSystem::loadLevelMusic(const std::string& musicPath) {
 }
 
 void AudioSystem::unloadLevelMusic() {
+    levelMusicPath_.clear();
     if (!impl_) return;
 #if defined(__ANDROID__)
     if (impl_->usingJavaBackend) {
@@ -798,6 +873,7 @@ void AudioSystem::unloadLevelMusic() {
 void AudioSystem::ensureLevelMusic(bool paused, bool deathSequenceActive, bool levelCompleteActive) {
     if (gameplayAssetsReady()) finishGameplayAssetLoading();
     if (!isReady() || impl_->shuttingDown) return;
+    if (!paused && !deathSequenceActive && !levelCompleteActive) musicHalted_ = false;
 #if defined(__ANDROID__)
     if (impl_->usingJavaBackend) {
         AndroidAudioBridge::ensureLevelMusic(paused, deathSequenceActive, levelCompleteActive);
@@ -820,6 +896,7 @@ void AudioSystem::ensureLevelMusic(bool paused, bool deathSequenceActive, bool l
 }
 
 void AudioSystem::haltMusic() {
+    musicHalted_ = true;
     if (!isReady() || impl_->shuttingDown) return;
 #if defined(__ANDROID__)
     if (impl_->usingJavaBackend) {

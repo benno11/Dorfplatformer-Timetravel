@@ -5,6 +5,8 @@
 #include "SlimGameplayStyle.h"
 #include "SlimFpsCounter.h"
 #include "BossTeleport.h"
+#include "BossFightRules.h"
+#include "BossCameraOverride.h"
 #include "SlimMenuSystem.h"
 #include "IosQuickResume.h"
 #include "IosAppSleep.h"
@@ -112,6 +114,7 @@
 #include "GeneratedTerrain.h"
 #include "ButtonAnimation.h"
 #include "PauseAudioSliders.h"
+#include "MenuFocus.h"
 #include "DeathAnimation.h"
 #include "SignpostRendering.h"
 #include "AsyncAssetLoader.h"
@@ -387,24 +390,6 @@ int RunGameApp(int argc, char** argv) {
     auto listAudioDrivers = [&]() {
         return listDrivers(SDL_GetNumAudioDrivers(), SDL_GetAudioDriver);
     };
-    auto listConnectedGamepads = []() -> std::string {
-        int count = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&count);
-        if (!ids || count <= 0) {
-            if (ids) SDL_free(ids);
-            return "<none>";
-        }
-        std::string out;
-        for (int i = 0; i < count; ++i) {
-            SDL_Gamepad* pad = SDL_OpenGamepad(ids[i]);
-            const char* name = pad ? SDL_GetGamepadName(pad) : nullptr;
-            if (!out.empty()) out += ", ";
-            out += name ? name : "<unnamed>";
-            if (pad) SDL_CloseGamepad(pad);
-        }
-        SDL_free(ids);
-        return out.empty() ? "<none>" : out;
-    };
     std::vector<InitAttempt> attempts;
     const bool hasExplicitAudioEnv = configuredAudioDriver() != "<unset>";
     if (!hasExplicitAudioEnv) {
@@ -439,11 +424,9 @@ int RunGameApp(int argc, char** argv) {
         envOrUnset("DISPLAY")!="<unset>",hasVideoDriver("wayland"),hasVideoDriver("x11"));
     for (const auto& driver:choice) {
         const char* name=driver.empty()?nullptr:driver.c_str();
-        attempts.push_back({"video+gamepad",name,SDL_INIT_VIDEO|SDL_INIT_GAMEPAD});
         attempts.push_back({"video only",name,SDL_INIT_VIDEO});
     }
 #else
-    attempts.push_back({"video+gamepad (env defaults)", nullptr, SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
     attempts.push_back({"video only (env defaults)", nullptr, SDL_INIT_VIDEO});
     const bool hasX11 = !envOrUnset("DISPLAY").empty() && envOrUnset("DISPLAY") != "<unset>";
     const bool hasWayland = !envOrUnset("WAYLAND_DISPLAY").empty() && envOrUnset("WAYLAND_DISPLAY") != "<unset>";
@@ -452,11 +435,9 @@ int RunGameApp(int argc, char** argv) {
     const std::string sessionType = envOrUnset("XDG_SESSION_TYPE");
     const bool preferWayland = canWayland && (sessionType == "wayland" || !canX11);
     auto pushWaylandAttempts = [&attempts]() {
-        attempts.push_back({"video+gamepad (wayland)", "wayland", SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
         attempts.push_back({"video only (wayland)", "wayland", SDL_INIT_VIDEO});
     };
     auto pushX11Attempts = [&attempts]() {
-        attempts.push_back({"video+gamepad (x11)", "x11", SDL_INIT_VIDEO | SDL_INIT_GAMEPAD});
         attempts.push_back({"video only (x11)", "x11", SDL_INIT_VIDEO});
     };
     if (preferWayland) {
@@ -480,7 +461,17 @@ int RunGameApp(int argc, char** argv) {
     const std::string initialModernVideoEnv = envOrUnset("SDL_VIDEO_DRIVER");
     const std::string initialAudioEnv = configuredAudioDriver();
     for (const auto& a : attempts) {
-        SDL_Quit();
+        if (SDL_WasInit(0)) SDL_Quit();
+        // Keep OS-native joystick backends and SDL HID support available.
+        // Default priority respects explicit user/environment overrides.
+        SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI, "1", SDL_HINT_DEFAULT);
+        SDL_SetHintWithPriority(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "1", SDL_HINT_DEFAULT);
+#if PLATFORMER_IOS
+        SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_MFI, "1", SDL_HINT_DEFAULT);
+#endif
+#if PLATFORMER_MOBILE
+        SDL_SetHintWithPriority(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0", SDL_HINT_DEFAULT);
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
         // SDL3 reads SDL_VIDEO_DRIVER, not only SDL2's legacy spelling.
         if (a.videoDriver) {
@@ -656,14 +647,6 @@ int RunGameApp(int argc, char** argv) {
     logStartup(std::string("audio drivers available: ") + listAudioDrivers());
     logStartup(std::string("active audio driver: ") +
                (SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "<none>"));
-    if ((SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD) == 0) {
-        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
-            logStartup(std::string("gamepad init attempt failed: ") + sdlErr());
-        } else {
-            logStartup("gamepad init attempt: ok");
-        }
-    }
-    logStartup(std::string("connected gamepads: ") + listConnectedGamepads());
     if (!InitTextRenderer()) {
         SDL_Log("Failed to initialize text renderer with assets/Fonts/Main.ttf");
     }
@@ -682,20 +665,6 @@ int RunGameApp(int argc, char** argv) {
         }
     }
     InputSystem input;
-    input.scanConnected();
-    {
-        InputSystem::DetectionEvent ev;
-        while (input.pollDetectionEvent(ev)) {
-            const char* typeStr = (ev.type == InputSystem::DetectionEvent::Type::Connected) ? "connected" : "disconnected";
-            SDL_Log("controller %s: id=%d name=\"%s\" connected=%d", typeStr, (int)ev.id, ev.name.c_str(), ev.connectedCount);
-        }
-        if (input.hasGamepad()) {
-            const char* name = input.activeGamepadName();
-            SDL_Log("active controller: %s", name ? name : "<unnamed>");
-        } else {
-            SDL_Log("active controller: <none>");
-        }
-    }
     int kBaseScreenW = 1920;
     int kBaseScreenH = 1080;
     int detectedDisplayW = 0;
@@ -776,6 +745,20 @@ int RunGameApp(int argc, char** argv) {
         CrashReporter::stop();
         SDL_Quit();
         return 1;
+    }
+    input.scanConnected();
+    {
+        InputSystem::DetectionEvent ev;
+        while (input.pollDetectionEvent(ev)) {
+            const char* typeStr = (ev.type == InputSystem::DetectionEvent::Type::Connected) ? "connected" : "disconnected";
+            SDL_Log("controller %s: id=%d name=\"%s\" connected=%d", typeStr, (int)ev.id, ev.name.c_str(), ev.connectedCount);
+        }
+        if (input.hasGamepad()) {
+            const char* name = input.activeGamepadName();
+            SDL_Log("active controller: %s", name ? name : "<unnamed>");
+        } else {
+            SDL_Log("active controller: <none>");
+        }
     }
     DisableGameWindowPinning(win);
 #if !PLATFORMER_MOBILE
@@ -1705,6 +1688,7 @@ int RunGameApp(int argc, char** argv) {
     bool showOptionalSidebar = true;
     bool nativeTextResolutionEnabled = true;
     bool waterEffectsEnabled = true;
+    GraphicsEffects::simplified=false;
     bool androidPauseButtonEnabled = TouchPauseButton::defaultAndroidEnabled;
     KeyboardBindings keybinds{};
     int uiScalePercent = UiScale::kDefaultPercent;
@@ -1722,6 +1706,7 @@ int RunGameApp(int argc, char** argv) {
     int musicVolume = 96; // 0..128
     int sfxVolume = 96;   // 0..128
     auto iosBackgroundAudio = IosBackgroundAudio::Mode::Mix;
+    AudioQuality::Settings audioQuality;
     const std::string localClientSettingsPath = Edition::lite ? "client_settings_lite.json" : "client_settings.json";
     const std::string appSaveRootPath = GetAppSaveRootPath();
     bool restartRequested = false;
@@ -1878,6 +1863,7 @@ int RunGameApp(int argc, char** argv) {
             {"show_fps_counter", defaultShowFpsCounter},
             {"fps_counter_mode", FpsCounter::encode(fpsCounterMode)},
             {"water_effects_enabled", waterEffectsEnabled},
+            {"simplified_graphics", GraphicsEffects::simplified},
             {"vsync", vsyncEnabled},
             {"gameplay_fps_cap",gameplayFpsCap},{"render_fps_cap",renderFpsCap},
             {"ui_scale_percent", uiScalePercent},
@@ -1899,7 +1885,10 @@ int RunGameApp(int argc, char** argv) {
             {"mute_all_audio", muteAllAudio},
             {"music_volume", musicVolume},
             {"sfx_volume", sfxVolume},
-            {"ios_background_audio", IosBackgroundAudio::setting(iosBackgroundAudio)}
+            {"ios_background_audio", IosBackgroundAudio::setting(iosBackgroundAudio)},
+            {"quality", {{"sample_rate", audioQuality.rate}, {"pcm_depth", audioQuality.depth},
+                         {"channels", audioQuality.channels}, {"buffer_frames", audioQuality.buffer},
+                         {"max_voices", audioQuality.voices}}}
         };
         settings["controls"] = {
             {"move_left", (int)keybinds.moveLeft},
@@ -1909,6 +1898,7 @@ int RunGameApp(int argc, char** argv) {
             {"jump", (int)keybinds.jump},
             {"pause", (int)keybinds.pause},
             {"android_pause_button_enabled", androidPauseButtonEnabled},
+            {"controllers_enabled", InputSystem::enabled()},
             {"fix_jump_cancellation", movementCfg.fixJumpCancellation}
         };
         settings["gameplay"] = {
@@ -1941,6 +1931,7 @@ int RunGameApp(int argc, char** argv) {
         j["show_optional_sidebar"] = showOptionalSidebar;
         j["native_text_resolution"] = nativeTextResolutionEnabled;
         j["water_effects_enabled"] = waterEffectsEnabled;
+        j["simplified_graphics"] = GraphicsEffects::simplified;
         j["clamp_cam_x"] = clampCamX;
         j["show_fps_counter"] = defaultShowFpsCounter;
         j["fps_counter_mode"] = FpsCounter::encode(fpsCounterMode);
@@ -1964,6 +1955,7 @@ int RunGameApp(int argc, char** argv) {
         j["key_pause"] = (int)keybinds.pause;
         j["android_pause_button_enabled"] = androidPauseButtonEnabled;
         j["graphics_device"] = graphics.state.saved;
+        j["controllers_enabled"] = InputSystem::enabled();
         j["fix_jump_cancellation"] = movementCfg.fixJumpCancellation;
         j["ui_layout_version"] = 1;
         j["ui_scale_percent"] = uiScalePercent;
@@ -2062,6 +2054,8 @@ int RunGameApp(int argc, char** argv) {
                     if (d.contains("vsync") && d["vsync"].is_boolean()) vsyncEnabled = d["vsync"].get<bool>();
                     if (d.contains("water_effects_enabled") && d["water_effects_enabled"].is_boolean())
                         waterEffectsEnabled = d["water_effects_enabled"].get<bool>();
+                    if (d.contains("simplified_graphics") && d["simplified_graphics"].is_boolean())
+                        GraphicsEffects::simplified=d["simplified_graphics"].get<bool>();
                     if (d.contains("level_list_page_size") && d["level_list_page_size"].is_number_integer())
                         levelListPageSize = LevelListPagination::clamp(d["level_list_page_size"].get<int>());
                     if (d.contains("ui_scale_percent") && d["ui_scale_percent"].is_number_integer()) {
@@ -2108,6 +2102,18 @@ int RunGameApp(int argc, char** argv) {
                     if (a.contains("mute_all_audio") && a["mute_all_audio"].is_boolean()) muteAllAudio = a["mute_all_audio"].get<bool>();
                     if (a.contains("music_volume") && a["music_volume"].is_number_integer()) musicVolume = std::clamp(a["music_volume"].get<int>(), 0, 128);
                     if (a.contains("sfx_volume") && a["sfx_volume"].is_number_integer()) sfxVolume = std::clamp(a["sfx_volume"].get<int>(), 0, 128);
+                    if (a.contains("quality") && a["quality"].is_object()) {
+                        const auto& q = a["quality"];
+                        auto readPreset = [&](const char* key, int fallback) {
+                            const auto it = q.find(key);
+                            return it != q.end() && it->is_number_integer() && *it >= 0 && *it <= 100000
+                                ? it->get<int>() : fallback;
+                        };
+                        audioQuality = AudioQuality::validated({
+                            readPreset("sample_rate", audioQuality.rate), readPreset("pcm_depth", audioQuality.depth),
+                            readPreset("channels", audioQuality.channels), readPreset("buffer_frames", audioQuality.buffer),
+                            readPreset("max_voices", audioQuality.voices)});
+                    }
                     if (a.contains("ios_background_audio") && a["ios_background_audio"].is_string())
                         iosBackgroundAudio = IosBackgroundAudio::parse(a["ios_background_audio"].get<std::string>());
                 }
@@ -2120,6 +2126,8 @@ int RunGameApp(int argc, char** argv) {
                     if (c.contains("pause")) keybinds.pause = parseScancode(c["pause"], keybinds.pause);
                     if (c.contains("android_pause_button_enabled") && c["android_pause_button_enabled"].is_boolean())
                         androidPauseButtonEnabled = c["android_pause_button_enabled"].get<bool>();
+                    if (c.contains("controllers_enabled") && c["controllers_enabled"].is_boolean())
+                        InputSystem::setEnabled(c["controllers_enabled"].get<bool>());
                     if (c.contains("fix_jump_cancellation") && c["fix_jump_cancellation"].is_boolean())
                         movementCfg.fixJumpCancellation = c["fix_jump_cancellation"].get<bool>();
                     if (c.contains("slide")) keybinds.moveDown = parseScancode(c["slide"], keybinds.moveDown);
@@ -2208,6 +2216,8 @@ int RunGameApp(int argc, char** argv) {
             if (j.contains("key_pause")) keybinds.pause = parseScancode(j["key_pause"], keybinds.pause);
             if (j.contains("android_pause_button_enabled") && j["android_pause_button_enabled"].is_boolean())
                 androidPauseButtonEnabled = j["android_pause_button_enabled"].get<bool>();
+            if (j.contains("controllers_enabled") && j["controllers_enabled"].is_boolean())
+                InputSystem::setEnabled(j["controllers_enabled"].get<bool>());
             if (j.contains("fix_jump_cancellation") && j["fix_jump_cancellation"].is_boolean())
                 movementCfg.fixJumpCancellation = j["fix_jump_cancellation"].get<bool>();
             if (j.contains("key_slide")) keybinds.moveDown = parseScancode(j["key_slide"], keybinds.moveDown);
@@ -2227,6 +2237,7 @@ int RunGameApp(int argc, char** argv) {
             }
             if(j.contains("gameplay_fps_cap") && j["gameplay_fps_cap"].is_number_integer()) gameplayFpsCap=FrameRateCaps::sanitize(j["gameplay_fps_cap"].get<int>());
             if(j.contains("render_fps_cap") && j["render_fps_cap"].is_number_integer()) renderFpsCap=FrameRateCaps::sanitize(j["render_fps_cap"].get<int>());
+            if(j.contains("simplified_graphics")&&j["simplified_graphics"].is_boolean())GraphicsEffects::simplified=j["simplified_graphics"].get<bool>();
             if (j.contains("water_effects_enabled") && j["water_effects_enabled"].is_boolean()) {
                 waterEffectsEnabled = j["water_effects_enabled"].get<bool>();
             }
@@ -2386,6 +2397,13 @@ int RunGameApp(int argc, char** argv) {
         audio.setBackgroundAudioMode(iosBackgroundAudio);
     };
     applyAudioVolumes();
+    // Existing installs start with their previous defaults; replay stored quality after settings load.
+    if (audioQuality != audio.quality()) {
+        if (audio.reloadQuality(audioQuality) != AudioQuality::ReloadResult::Applied) {
+            audioQuality = audio.quality();
+            saveClientSettings();
+        }
+    }
     auto applyMenuMusicToggle = [&]() {
         audio.applyMenuMusicToggle(menuMusicEnabled);
     };
@@ -2547,7 +2565,6 @@ int RunGameApp(int argc, char** argv) {
                     return;
                 }
                 if (ev.type == SDL_EVENT_GAMEPAD_ADDED || ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
-                    input.handleEvent(ev);
                     InputSystem::DetectionEvent det;
                     while (input.pollDetectionEvent(det)) {
                         const char* typeStr = (det.type == InputSystem::DetectionEvent::Type::Connected) ? "connected" : "disconnected";
@@ -2759,6 +2776,20 @@ int RunGameApp(int argc, char** argv) {
     frontendCtx.musicVolume = &musicVolume;
     frontendCtx.sfxVolume = &sfxVolume;
     frontendCtx.iosBackgroundAudio = &iosBackgroundAudio;
+    frontendCtx.audioQuality = &audioQuality;
+    frontendCtx.applyAudioQuality = [&](AudioQuality::Settings requested) -> std::string {
+        const auto result = audio.reloadQuality(requested);
+        if (result == AudioQuality::ReloadResult::Applied) {
+            audioQuality = audio.quality();
+            audioRecoverFailures = 0;
+            audioRecoveryEnabled = true;
+            saveClientSettings();
+            return "Audio settings applied. " + audio.qualityOutputDescription() + ".";
+        }
+        if (result == AudioQuality::ReloadResult::Restored)
+            return "Audio reload failed. Previous settings restored.";
+        return "Audio unavailable. Previous settings retained; try again.";
+    };
     frontendCtx.uiScalePercent = &uiScalePercent;
     frontendCtx.uiEdgePadding = &uiEdgePadding;
     frontendCtx.uiMenuPadding = &uiMenuPadding;
@@ -2785,8 +2816,9 @@ int RunGameApp(int argc, char** argv) {
         saveClientSettings();
     };
 #if !defined(_WIN32)
-    SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
+    if(!Edition::lite)SandboxUpdates::configureFile(std::filesystem::u8path(ResolveAssetPath("assets/config.json")), ReadUpdateManifest);
 #endif
+    if(!Edition::lite) {
     auto sandboxUpdateStatus = []() {
         DFSandboxUpdateStatus status{}; status.struct_size = sizeof(status);
         if (!SandboxPointers::api().update_status(&status)) {
@@ -2837,6 +2869,7 @@ int RunGameApp(int argc, char** argv) {
         return true; // The healthy broker re-checks and performs the handoff.
 #endif
     };
+    }
     auto applyDynamicResolutionFromWindow = [&](bool force) -> bool {
         int winW = 0, winH = 0;
         getWindowSizeInPixelsCompat(win, winW, winH);
@@ -3019,6 +3052,7 @@ int RunGameApp(int argc, char** argv) {
         std::vector<SDL_FPoint> platformDeltas;
         std::vector<bool> platformCarried;
         std::vector<CameraExclusion::Rect> cameraExclusions;
+        std::vector<SDL_FPoint> bossCameraCenters;
         CameraExclusion::Controller exclusionCamera;
         std::vector<ShellChraker::State> shellChrakerStates;
         std::vector<MovingPlatform::State> movingPlatformStates;
@@ -3102,10 +3136,12 @@ int RunGameApp(int argc, char** argv) {
             objectWaterStates.assign(objects.size(), WaterVisuals::InteractionState{});
             objectIds.clear();
             cameraExclusions.clear();
+            bossCameraCenters.clear();
             objectIds.reserve(objects.size());
             for (const auto& obj : objects) {
                 const int id = parseObjectId(obj.id);
                 objectIds.push_back(id);
+                if (id == ObjectIds::BossCameraOverride) bossCameraCenters.push_back({obj.x, obj.y});
                 if (id == ObjectIds::CameraExclusion || id == ObjectIds::DiagonalCameraExclusion)
                     cameraExclusions.push_back({obj.x - map.tileSize * 0.5f, obj.y - map.tileSize * 0.5f,
                         static_cast<float>(map.tileSize), static_cast<float>(map.tileSize),
@@ -3143,7 +3179,7 @@ int RunGameApp(int argc, char** argv) {
             float vx = 0.0f;
             float vy = 0.0f;
             float hurtFlash = 0.0f;
-            int phase = 0; // world3: 0 wait_near_start, 1 replay_playback, 2 wait_near_fight, 3 fight
+            int phase = 0; // world3: replay/fight stages; main final boss: 0 pending entry, 1 flying
             std::vector<SDL_FPoint> replayPath;
             size_t replayIndex = 0;
             float replayFrameAcc = 0.0f;
@@ -3308,16 +3344,11 @@ int RunGameApp(int argc, char** argv) {
                 bossState.vx = ((bossProfileWorld % 2) == 0) ? -250.0f : 250.0f;
                 bossState.vy = 220.0f + (float)((bossProfileWorld % 3) * 20);
             }
-            if (bossState.sourceWorld == 7) {
-                const float world7MinX = 96.0f + 28.0f;
-                const float world7MaxX = 96.0f + (float)kGameplayViewW - 28.0f;
-                const float minX = std::min(world7MinX, world7MaxX);
-                const float maxX = std::max(world7MinX, world7MaxX);
-                const float rx = (float)std::rand() / (float)RAND_MAX;
-                bossState.x = minX + (maxX - minX) * rx;
-                bossState.y = 32.0f + (float)kGameplayViewH + 28.0f;
+            if (BossFightRules::mainFinalBoss(bossState.sourceWorld, levelId == 59)) {
+                // Pick the first random X only when the actual boss camera is available.
+                bossState.phase = 0;
                 bossState.vx = 0.0f;
-                bossState.vy = -320.0f;
+                bossState.vy = -BossFightRules::finalSpeed;
             }
             if (levelId == 59) {
                 bossState.x = mapW * 0.5f;
@@ -3343,9 +3374,13 @@ int RunGameApp(int argc, char** argv) {
             if (bossState.sourceWorld == 4) {
                 bossState.rainbowTimer = 0.0f;
             }
-            const float spawnBossW = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-            const float spawnBossH = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-            (void)ejectBossFromSolid(bossState.x, bossState.y, spawnBossW, spawnBossH);
+            if (BossFightRules::harmlessContact(bossState.sourceWorld, levelId == 59)) {
+                bossState.maxHealth = bossState.health = BossFightRules::world5Health;
+            }
+            if (!BossFightRules::mainFinalBoss(bossState.sourceWorld, levelId == 59)) {
+                const float spawnBossSize = bossState.sourceWorld == 7 ? 56.0f : 28.0f;
+                (void)ejectBossFromSolid(bossState.x, bossState.y, spawnBossSize, spawnBossSize);
+            }
         };
         struct DemoRuntimeState {
             bool enabled = false;
@@ -3803,6 +3838,7 @@ int RunGameApp(int argc, char** argv) {
                 meta.area = std::clamp(mj.value("area", meta.area), 0, 3);
                 meta.time = std::clamp(mj.value("time", meta.time), 0, 4);
                 meta.bouncyTile12 = mj.value("bouncy_tile_12", meta.bouncyTile12);
+                meta.useInDevelopmentFeatures = mj.value("use_in_development_features", meta.useInDevelopmentFeatures);
                 map.bouncyTile12 = meta.bouncyTile12;
                 levelManager.applyLevelConfig(meta);
                 meta.entitySpawnPos = mj.value("entity_spawn_pos", meta.entitySpawnPos);
@@ -3935,10 +3971,13 @@ int RunGameApp(int argc, char** argv) {
                     secretExplosions.push_back(ex);
                 }
             }
-            if (bossState.active) {
-                const float bossW = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-                const float bossH = (bossState.sourceWorld == 7) ? 56.0f : 28.0f;
-                (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
+            if (BossFightRules::harmlessContact(bossState.sourceWorld, loadedLevelId() == 59)) {
+                bossState.health = BossFightRules::restoreWorld5Health(bossState.health, bossState.maxHealth);
+                bossState.maxHealth = BossFightRules::world5Health;
+            }
+            if (bossState.active && !BossFightRules::mainFinalBoss(bossState.sourceWorld, loadedLevelId() == 59)) {
+                const float bossSize = bossState.sourceWorld == 7 ? 56.0f : 28.0f;
+                (void)ejectBossFromSolid(bossState.x, bossState.y, bossSize, bossSize);
             }
             refreshEndSignState();
             currentLevelId = loadedLevelId();
@@ -4875,7 +4914,7 @@ int RunGameApp(int argc, char** argv) {
                         {"slideDirection",player.slideDirection},{"tilePushDirection",player.tilePushDirection},{"tile12BounceActive",player.tile12BounceActive},
                         {"jumpAscent",player.jumpAscent}}},
                     {"meta", {{"world",meta.world},{"area",meta.area},{"time",meta.time},{"wrap_x",wrapTriggerXActive},{"wrap_y",wrapTriggerYActive},
-                        {"theme_override",meta.themeOverride},{"bouncy_tile_12",meta.bouncyTile12}}},
+                        {"theme_override",meta.themeOverride},{"bouncy_tile_12",meta.bouncyTile12},{"use_in_development_features",meta.useInDevelopmentFeatures}}},
                     {"checkpoint", {{"active",checkpointActive},{"level_path",checkpointLevelPath},{"tile_x",checkpointTileX},{"tile_y",checkpointTileY}}},
                     {"active_button_world_areas",levelManager.activeButtonWorldAreas()},
                     {"level_timer_seconds",levelTimerSeconds},{"lives_count",livesCount},{"score_count",scoreCount},{"coin_count",levelManager.coinCount()},
@@ -4920,6 +4959,13 @@ int RunGameApp(int argc, char** argv) {
         saveQuickResume();
 
         while (levelRunning) {
+            // Menus and debug tools keep a visible pointer; ordinary play does not.
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+            const bool showCursor=paused||!mainWindowFocused||showDetailedDebugger||debugFreeCamera.active;
+            if(SDL_CursorVisible()!=showCursor) {
+                if(showCursor)SDL_ShowCursor();else SDL_HideCursor();
+            }
+#endif
             if (assetLoadCanceled) { running = false; break; }
             if (!debugToolsEnabled() && debugWin && debugWin != win) {
                 showDetailedDebugger = false;
@@ -4938,7 +4984,7 @@ int RunGameApp(int argc, char** argv) {
                 debugFreeCamera.active=false;
                 exclusionCamera.reset();
             }
-            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures));
+            const MovementConfig activeMovement = CharacterCreator::movementFor(characterAppearance, movementCfg, !Edition::lite);
             if (updateDue && !paused) spikeImpact.remaining = std::max(0.0f, spikeImpact.remaining - dt);
             if (updateDue && !paused) {
                 for (auto it = bumperImpacts.begin(); it != bumperImpacts.end();) {
@@ -5255,25 +5301,24 @@ int RunGameApp(int argc, char** argv) {
                 generatedTerrain.reset();
                 touchControlBackdrop.reset();
             }
+            // Input focus belongs to the most recent physical device.
+            if(paused&&e.type==SDL_EVENT_KEY_DOWN&&e.key.repeat&&!UiHoverInput::allowsKeyboardSelection())continue;
             const bool slidersInteractive=paused && !pauseMenuClosing && pauseMenuAnim>=0.98f;
             if (slidersInteractive) {
                 bool changed=false;
                 bool consumed=pauseAudioSliders.input(e,win,kBaseScreenW,kBaseScreenH,musicVolume,sfxVolume,pauseSelection,changed);
-                const bool key=e.type==SDL_EVENT_KEY_DOWN;
-                const bool pad=e.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-                const bool up=(key && e.key.key==SDLK_UP) || (pad && e.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_UP);
-                const bool down=(key && e.key.key==SDLK_DOWN) || (pad && e.gbutton.button==SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-                if(up || down) {
-                    if(down) pauseSelection=pauseSelection<4?4:5;
-                    else pauseSelection=pauseSelection==5?4:0;
-                    consumed=true;
-                } else if(pauseSelection>=4) {
-                    const bool left=InputSystem::isLeftEvent(e),right=InputSystem::isRightEvent(e);
-                    if(left || right) {
+                const auto direction=MenuFocus::fromEvent(e);
+                if(direction!=MenuFocus::Direction::None) {
+                    if(pauseSelection>=4 && !MenuFocus::vertical(direction)) {
                         int& volume=pauseSelection==4?musicVolume:sfxVolume;
-                        const int next=std::clamp(volume+(right?4:-4),0,128);
-                        changed=changed || volume!=next;volume=next;consumed=true;
+                        const int next=std::clamp(volume+(direction==MenuFocus::Direction::Right?4:-4),0,128);
+                        changed=changed || volume!=next;volume=next;
+                    } else {
+                        const std::array<SDL_Rect,6> controls{{pauseBtnContinue,pauseBtnRestart,pauseBtnExit,pauseBtnSettings,
+                            pauseAudioSliders.rows[0],pauseAudioSliders.rows[1]}};
+                        pauseSelection=MenuFocus::move(pauseSelection,controls,direction);
                     }
+                    consumed=true;
                 }
                 if(changed) { applyAudioVolumes(); pauseVolumeDirty=true; }
                 if(pauseVolumeDirty && !pauseAudioSliders.dragging()) {saveClientSettings();pauseVolumeDirty=false;}
@@ -5286,7 +5331,6 @@ int RunGameApp(int argc, char** argv) {
                 UiClickRelease::request();
                 continue;
             }
-            input.handleEvent(e);
             {
                 InputSystem::DetectionEvent ev;
                 while (input.pollDetectionEvent(ev)) {
@@ -5587,14 +5631,11 @@ int RunGameApp(int argc, char** argv) {
                     togglePauseMenu();
                 }
                 if (paused) {
-                    if (e.key.key == SDLK_UP) pauseSelection = 3;
-                    if (e.key.key == SDLK_DOWN && pauseSelection == 3) pauseSelection = 0;
-                    if (e.key.key == SDLK_LEFT || e.key.key == SDLK_a) {
-                        pauseSelection = pauseSelection == 3 || pauseSelection == 0 ? 3 : pauseSelection - 1;
-                    }
-                    if (e.key.key == SDLK_RIGHT || e.key.key == SDLK_d) {
-                        pauseSelection = pauseSelection == 3 ? 0 : std::min(2, pauseSelection + 1);
-                    }
+                    auto direction=MenuFocus::fromEvent(e);
+                    if(e.key.key==SDLK_a)direction=MenuFocus::Direction::Left;
+                    if(e.key.key==SDLK_d)direction=MenuFocus::Direction::Right;
+                    const std::array<SDL_Rect,4> controls{{pauseBtnContinue,pauseBtnRestart,pauseBtnExit,pauseBtnSettings}};
+                    pauseSelection=MenuFocus::move(pauseSelection,controls,direction);
                     if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) {
                         handlePauseSelect(pauseSelection);
                     }
@@ -5602,16 +5643,12 @@ int RunGameApp(int argc, char** argv) {
             }
             if (!isKeyPauseToggleEvent && !levelCompleteActive && InputSystem::isPauseToggleEvent(e)) {
                 togglePauseMenu();
+                continue; // Start must not also activate Resume after opening Pause.
             }
+            if (paused && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button==SDL_GAMEPAD_BUTTON_EAST) {closePauseMenu();continue;}
             if (paused && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) pauseSelection = 3;
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN && pauseSelection == 3) pauseSelection = 0;
-            }
-            if (paused && InputSystem::isLeftEvent(e)) {
-                pauseSelection = pauseSelection == 3 || pauseSelection == 0 ? 3 : pauseSelection - 1;
-            }
-            if (paused && InputSystem::isRightEvent(e)) {
-                pauseSelection = pauseSelection == 3 ? 0 : std::min(2, pauseSelection + 1);
+                const std::array<SDL_Rect,4> controls{{pauseBtnContinue,pauseBtnRestart,pauseBtnExit,pauseBtnSettings}};
+                pauseSelection=MenuFocus::move(pauseSelection,controls,MenuFocus::fromEvent(e));
             }
             if (paused && InputSystem::isAcceptEvent(e)) {
                 handlePauseSelect(pauseSelection);
@@ -5743,6 +5780,9 @@ int RunGameApp(int argc, char** argv) {
                         gameOver.uiEdgePadding=&uiEdgePadding;
                         gameOver.uiMenuPadding=&uiMenuPadding;
                         gameOver.pausedGameplayBackdrop=&gameOverBackdrop;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+                        SDL_ShowCursor();
+#endif
                         (void)RunSlimMenu(gameOver,"gameover");
                     }
                     returnToSelect = true;
@@ -6983,7 +7023,9 @@ int RunGameApp(int argc, char** argv) {
             }
 
             if (bossState.active && bossState.activationCooldown <= 0.0f && !levelCompleteActive) {
+                const bool mainFinalBoss = BossFightRules::mainFinalBoss(bossState.sourceWorld, isSecretBossLevel);
                 auto applyBossContactDamageToPlayer = [&]() -> bool {
+                    if (BossFightRules::harmlessContact(bossState.sourceWorld, isSecretBossLevel)) return false;
                     if (absorbShieldDamage()) return false;
                     const bool hasCoins = levelManager.coinCount() > 0;
                     if (hasCoins) {
@@ -7004,8 +7046,10 @@ int RunGameApp(int argc, char** argv) {
                     beginDeathSequence();
                     return true;
                 };
-                auto applyBossDamage = [&](int amount) {
-                    if (amount <= 0 || !bossState.active) return;
+                auto applyBossDamage = [&](int amount) -> bool {
+                    if (amount <= 0 || !bossState.active ||
+                        BossFightRules::flashingImmune(bossState.sourceWorld, isSecretBossLevel,
+                            bossState.rainbowTimer, bossState.hurtFlash)) return false;
                     const int oldHp = bossState.health;
                     bossState.health = std::max(0, bossState.health - amount);
                     if (bossState.health < oldHp) {
@@ -7056,6 +7100,7 @@ int RunGameApp(int argc, char** argv) {
                             startLevelCompleteSequence();
                         }
                     }
+                    return true;
                 };
 
                 const bool bossUsesFinalAnimation = (bossState.sourceWorld == 7);
@@ -7066,7 +7111,7 @@ int RunGameApp(int argc, char** argv) {
                 const float halfH = bossH * 0.5f;
                 // A teleporting World 4 boss is repaired only by the
                 // viewport-aware search below, never the unrestricted ejector.
-                if (bossState.sourceWorld != 4 || bossState.rainbowTimer <= 0.f)
+                if (!mainFinalBoss && (bossState.sourceWorld != 4 || bossState.rainbowTimer <= 0.f))
                     (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
                 const float secretCenterX = (float)(map.w * map.tileSize) * 0.5f;
                 const float secretCenterY = (float)(map.h * map.tileSize) * 0.5f;
@@ -7124,6 +7169,8 @@ int RunGameApp(int argc, char** argv) {
                     }
                 }
                 const bool hasBossCameraLock =
+                    (LevelAllowsInDevelopmentFeatures(meta) && !bossCameraCenters.empty() &&
+                     (bossState.sourceWorld != 3 || bossState.phase == 3)) ||
                     isSecretBossLevel ||
                     (bossState.sourceWorld == 1 || bossState.sourceWorld == 2) ||
                     (bossState.sourceWorld == 4) ||
@@ -7152,6 +7199,9 @@ int RunGameApp(int argc, char** argv) {
                         lockCx = 2528.0f + kGameplayViewW * 0.5f;
                         lockCy = 976.0f + kGameplayViewH * 0.5f;
                     }
+                    const auto overrideCenter = BossCameraOverride::resolve({lockCx, lockCy}, bossCameraCenters, LevelAllowsInDevelopmentFeatures(meta));
+                    lockCx = overrideCenter.x;
+                    lockCy = overrideCenter.y;
                     const float bossMinCamX = (minCamXOverride >= 0.0f)
                         ? std::max((float)map.tileSize, minCamXOverride)
                         : (float)map.tileSize;
@@ -7203,7 +7253,7 @@ int RunGameApp(int argc, char** argv) {
                 }
                 if (arenaLeft > arenaRight) std::swap(arenaLeft, arenaRight);
                 if (arenaTop > arenaBottom) std::swap(arenaTop, arenaBottom);
-                auto visibleBossCenters = [&]() {
+                auto resolvedBossView = [&]() {
                     auto view=bossViewport;
                     // Predict the render camera without changing its state. An
                     // exclusion object may move the locked view away from its target.
@@ -7214,6 +7264,10 @@ int RunGameApp(int argc, char** argv) {
                             verticalWrapActive?static_cast<float>(map.h*map.tileSize):0.f);
                         if (resolved.resolved) view={resolved.x,resolved.y,resolved.x+kGameplayViewW,resolved.y+kGameplayViewH};
                     }
+                    return view;
+                };
+                auto visibleBossCenters = [&]() {
+                    auto view=resolvedBossView();
                     if (!gameplayWrapX) {
                         view.left=std::max(0.f,view.left);
                         view.right=std::min(static_cast<float>(map.w*map.tileSize),view.right);
@@ -7225,17 +7279,14 @@ int RunGameApp(int argc, char** argv) {
                     return BossTeleport::centers(view,bossW,bossH);
                 };
                 auto bossTeleportSolid = [&](float x,float y) { return bossRectHitsSolid(x,y,bossW,bossH); };
-                auto relocateBoss = [&](bool bottomEntry) {
+                auto relocateBoss = [&]() {
                     const auto allowed=visibleBossCenters();
                     auto preferred=BossTeleport::intersect(allowed,
                         BossTeleport::centers({arenaLeft,arenaTop,arenaRight,arenaBottom},bossW,bossH,0.f));
                     if (!BossTeleport::valid(preferred)) preferred=allowed;
                     if (BossTeleport::valid(preferred)) {
-                        if (bottomEntry) preferred.top=preferred.bottom;
-                        else {
-                            preferred.top+=(preferred.bottom-preferred.top)*.5f;
-                            preferred=BossTeleport::inset(preferred,20.f);
-                        }
+                        preferred.top+=(preferred.bottom-preferred.top)*.5f;
+                        preferred=BossTeleport::inset(preferred,20.f);
                     }
                     const auto destination=BossTeleport::find(allowed,preferred,{bossState.x,bossState.y},
                         std::max(1.f,map.tileSize*.25f),bossTeleportSolid,
@@ -7250,31 +7301,30 @@ int RunGameApp(int argc, char** argv) {
                 // A resize or changing collision tile during the flash can
                 // invalidate a previously legal destination. Revalidate it.
                 if (world4RainbowActive && BossTeleport::blocked(visibleBossCenters(),
-                    {bossState.x,bossState.y},bossTeleportSolid)) (void)relocateBoss(false);
+                    {bossState.x,bossState.y},bossTeleportSolid)) (void)relocateBoss();
                 if (bossCanMoveAndTakeDamage && !world4RainbowActive) {
                     if (isSecretBossLevel) {
                         bossState.x = secretCenterX;
                         bossState.y = secretCenterY;
                         bossState.vx = 0.0f;
                         bossState.vy = 0.0f;
-                    } else if (bossState.sourceWorld == 7) {
-                        const int bossHitW = (int)std::lround(bossW);
-                        const int bossHitH = (int)std::lround(bossH);
-                        const float prevY = bossState.y;
-                        bossState.vy += bossGravity * dt;
-                        bossState.y += bossState.vy * dt;
-                        if (RectHitsBossSolid(map, bossState.x - halfW, bossState.y - halfH, bossHitW, bossHitH)) {
-                            bossState.y = prevY;
-                            bossState.vy = -bossState.vy;
-                        }
-                        if (bossState.y + halfH < arenaTop) {
-                            // Re-enter from the lowest free on-screen position.
-                            // If no destination exists, move back toward the
-                            // view instead of teleporting through an obstacle.
-                            if (relocateBoss(true)) bossState.vy = -std::fabs(bossState.vy);
-                            else bossState.vy = std::max(1.f,std::fabs(bossState.vy));
-                        }
-                        (void)ejectBossFromSolid(bossState.x, bossState.y, bossW, bossH);
+                    } else if (mainFinalBoss) {
+                        // Flight uses the visible sprite bounds instead of the inset arena.
+                        // Terrain, boss barriers and the normal in-view teleport rule do not apply.
+                        const Frame* frame = bossFinalNormalFrame ? bossFinalNormalFrame :
+                            (bossState.hurtFlash > 0.0f && bossHurtFrame ? bossHurtFrame : bossNormalFrame);
+                        const auto size = frame ? BossFightRules::finalSpriteSize(
+                            frame->rotated ? frame->rect.h : frame->rect.w,
+                            frame->rotated ? frame->rect.w : frame->rect.h) : BossFightRules::Size{56,56};
+                        const auto flight = BossFightRules::advanceFinalFlight(
+                            {{bossState.x,bossState.y},bossState.vy,bossState.phase == 1},
+                            resolvedBossView(), size.w * .5f, size.h * .5f, dt,
+                            [] { return float(std::rand()) / float(RAND_MAX); });
+                        bossState.x = flight.center.x;
+                        bossState.y = flight.center.y;
+                        bossState.vx = 0.0f;
+                        bossState.vy = flight.vy;
+                        bossState.phase = flight.entered ? 1 : 0;
                     } else {
                         const int bossHitW = (int)std::lround(bossW);
                         const int bossHitH = (int)std::lround(bossH);
@@ -7395,7 +7445,11 @@ int RunGameApp(int argc, char** argv) {
                 const float by = bossState.y - halfH;
                 float testBx = bx;
                 float testBy = by;
-                const bool overlap = overlapPlayerWithWrappedRect(bx, by, bossW, bossH, testBx, testBy);
+                // Do not wrap the off-screen main boss back into the player's hitbox.
+                const bool overlap = mainFinalBoss
+                    ? (player.x + player.w > bx && player.x < bx + bossW &&
+                       player.y + player.h > by && player.y < by + bossH)
+                    : overlapPlayerWithWrappedRect(bx, by, bossW, bossH, testBx, testBy);
                 bool secretTouchingBoss = overlap;
                 if (isSecretBossLevel && !secretTouchingBoss) {
                     const float playerCx = player.x + player.w * 0.5f;
@@ -7418,16 +7472,21 @@ int RunGameApp(int argc, char** argv) {
                             if (applyBossContactDamageToPlayer()) continue;
                         }
                     } else {
-                        if (bossState.sourceWorld == 1) {
+                        if (BossFightRules::contactAttacksFromAllDirections(bossState.sourceWorld, isSecretBossLevel)) {
                             if (bossState.bossPlayerContactCooldown <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
-                                player.y = testBy - (float)player.h;
-                                player.externalVerticalImpulse(-1000.0f);
-                                player.onGround = false;
-                                playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
+                                // World 5 side/bottom hits leave the player's movement intact.
+                                // Retain the existing bounce for World 1 and downward stomps.
+                                if (bossState.sourceWorld == 1 || (!player.onGround && player.vy > 0.0f &&
+                                    player.y + player.h * .5f < testBy + halfH)) {
+                                    player.y = testBy - (float)player.h;
+                                    player.externalVerticalImpulse(-1000.0f);
+                                    player.onGround = false;
+                                    playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
+                                }
                                 bossState.bossPlayerContactCooldown = 0.12f;
                                 applyBossDamage(1);
                                 audio.playBumperSfx();
-                                continue;
+                                if (bossState.sourceWorld == 1) continue;
                             }
                         } else {
                             // Any airborne downward contact is an attack. A speed
@@ -7440,12 +7499,13 @@ int RunGameApp(int argc, char** argv) {
                                 player.onGround = false;
                                 playerInvincibleTimer = std::max(playerInvincibleTimer, 0.12f);
                                 bossState.bossPlayerContactCooldown = 0.12f;
-                                applyBossDamage(1);
-                                if (bossState.active && bossState.sourceWorld == 4) {
+                                const bool damaged = applyBossDamage(1);
+                                if (damaged && bossState.active && bossState.sourceWorld == 4) {
                                     bossState.rainbowTimer = 3.0f;
-                                    (void)relocateBoss(false);
-                                } else if (bossState.active && bossState.sourceWorld == 7) {
-                                    if (relocateBoss(true)) bossState.vy = -std::fabs(bossState.vy);
+                                    (void)relocateBoss();
+                                } else if (damaged && bossState.active && mainFinalBoss) {
+                                    // Finish a downward pass before choosing the next random entry.
+                                    BossFightRules::knockDown(bossState.vy);
                                 }
                                 audio.playBumperSfx();
                             } else if (!stomp && playerInvincibleTimer <= 0.0f && player.slideTime <= 0.0f && levelLoadDeathGraceTimer <= 0.0f) {
@@ -7779,7 +7839,7 @@ int RunGameApp(int argc, char** argv) {
         RENDER_ONLY:
         if (paused || !mainWindowFocused) hairMouse.release(characterParts);
         if (updateDue && !paused) {
-            if (ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled) {
+            if (!Edition::lite && characterAppearance.enabled) {
                 const bool hairSliding = player.slideTime > 0.0f;
                 const float hairHeight = hairSliding ? std::max(1.0f, std::round(player.h * 0.65f)) : (float)player.h;
                 const CharacterCreator::HairPhysics::Box hairPlayer{player.x, player.y + player.h - hairHeight, (float)player.w, hairHeight};
@@ -7833,7 +7893,9 @@ int RunGameApp(int argc, char** argv) {
             endSignState.phase != EndSignPhase::Done;
         const bool forceBossCamera =
             bossState.active &&
-            (renderSecretBossLevel ||
+            ((LevelAllowsInDevelopmentFeatures(meta) && !bossCameraCenters.empty() &&
+                     (bossState.sourceWorld != 3 || bossState.phase == 3)) ||
+             renderSecretBossLevel ||
              bossState.sourceWorld == 1 ||
              bossState.sourceWorld == 2 ||
              bossState.sourceWorld == 4 ||
@@ -7862,6 +7924,9 @@ int RunGameApp(int argc, char** argv) {
             forcedBossCameraY = 976.0f + kGameplayViewH * 0.5f;
         }
         if (forceBossCamera) {
+            const auto overrideCenter = BossCameraOverride::resolve({forcedBossCameraX, forcedBossCameraY}, bossCameraCenters, LevelAllowsInDevelopmentFeatures(meta));
+            forcedBossCameraX = overrideCenter.x;
+            forcedBossCameraY = overrideCenter.y;
             const float bossMinCamX = (minCamXOverride >= 0.0f)
                 ? std::max((float)map.tileSize, minCamXOverride)
                 : (float)map.tileSize;
@@ -8232,7 +8297,7 @@ int RunGameApp(int argc, char** argv) {
             // Wrap controls affect wrap state through levelWrap*Enabled(). They
             // are editor-only triggers and must not borrow an entity frame (or
             // the fallback frame) during gameplay.
-            if (isWrapControl || objId == ObjectIds::CameraExclusion || objId == ObjectIds::DiagonalCameraExclusion || LevelParameters::definition(objId)) continue;
+            if (isWrapControl || objId == ObjectIds::CameraExclusion || objId == ObjectIds::DiagonalCameraExclusion || objId == ObjectIds::BossCameraOverride || LevelParameters::definition(objId)) continue;
             const auto objectCopies = [&](float width, float height) {
                 return ObjectWrapping::copies(obj.x,obj.y,width,height,camX,camY,worldViewW,worldViewH,
                     renderWrapX ? static_cast<float>(map.w*map.tileSize) : 0.0f,
@@ -8434,16 +8499,15 @@ int RunGameApp(int argc, char** argv) {
             if (bossUsesFinalAnimation && bf) {
                 const int srcW = bf->rotated ? bf->rect.h : bf->rect.w;
                 const int srcH = bf->rotated ? bf->rect.w : bf->rect.h;
-                const double safeW = (double)std::max(1, srcW);
-                const double safeH = (double)std::max(1, srcH);
-                const double scale = std::max(56.0 / safeW, 56.0 / safeH); // cover 56x56 hitbox
-                dstW = std::max(56, (int)std::lround(safeW * scale));
-                dstH = std::max(56, (int)std::lround(safeH * scale));
+                const auto size = BossFightRules::finalSpriteSize(srcW, srcH);
+                dstW = size.w;
+                dstH = size.h;
             }
+            const bool mainFinalBoss = BossFightRules::mainFinalBoss(bossState.sourceWorld, renderSecretBossLevel);
             const auto bossCopies = WrappedView::copies(bossState.x - dstW * 0.5f, bossState.y - dstH * 0.5f,
                 static_cast<float>(dstW), static_cast<float>(dstH), camX, camY, worldViewW, worldViewH,
-                renderWrapX ? static_cast<float>(map.w * map.tileSize) : 0.0f,
-                renderWrapY ? static_cast<float>(map.h * map.tileSize) : 0.0f);
+                renderWrapX && !mainFinalBoss ? static_cast<float>(map.w * map.tileSize) : 0.0f,
+                renderWrapY && !mainFinalBoss ? static_cast<float>(map.h * map.tileSize) : 0.0f);
             for (const auto& copy : bossCopies) {
                 SDL_Rect dst{static_cast<int>(std::lround(copy.x)), static_cast<int>(std::lround(copy.y)), dstW, dstH};
                 if (bossState.sourceWorld == 4 && bossState.rainbowTimer > 0.0f) {
@@ -8629,7 +8693,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
 
-            const bool useCustomCharacter = ExperimentPolicy::enabled(PLATFORMER_CLIENT_VERSION, showExperimentalFeatures) && characterAppearance.enabled;
+            const bool useCustomCharacter = !Edition::lite && characterAppearance.enabled;
             if (useCustomCharacter || (playerTex && renderFramePtr)) {
                 Uint8 playerAlpha = 255;
                 const bool playerFlashing = !deathSequenceActive && (playerInvincibleTimer > 0.0f || player.slideTime > 0.0f);
@@ -9069,6 +9133,7 @@ int RunGameApp(int argc, char** argv) {
                 auto fixedPanel=UiScale::fixedWindow(screenW,screenH,panelWidth,panelHeight,pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
                 fixedPanel.y+=pauseSlideY;
                 if (UnifiedMenu::enabled()) {
+                    UnifiedMenu::window(ren,fixedPanel,pausePanelAlpha);
                     DrawTextColored(ren,screenW/2-MeasureTextWidth(3,pauseMenuScript.title)/2,
                         panelDst.y+std::max(1,(int)std::lround(22.f*uiButtonScale)),3,pauseMenuScript.title,
                         UnifiedMenu::faded(UnifiedMenu::textColor,pausePanelAlpha));
@@ -9102,13 +9167,13 @@ int RunGameApp(int argc, char** argv) {
                 pauseBtnRestart = restartDst;
                 pauseBtnExit = exitDst;
 
-                contDst = pauseButtonAnimations.drawRect(0, contDst, pauseSelection == 0, win, screenW, screenH);
-                restartDst = pauseButtonAnimations.drawRect(1, restartDst, pauseSelection == 1, win, screenW, screenH);
-                exitDst = pauseButtonAnimations.drawRect(2, exitDst, pauseSelection == 2, win, screenW, screenH);
+                contDst = pauseButtonAnimations.drawRect(0, contDst, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0), win, screenW, screenH);
+                restartDst = pauseButtonAnimations.drawRect(1, restartDst, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1), win, screenW, screenH);
+                exitDst = pauseButtonAnimations.drawRect(2, exitDst, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2), win, screenW, screenH);
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,contDst,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartDst,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,exitDst,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2),pauseButtonAlpha);
                     SDL_SetTextureAlphaMod(pauseTex,255);
                 } else {
                 renderFrame(ren, pauseTex, continueFrame, contDst);
@@ -9118,15 +9183,16 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetTextureAlphaMod(pauseTex, 255);
 
                 SDL_SetRenderDrawColor(ren, 255, 255, 255, (Uint8)std::clamp((int)std::lround(200.0f * pauseButtonT), 0, 200));
-                SDL_Rect highlight = (pauseSelection == 0) ? contDst : (pauseSelection == 1 ? restartDst : exitDst);
-                if (pauseSelection < 3) SDL_RenderDrawRect(ren, &highlight);
+                SDL_Rect highlight = ((UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0)) ? contDst : ((UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? restartDst : exitDst);
+                if (UiHoverInput::allowsKeyboardSelection() && pauseSelection < 3) SDL_RenderDrawRect(ren, &highlight);
                 }
             } else {
                 SDL_Rect panel = scaleRectCentered(SDL_Rect{screenW / 2 - (int)pauseMenuScript.number("fallback_width") / 2, screenH / 2 - (int)pauseMenuScript.number("fallback_height") / 2, (int)pauseMenuScript.number("fallback_width"), (int)pauseMenuScript.number("fallback_height")});
                 panel.y += pauseSlideY;
                 auto outerPause=UiScale::fixedWindow(screenW,screenH,int(pauseMenuScript.number("fallback_width")),int(pauseMenuScript.number("fallback_height")),pauseBaseScale,uiButtonScale,uiEdgePadding+12,uiMenuPadding).frame;
                 outerPause.y+=pauseSlideY;
-                if (!UnifiedMenu::enabled()) {
+                if (UnifiedMenu::enabled()) UnifiedMenu::window(ren,outerPause,pausePanelAlpha);
+                else {
                 SDL_SetRenderDrawColor(ren, 30, 30, 38, (Uint8)std::clamp((int)std::lround(230.0f * pauseEase), 0, 230));
                 SDL_RenderFillRect(ren, &outerPause);
                 SDL_SetRenderDrawColor(ren, 80, 90, 110, pausePanelAlpha);
@@ -9149,26 +9215,26 @@ int RunGameApp(int argc, char** argv) {
                 pauseBtnContinue = resumeBtn;
                 pauseBtnRestart = restartBtn;
                 pauseBtnExit = quitBtn;
-                resumeBtn = pauseButtonAnimations.drawRect(0, resumeBtn, pauseSelection == 0, win, screenW, screenH);
-                restartBtn = pauseButtonAnimations.drawRect(1, restartBtn, pauseSelection == 1, win, screenW, screenH);
-                quitBtn = pauseButtonAnimations.drawRect(2, quitBtn, pauseSelection == 2, win, screenW, screenH);
+                resumeBtn = pauseButtonAnimations.drawRect(0, resumeBtn, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0), win, screenW, screenH);
+                restartBtn = pauseButtonAnimations.drawRect(1, restartBtn, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1), win, screenW, screenH);
+                quitBtn = pauseButtonAnimations.drawRect(2, quitBtn, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2), win, screenW, screenH);
 
                 if (UnifiedMenu::enabled()) {
-                    UnifiedMenu::tile(ren,resumeBtn,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,pauseSelection==0,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,restartBtn,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,pauseSelection==1,pauseButtonAlpha);
-                    UnifiedMenu::tile(ren,quitBtn,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,pauseSelection==2,pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,resumeBtn,UnifiedMenu::Icon::Play,pauseMenuScript.control("resume").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,restartBtn,UnifiedMenu::Icon::Refresh,pauseMenuScript.control("restart").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1),pauseButtonAlpha);
+                    UnifiedMenu::tile(ren,quitBtn,UnifiedMenu::Icon::Close,pauseMenuScript.control("quit").label,(UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2),pauseButtonAlpha);
                 } else {
-                SDL_SetRenderDrawColor(ren, pauseSelection == 0 ? 70 : 45, pauseSelection == 0 ? 120 : 70, pauseSelection == 0 ? 170 : 90, pauseButtonAlpha);
+                SDL_SetRenderDrawColor(ren, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0) ? 70 : 45, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0) ? 120 : 70, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 0) ? 170 : 90, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &resumeBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, resumeBtn.x + (resumeBtn.w - MeasureTextWidth(1, pauseMenuScript.control("resume").label)) / 2, resumeBtn.y + (resumeBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("resume").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
 
-                SDL_SetRenderDrawColor(ren, pauseSelection == 1 ? 70 : 45, pauseSelection == 1 ? 120 : 70, pauseSelection == 1 ? 170 : 90, pauseButtonAlpha);
+                SDL_SetRenderDrawColor(ren, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? 70 : 45, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? 120 : 70, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 1) ? 170 : 90, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &restartBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, restartBtn.x + (restartBtn.w - MeasureTextWidth(1, pauseMenuScript.control("restart").label)) / 2, restartBtn.y + (restartBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("restart").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
 
-                SDL_SetRenderDrawColor(ren, pauseSelection == 2 ? 120 : 70, pauseSelection == 2 ? 70 : 50, pauseSelection == 2 ? 70 : 60, pauseButtonAlpha);
+                SDL_SetRenderDrawColor(ren, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2) ? 120 : 70, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2) ? 70 : 50, (UiHoverInput::allowsKeyboardSelection() && pauseSelection == 2) ? 70 : 60, pauseButtonAlpha);
                 SDL_RenderFillRect(ren, &quitBtn);
                 SDL_SetRenderDrawColor(ren, 200, 200, 200, pauseButtonAlpha);
                 DrawTextColored(ren, quitBtn.x + (quitBtn.w - MeasureTextWidth(1, pauseMenuScript.control("quit").label)) / 2, quitBtn.y + (quitBtn.h - labelLineH) / 2, 1, pauseMenuScript.control("quit").label, SDL_Color{255, 255, 255, pauseButtonAlpha});
@@ -9176,11 +9242,11 @@ int RunGameApp(int argc, char** argv) {
             }
 
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
-            const auto settingsDraw = pauseButtonAnimations.drawRect(3, pauseBtnSettings, pauseSelection == 3, win, screenW, screenH);
+            const auto settingsDraw = pauseButtonAnimations.drawRect(3, pauseBtnSettings, UiHoverInput::allowsKeyboardSelection() && pauseSelection == 3, win, screenW, screenH);
             auto buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite);
             if (buttonFrame == pauseFrames.end()) buttonFrame = pauseFrames.find(pauseMenuScript.control("settings").sprite + ".png");
             if (UnifiedMenu::enabled()) {
-                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",pauseSelection==3,pauseButtonAlpha);
+                UnifiedMenu::tile(ren,settingsDraw,UnifiedMenu::Icon::Settings,"SETTINGS",UiHoverInput::allowsKeyboardSelection()&&pauseSelection==3,pauseButtonAlpha);
             } else if (pauseTex && buttonFrame != pauseFrames.end()) {
                 SDL_SetTextureAlphaMod(pauseTex, pauseButtonAlpha);
                 renderFrame(ren, pauseTex, buttonFrame->second, settingsDraw);
@@ -9194,8 +9260,8 @@ int RunGameApp(int argc, char** argv) {
             const int audioBottom=std::max({pauseBtnContinue.y+pauseBtnContinue.h,pauseBtnRestart.y+pauseBtnRestart.h,
                                             pauseBtnExit.y+pauseBtnExit.h,pauseBtnSettings.y+pauseBtnSettings.h});
             pauseAudioSliders.layout(screenW,screenH,audioBottom-pauseSlideY,std::clamp(uiButtonScale,0.5f,1.5f),pauseSlideY);
-            pauseAudioSliders.draw(ren,pauseButtonAnimations,win,screenW,screenH,musicVolume,sfxVolume,pauseSelection,
-                                   pauseButtonAlpha);
+            pauseAudioSliders.draw(ren,pauseButtonAnimations,win,screenW,screenH,musicVolume,sfxVolume,
+                                   UiHoverInput::allowsKeyboardSelection()?pauseSelection:-1,pauseButtonAlpha);
         } else pauseBackdrop.reset();
         if (levelCompleteUiLerp > 0.001f) {
             const int centerY = screenH / 2;
@@ -9954,6 +10020,9 @@ int RunGameApp(int argc, char** argv) {
             SDL_RenderPresent(debugRen);
         }
         }
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+        SDL_ShowCursor();
+#endif
         if(pauseVolumeDirty) saveClientSettings();
         if (PLATFORMER_IOS && running && (returnToSelect || !levelRunning)) quickResume.clear();
         if (restartRequested && saveGameToDisk) (void)saveGameToDisk();
@@ -10007,6 +10076,9 @@ int RunGameApp(int argc, char** argv) {
     SDL_DestroyWindow(win);
     SDL_Log("Shutting down");
     CrashReporter::stop();
+    input.shutdown();
     SDL_Quit();
     return updateRequested ? GameSandbox::updateExitCode : (restartRequested ? kGameRestartExitCode : 0);
 }
+
+

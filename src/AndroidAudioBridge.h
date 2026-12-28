@@ -6,7 +6,7 @@
 
 namespace AndroidAudioBridge {
 
-bool initialize();
+bool initialize(int maxStreams);
 void shutdown();
 
 void loadGlobalAssets();

@@ -16,7 +16,8 @@ inline bool activeSession=false;
 inline void setEnabled(bool value) { activeSession=value; }
 inline bool enabled() { return activeSession; }
 
-// Flat frosted glass controls; containers have no surface of their own.
+// Flat frosted glass controls and bounded windows. HUD and full-screen overlays
+// keep their transparent backgrounds; real windows retain a visible frame.
 inline constexpr SDL_Color borderColor{174,180,185,225};
 inline constexpr SDL_Color accent{211,226,240,240};
 inline constexpr SDL_Color textColor{248,248,248,255};
@@ -90,6 +91,55 @@ inline void button(SDL_Renderer* ren,const SDL_Rect& r,bool focused=false,bool d
                    bool disabled=false) {
     button(ren,rect(r),focused,destructive,alpha,disabled);
 }
+// A window is not a full-screen overlay or a large button. Its border and
+// subtle tint stay visible without introducing a solid background. Dimming
+// and blur are confined to its rounded bounds and use the existing scene cache.
+struct WindowMaterial {
+    SDL_Color fill, outerEdge, innerEdge;
+};
+inline constexpr WindowMaterial windowMaterial(bool blurred) {
+    return {{24,32,43,static_cast<Uint8>(blurred ? 96 : 128)},
+            {10,15,23,215},{211,225,239,210}};
+}
+inline constexpr Uint8 windowBlurOpacity=190;
+inline float windowRadius(SDL_FRect bounds) {
+    return std::clamp(std::min(bounds.w,bounds.h)*.065f,0.f,18.f);
+}
+inline void window(SDL_Renderer* ren,SDL_FRect bounds,Uint8 alpha=255) {
+    if(!ren || !alpha || bounds.w<=0.f || bounds.h<=0.f) return;
+    PaintState paint(ren);
+    // Keep both outlines inside the supplied clip (right/bottom are exclusive).
+    const auto frame=inset(bounds,std::min(1.f,std::min(bounds.w,bounds.h)*.15f));
+    const auto radius=windowRadius(frame);
+    auto shape=GlassButton::mesh(frame,radius);
+    bool blurred=false;
+    if(skinState.renderer==ren && skinState.backdrop) {
+        auto sampled=shape.vertices;
+        blurred=skinState.backdrop->drawMaskedGeometry(ren,sampled.data(),int(sampled.size()),
+            GlassButton::indices.data(),int(GlassButton::indices.size()),Uint8(unsigned(windowBlurOpacity)*alpha/255));
+    }
+    const auto face=windowMaterial(blurred);
+    for(auto& vertex:shape.vertices)vertex.color=GlassButton::tint(face.fill,alpha);
+    const auto fill=faded(face.fill,alpha);
+    if(!SDL_RenderGeometry(ren,nullptr,shape.vertices.data(),int(shape.vertices.size()),
+            GlassButton::indices.data(),int(GlassButton::indices.size()))) {
+        // A renderer without masked geometry must still show a usable window.
+        SDL_SetRenderDrawColor(ren,fill.r,fill.g,fill.b,fill.a);
+        SDL_RenderFillRect(ren,&frame);
+    }
+    auto outline=[&](SDL_FRect r,const auto& points,SDL_Color ink) {
+        ink=faded(ink,alpha);
+        SDL_SetRenderDrawColor(ren,ink.r,ink.g,ink.b,ink.a);
+        if(!SDL_RenderLines(ren,points.data(),int(points.size()))) SDL_RenderRect(ren,&r);
+    };
+    outline(frame,shape.outline,face.outerEdge);
+    const auto inner=inset(frame,std::min(1.f,std::min(frame.w,frame.h)*.15f));
+    const auto innerShape=GlassButton::mesh(inner,std::max(0.f,radius-1.f));
+    outline(inner,innerShape.outline,face.innerEdge);
+}
+inline void window(SDL_Renderer* ren,const SDL_Rect& bounds,Uint8 alpha=255) {
+    window(ren,rect(bounds),alpha);
+}
 enum class Icon { Play, Settings, Edit, Back, Forward, Close, Check, ToggleOn, ToggleOff,
     Refresh, Search, Save, Folder, Globe, User, Trophy, Speaker, Music, Display, Controller,
     Plus, Minus, Up, Down, Lock, Info, Warning, Trash, Copy, Layers, Grid, Puzzle, Upload, Download,
@@ -103,7 +153,7 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
     if(command=="exit"||command=="quit"||command=="cancel"||command=="close"||label=="Cancel"||label=="CANCEL")return Icon::Close;
     if(command=="pause")return Icon::Pause;
     if(command=="resume"||command=="start"||command=="play"||command=="saved"||command=="quick_resume"||command=="hardmode"||command=="hardmode_practice"||command=="quick_level"||command=="save_play")return Icon::Play;
-    if(command=="restart"||command=="mod_restart"||command=="refresh_levels"||command=="mod_scan"||command=="reroll_feature_experiments"||command=="account_repair")return Icon::Refresh;
+    if(command=="restart"||command=="reset_audio_quality"||command=="mod_restart"||command=="refresh_levels"||command=="mod_scan"||command=="reroll_feature_experiments"||command=="account_repair")return Icon::Refresh;
     if(command=="inc"||command=="create"||command=="grow"||command=="create_level"||command=="increase"||label=="+")return Icon::Plus;
     if(command=="dec"||command=="decrease"||label=="-")return Icon::Minus;
     if(command=="toggle"||command=="mod_toggle"||command=="toggle_feature_experiments")return Icon::ToggleOff;
@@ -128,9 +178,9 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
     if(command=="world")return Icon::Globe;
     if(command=="bind")return Icon::Controller;
     if(command=="music_volume")return Icon::Music;
-    if(command=="sfx_volume"||command=="cycle_ios_background_audio")return Icon::Speaker;
+    if(command=="sfx_volume"||command=="cycle_ios_background_audio"||prefix(command,"audio_quality_"))return Icon::Speaker;
     if(command=="update_channel")return Icon::Download;
-    if(command=="apply"||command=="ok"||command=="android_retirement_continue")return Icon::Check;
+    if(command=="apply"||command=="apply_audio_quality"||command=="ok"||command=="android_retirement_continue")return Icon::Check;
     if(command=="pan")return Icon::Move;
     if(command=="tiles")return Icon::Grid;
     if(command=="objects")return Icon::Layers;
@@ -141,7 +191,7 @@ inline Icon forAction(std::string_view command,std::string_view arg={},std::stri
         if(arg=="mainedit"||prefix(arg,"editor"))return Icon::Edit;
         if(arg=="quicklaunch")return Icon::Up;
         if(arg=="settingsdisplay")return Icon::Display;
-        if(arg=="settingsaudio")return Icon::Speaker;
+        if(arg=="settingsaudio"||arg=="settingsaudioadvanced")return Icon::Speaker;
         if(arg=="settingscontrols")return Icon::Controller;
         if(arg=="settingsexperiments")return Icon::Experiment;
         if(arg=="settingsmods")return Icon::Puzzle;

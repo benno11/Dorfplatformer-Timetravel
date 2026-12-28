@@ -12,4 +12,4 @@ text "Campaign progress unavailable"
 endwhen
 endfor
 snap center bottom
-button "Back" menu achievements
+button "Back" back achievements

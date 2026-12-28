@@ -15,7 +15,7 @@
 namespace FeatureExperiments {
 using FeatureId=std::uint32_t;
 // Never reuse a released ID for a different feature.
-inline constexpr FeatureId mainMenu=1;
+inline constexpr FeatureId mainMenu=1; // Graduated, reserved permanently for compatibility.
 inline constexpr FeatureId slimLoading=2;
 inline constexpr FeatureId slimStartup=3;
 inline constexpr FeatureId slimGameOver=4;
@@ -25,7 +25,7 @@ inline constexpr FeatureId slimGameplayHud=7;
 struct FeatureDefinition { FeatureId id; const char* name; };
 // Only features implemented in this binary are named/available in the UI.
 inline constexpr FeatureDefinition registeredFeatures[]={
-    {mainMenu,"New main menu"}, {slimLoading,"Slim loading screen"},
+    {slimLoading,"Slim loading screen"},
     {slimStartup,"Slim startup screen"}, {slimGameOver,"Slim game over popup"},
     {unifiedMenus,"Unified menu design and icons"}, {slimLevelIntro,"Slim level intro cards"},
     {slimGameplayHud,"Slim gameplay interface"}
@@ -189,12 +189,17 @@ template<class URBG> int drawBucket(URBG& random) {
     return std::uniform_int_distribution<int>(0,bucketCount-1)(random);
 }
 inline Configuration cachedConfig(const std::filesystem::path& root) {
-    if(root.empty()) return {{mainMenu,5},{slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
-    if(auto data=readFile(configPath(root),maxConfigBytes))
-        if(auto config=parseConfig(*data)) return *config;
-    // Keep this installation's previous percentage until the first new snapshot.
-    return {{mainMenu,readNumber(root/"main-menu-ab-percentage.txt",100).value_or(5)},
-        {slimLoading,7},{slimStartup,7},{slimGameOver,7},{unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
+    if(!root.empty()) {
+        if(auto data=readFile(configPath(root),maxConfigBytes)) {
+            if(auto config=parseConfig(*data)) {
+                // Older cached or downloaded snapshots cannot un-graduate the title.
+                (*config)[mainMenu]=100;
+                return *config;
+            }
+        }
+    }
+    return {{mainMenu,100},{slimLoading,7},{slimStartup,7},{slimGameOver,7},
+        {unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
 }
 inline bool cacheConfig(const std::filesystem::path& root,const std::string& response) {
     if(root.empty()) return false;
@@ -202,7 +207,7 @@ inline bool cacheConfig(const std::filesystem::path& root,const std::string& res
     return config && writeFile(configPath(root),serializeConfig(*config));
 }
 inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id,const std::string& generation="") {
-    if(root.empty() || !validId(id) || (!generation.empty() && !validGeneration(generation))) return invalidBucket;
+    if(root.empty() || !validId(id) || id==mainMenu || (!generation.empty() && !validGeneration(generation))) return invalidBucket;
     // Current and preview sessions may be queried concurrently. A shared lock
     // prevents either session from overwriting the other's first random draw.
     static std::mutex bucketMutex;
@@ -213,18 +218,10 @@ inline int loadOrCreateBucket(const std::filesystem::path& root,FeatureId id,con
         return readNumber(file,bucketCount-1).value_or(invalidBucket);
     if(ec) return invalidBucket;
     int bucket=invalidBucket;
-    // Feature 1 was shipped in preview builds before IDs existed. Migrate
-    // its original random number, including fail-closed behavior on corruption.
-    const auto legacy=root/"main-menu-ab-bucket.txt";
-    if(generation.empty() && id==mainMenu && std::filesystem::exists(legacy,ec)) {
-        bucket=readNumber(legacy,bucketCount-1).value_or(invalidBucket);
-    } else {
-        if(ec) return invalidBucket;
-        try {
-            std::random_device random;
-            bucket=drawBucket(random); // separate random draw for every feature ID
-        } catch(...) { return invalidBucket; }
-    }
+    try {
+        std::random_device random;
+        bucket=drawBucket(random); // separate random draw for every remaining feature ID
+    } catch(...) { return invalidBucket; }
     if(bucket==invalidBucket) return invalidBucket;
     return writeFile(file,std::to_string(bucket)+"\n")?bucket:invalidBucket;
 }
@@ -246,6 +243,7 @@ struct Preferences {
     bool disabled=false;
     std::map<FeatureId,Override> overrides;
     Override mode(FeatureId id) const {
+        if(id==mainMenu) return Override::Automatic; // Historical overrides are inert.
         const auto it=overrides.find(id);
         return it==overrides.end()?Override::Automatic:it->second;
     }
@@ -303,6 +301,7 @@ public:
         return it==config.end()?0:it->second;
     }
     bool enabled(FeatureId id) {
+        if(id==mainMenu) return true; // Permanent: no RNG, override or global disable.
         if(!validId(id) || prefs.disabled) return false;
         const auto mode=prefs.mode(id);
         if(mode!=Override::Automatic && isRegistered(id)) return mode==Override::ForceOn;
@@ -336,6 +335,7 @@ inline std::vector<FeatureStatus> collectStatus(Session& current,const std::file
     std::vector<FeatureStatus> result;
     result.reserve(ids.size());
     for(const auto& [id,name]:ids) {
+        if(id==mainMenu) continue; // Also hide the reserved ID in older backend snapshots.
         FeatureStatus status;
         status.id=id;
         status.available=name!=nullptr;
@@ -355,6 +355,7 @@ inline std::vector<FeatureStatus> collectStatus(Session& current,const std::file
 
 // Begin a fresh session on every game launch (including in-process mobile restarts).
 void beginSession();
+void refreshConfiguration(); // asynchronous, independent of title selection
 bool enabledCached(FeatureId id); // startup-safe: local data only
 // Game-wide entry point: use after the save root and network runtime are set up.
 bool enabled(FeatureId id);

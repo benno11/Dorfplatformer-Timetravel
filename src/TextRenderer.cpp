@@ -1,4 +1,5 @@
 #include "TextRenderer.h"
+#include "GraphicsEffects.h"
 #include "AssetPath.h"
 #include "TextSmoothing.h"
 
@@ -105,7 +106,7 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
     auto& rendererCache = gTextCacheByRenderer[ren];
 
     const int rasterKey = rasterScaleKey(normalizedRaster);
-    const std::string key = makeTextCacheKey(scaled, rasterKey, text, fillColor);
+    const std::string key = makeTextCacheKey(scaled, rasterKey, text, fillColor)+(GraphicsEffects::blurEnabled()?"|blur":"|sharp");
     auto itCached = rendererCache.entries.find(key);
     if (itCached == rendererCache.entries.end()) {
         SDL_Surface* fillSurf = TTF_RenderText_Blended(font, text.c_str(), text.size(), fillColor);
@@ -146,7 +147,7 @@ void DrawTextColoredImmediate(SDL_Renderer* ren, float x, float y, float scaleX,
         const int contentTextureH = smoothed ? smoothed->h : 0;
         const int shadowRadius = std::clamp((int)std::ceil((1.1f + scaled * .002f) * normalizedRaster), 1, 24);
         const Uint8 shadowOpacity = (Uint8)((unsigned(fillColor.a) * 170 + 127) / 255);
-        SDL_Surface* shadowed = smoothed ? AddTextBlurShadow(smoothed, shadowRadius, shadowOpacity, shadowPadding) : nullptr;
+        SDL_Surface* shadowed = smoothed&&GraphicsEffects::blurEnabled() ? AddTextBlurShadow(smoothed, shadowRadius, shadowOpacity, shadowPadding) : nullptr;
         SDL_Surface* textureSurface = shadowed ? shadowed : smoothed;
         SDL_Texture* tex = textureSurface ? SDL_CreateTextureFromSurface(ren, textureSurface) : nullptr;
         if (!tex && shadowed) {
@@ -341,17 +342,11 @@ void BeginNativeTextOverlay(SDL_Renderer* ren, int logicalW, int logicalH, const
     overlay.queue.clear();
 }
 
-void FlushNativeTextOverlay(SDL_Renderer* ren) {
-    auto it = gNativeTextOverlays.find(ren);
-    if (it == gNativeTextOverlays.end()) return;
-    NativeTextOverlay& overlay = it->second;
-    if (!overlay.active) {
-        overlay.queue.clear();
-        return;
-    }
-
-    const float sx = (float)overlay.outputRect.w / (float)overlay.logicalW;
-    const float sy = (float)overlay.outputRect.h / (float)overlay.logicalH;
+// Draw the same queued glyphs/clips into either native output pixels or
+// the logical canvas used for a modal backdrop. The renderer is at unit scale.
+static void drawNativeTextOverlay(SDL_Renderer* ren,const NativeTextOverlay& overlay,const SDL_Rect& outputRect) {
+    const float sx = (float)outputRect.w / (float)overlay.logicalW;
+    const float sy = (float)outputRect.h / (float)overlay.logicalH;
     const bool savedClipEnabled = SDL_RenderClipEnabled(ren);
     SDL_Rect savedClip{};
     SDL_GetRenderClipRect(ren, &savedClip);
@@ -361,12 +356,12 @@ void FlushNativeTextOverlay(SDL_Renderer* ren) {
         const float nativeRasterScale = gNativeTextResolutionEnabled
             ? std::max(std::abs(drawScaleX), std::abs(drawScaleY))
             : 1.0f;
-        SDL_Rect clip = overlay.outputRect;
+        SDL_Rect clip = outputRect;
         if (draw.clipEnabled) {
-            const int left = (int)std::floor(overlay.outputRect.x + draw.clipRect.x * drawScaleX);
-            const int top = (int)std::floor(overlay.outputRect.y + draw.clipRect.y * drawScaleY);
-            const int right = (int)std::ceil(overlay.outputRect.x + (draw.clipRect.x + draw.clipRect.w) * drawScaleX);
-            const int bottom = (int)std::ceil(overlay.outputRect.y + (draw.clipRect.y + draw.clipRect.h) * drawScaleY);
+            const int left = (int)std::floor(outputRect.x + draw.clipRect.x * drawScaleX);
+            const int top = (int)std::floor(outputRect.y + draw.clipRect.y * drawScaleY);
+            const int right = (int)std::ceil(outputRect.x + (draw.clipRect.x + draw.clipRect.w) * drawScaleX);
+            const int bottom = (int)std::ceil(outputRect.y + (draw.clipRect.y + draw.clipRect.h) * drawScaleY);
             const SDL_Rect transformed{left, top, right - left, bottom - top};
             if (!SDL_GetRectIntersection(&clip, &transformed, &clip)) continue;
         }
@@ -375,8 +370,8 @@ void FlushNativeTextOverlay(SDL_Renderer* ren) {
         ScopedTextScale queuedScale(draw.textMultiplier);
         DrawTextColoredImmediate(
             ren,
-            (float)overlay.outputRect.x + (float)draw.x * drawScaleX,
-            (float)overlay.outputRect.y + (float)draw.y * drawScaleY,
+            (float)outputRect.x + (float)draw.x * drawScaleX,
+            (float)outputRect.y + (float)draw.y * drawScaleY,
             drawScaleX,
             drawScaleY,
             draw.scale,
@@ -385,8 +380,52 @@ void FlushNativeTextOverlay(SDL_Renderer* ren) {
             nativeRasterScale);
     }
     SDL_SetRenderClipRect(ren, savedClipEnabled ? &savedClip : nullptr);
-    overlay.queue.clear();
+}
+
+void FlushNativeTextOverlay(SDL_Renderer* ren, bool retainForBackdrop) {
+    auto it = gNativeTextOverlays.find(ren);
+    if (it == gNativeTextOverlays.end()) return;
+    auto& overlay = it->second;
+    if (overlay.active) drawNativeTextOverlay(ren,overlay,overlay.outputRect);
+    if (!retainForBackdrop || !overlay.active) overlay.queue.clear();
     overlay.active = false;
+}
+
+void FlushNativeTextOverlay(SDL_Renderer* ren) {
+    FlushNativeTextOverlay(ren,false);
+}
+
+bool CompositeRetainedNativeTextOverlay(SDL_Renderer* ren, SDL_Texture* target) {
+    auto it=gNativeTextOverlays.find(ren);
+    if(!ren || !target || it==gNativeTextOverlays.end())return false;
+    auto& overlay=it->second;
+    if(overlay.active || overlay.queue.empty() || overlay.logicalW<=0 || overlay.logicalH<=0)return false;
+
+    float w=0,h=0;
+    if(!SDL_GetTextureSize(target,&w,&h) || w<1 || h<1)return false;
+    auto* previousTarget=SDL_GetRenderTarget(ren);
+    const bool viewportSet=SDL_RenderViewportSet(ren),clipped=SDL_RenderClipEnabled(ren);
+    SDL_Rect viewport{},clip{};
+    SDL_GetRenderViewport(ren,&viewport);SDL_GetRenderClipRect(ren,&clip);
+    float sx=1,sy=1;SDL_GetRenderScale(ren,&sx,&sy);
+    int logicalW=0,logicalH=0;SDL_RendererLogicalPresentation presentation{};
+    SDL_GetRenderLogicalPresentation(ren,&logicalW,&logicalH,&presentation);
+    if(!SDL_SetRenderTarget(ren,target))return false;
+    const bool ready=SDL_SetRenderLogicalPresentation(ren,0,0,SDL_LOGICAL_PRESENTATION_DISABLED) &&
+        SDL_SetRenderScale(ren,1,1) && SDL_SetRenderViewport(ren,nullptr) && SDL_SetRenderClipRect(ren,nullptr);
+    if(ready) {
+        drawNativeTextOverlay(ren,overlay,{0,0,int(w),int(h)});
+        // A retained title frame can be composited at most once.
+        overlay.queue.clear();
+    }
+    const bool restored=SDL_SetRenderTarget(ren,previousTarget);
+    if(restored) {
+        SDL_SetRenderLogicalPresentation(ren,logicalW,logicalH,presentation);
+        SDL_SetRenderScale(ren,sx,sy);
+        SDL_SetRenderViewport(ren,viewportSet?&viewport:nullptr);
+        SDL_SetRenderClipRect(ren,clipped?&clip:nullptr);
+    }
+    return ready&&restored;
 }
 
 void CancelNativeTextOverlay(SDL_Renderer* ren) {

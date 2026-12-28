@@ -1,6 +1,6 @@
 cut 8 8
 center
-title "Custom Hairstyle [Experimental]"
+title "Custom Hairstyle"
 when character_available
 text "Shape the built-in hair parts. Select a value to cycle; changes save automatically." wrap
 when hair_parts_selected
@@ -25,7 +25,7 @@ button "Hair Color: ${hair_color}" character hair_color
 button "Hair Texture: ${hair_texture}" character texture:hair
 button "Reset Hair Shape" character reset_hair_parts
 otherwise
-text "Enable Experimental Features in General Settings."
+text "Character Creator is unavailable in this edition."
 endwhen
 snap center bottom
-button "Back" menu charactercreator
+button "Back" back charactercreator

@@ -11,4 +11,4 @@ when hardmode_practice_available
 button "Hardmode" menu hardmode
 endwhen
 snap center bottom
-button "Back" menu mainplay
+button "Back" back mainplay

@@ -3,6 +3,7 @@
 #include "AndroidRetirement.h"
 #include "EditionPolicy.h"
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <iterator>
 #include <set>
@@ -43,7 +44,7 @@ int main(){
     require(AndroidRetirement::menuAllowedWhen(true,"quicklaunch") &&
         AndroidRetirement::commandAllowedWhen(true,"quick_resume","1:adventure") &&
         !AndroidRetirement::commandAllowedWhen(true,"quick_level","0"),"Retirement preserves saves, blocks online");
-    require(Edition::menuAllowed("quicklaunch") && Edition::commandAllowed("quick_resume","1:adventure"),"Both editions can resume saves");
+    require(Edition::menuAllowed("quicklaunch")==!Edition::lite && Edition::commandAllowed("quick_resume","1:adventure")==!Edition::lite,"Quick Launch is Full-only; Lite resumes from Play");
     if(Edition::lite)require(!Edition::commandAllowed("quick_level","0"),"Lite cannot use online recommendations");
     std::ifstream file("assets/menus/quicklaunch.menu");
     require(bool(file),"Quick-launch MenuScript exists");
@@ -77,5 +78,63 @@ int main(){
             require(buildLabel==nightly&&versionLabel!=nightly,"Nightly uses build ID, other channels use the version");
         }
     }
-    std::cout<<"Quick launch tests passed\n";
+    // Verify settings navigation and moderator footer order using the
+    // real menu scripts and the same conditional expansion as the renderer.
+    const auto loadMenu=[](const char* name) {
+        std::ifstream file(std::string("assets/menus/")+name+".menu");
+        require(bool(file),"Menu script exists");
+        return MenuScript::parse(std::string((std::istreambuf_iterator<char>(file)),{}));
+    };
+    const auto targets=[](const std::vector<MenuScript::Line>& rows) {
+        std::vector<std::string> result;
+        for(const auto& row:rows)if(row.parts.size()>=4 && row.parts[0]=="button" && row.parts[2]=="menu")
+            result.push_back(row.parts[3]);
+        return result;
+    };
+    const auto sidebar=loadMenu("settingssidebar");
+    for(bool ios:{false,true})for(bool lite:{false,true}) {
+        const auto condition=[&](const std::string& key){return (ios&&key=="platform_ios")||(lite&&key=="lite_edition");};
+        require(targets(MenuScript::expand(sidebar,{},condition))==std::vector<std::string>({
+            "mainsetting","settingsdisplay","settingsaudio","settingscontrols","achievements","settingsabout"}),
+            "Settings sidebar order and no updater");
+        for(const auto* name:{"mainsetting","settingsgeneral"}) {
+            const auto menus=targets(MenuScript::expand(loadMenu(name),{},condition));
+            require(std::count(menus.begin(),menus.end(),"settingscontrols")==0 &&
+                std::count(menus.begin(),menus.end(),"settingsupdater")==int(!ios&&!lite),
+                "Updater in General only for non-iOS Full editions");
+        }
+    }
+    for(bool local:{false,true})for(bool mod:{false,true}) {
+        const auto rows=MenuScript::expand(loadMenu("leveldetail"),{},[&](const std::string& key){
+            return key=="detail_available"||key=="detail_online"||
+                (local&&key=="local_server_enabled")||(mod&&key=="account_is_mod");
+        });
+        std::vector<std::string> footer;
+        bool firstRow=false;
+        for(const auto& row:rows) {
+            if(row.parts.size()>=2 && row.parts[0]=="footer") firstRow=row.parts[1]=="1";
+            if(firstRow&&row.parts.size()>=3&&row.parts[0]=="button")footer.push_back(row.parts[2]);
+        }
+        std::vector<std::string> expected;
+        if(!local)expected.push_back("level_creator");
+        if(mod)expected.push_back("rate_online_level");
+        if(!local)expected.push_back("vote_online_level");
+        require(footer==expected,"Moderator difficulty between More by Creator and Like, with role/server gates");
+        require(countCommand(rows,"rate_online_level")==int(mod),"No duplicate or unauthorized moderator action");
+    }
+    for(const auto& file:std::filesystem::directory_iterator("assets/menus")){
+        if(file.path().extension()!=".menu")continue;
+        std::ifstream input(file.path());
+        for(const auto& row:MenuScript::parse(std::string((std::istreambuf_iterator<char>(input)),{}))){
+            if(row.parts.size()>=3&&row.parts[0]=="button"&&row.parts[1]=="Back")
+                require(row.parts[2]=="back","Every Back button uses the shared action");
+        }
+    }
+    const auto about=targets(loadMenu("settingsaboutadvanced"));
+    require(std::find(about.begin(),about.end(),"settingsaboutrevision")==about.end(),"SDL revision is inline");
+    const auto hardware=targets(loadMenu("settingsaboutspecs"));
+    require(std::find(hardware.begin(),hardware.end(),"settingsaboutspecsadvanced")!=hardware.end(),"Advanced hardware menu");
+    const auto extras=targets(MenuScript::expand(loadMenu("settingsextras"),{},[](const std::string&){return false;}));
+    require(std::find(extras.begin(),extras.end(),"charactercreator")!=extras.end(),"Creator is independent of experiments");
+    std::cout<<"Quick launch and menu navigation tests passed\n";
 }

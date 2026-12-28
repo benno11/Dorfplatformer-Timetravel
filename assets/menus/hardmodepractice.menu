@@ -11,4 +11,4 @@ text "Level ${row.number} - World ${row.world} locked"
 endwhen
 endfor
 snap center bottom
-button "Back" menu hardmode
+button "Back" back hardmode

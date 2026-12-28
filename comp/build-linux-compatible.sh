@@ -120,8 +120,9 @@ if [[ "${PLATFORMER_LITE_EDITION:-OFF}" == ON ]]; then binary=platformer-lite; f
 # in one Linux edition. The package itself still uses the normal build.
 if [[ "${PLATFORMER_LITE_EDITION:-OFF}" != ON ]]; then
   cmake -S . -B build-ci -DBUILD_TESTING=ON
-  cmake --build build-ci --target tile_rendering_test generated_terrain_test glass_button_render_test --parallel
+  cmake --build build-ci --target tile_rendering_test generated_terrain_test glass_button_render_test linux_controller_native_test --parallel
   ./build-ci/tile_rendering_test
   ./build-ci/generated_terrain_test
   ./build-ci/glass_button_render_test
+  ./build-ci/linux_controller_native_test
 fi

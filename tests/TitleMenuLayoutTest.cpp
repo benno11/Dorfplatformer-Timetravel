@@ -12,40 +12,44 @@ int main() {
     for (auto size : {std::pair<int,int>{667,375}, {1334,750}, {2400,1080}, {1920,1080}, {640,480}, {375,667}}) {
         for (float scale : {0.5f,1.0f,2.0f,4.0f}) {
             for (bool editor : {false,true}) {
-                const auto classic=TitleMenuLayout::buildClassic(size.first,size.second,scale,editor,112,44,266,480);
-                require(classic.count==(editor?3:2) && classic.quickLaunch.w==0);
-                require(classic.logo.w>0 && classic.logo.h>0 && classic.logo.y+classic.logo.h<classic.buttons[0].y);
-                for(int i=0;i<classic.count;++i) {
-                    const auto r=classic.buttons[i];
-                    require(r.w>0 && r.h==r.w && r.x>=0 && r.y>=0 && r.x+r.w<=size.first && r.y+r.h<=size.second);
-                    if(i) require(classic.buttons[i-1].x+classic.buttons[i-1].w<r.x);
-                    require(std::abs(r.y+r.h/2-classic.buttons[1].y-classic.buttons[1].h/2)<=1);
-                }
-                auto l=TitleMenuLayout::build(size.first,size.second,scale,editor,126,38,270,480,64,20,496);
+                auto l=TitleMenuLayout::build(size.first,size.second,scale,editor,126,38,270,480,496);
                 require(l.count==(editor?3:2));
                 for(int i=0;i<l.count;++i) {
                     auto r=l.buttons[i];
                     require(r.w>0 && r.h==r.w && r.x>=0 && r.y>=0 && r.x+r.w<=size.first && r.y+r.h<=size.second);
                 }
                 const auto settings=l.buttons[0], play=l.buttons[1], edit=l.buttons[2];
-                require(settings.x < size.first/4 && settings.y < size.second/4 && settings.y+settings.h<play.y);
+                require(settings.x+settings.w<play.x && settings.w<play.w);
+                require(std::abs((settings.y+settings.h/2)-(play.y+play.h/2))<=1);
+                require(std::abs(settings.w-play.w*.85f)<=1.5f);
                 require(play.y+play.h<l.quickLaunch.y && l.quickLaunch.y+l.quickLaunch.h<l.footerY && l.footerY<size.second);
                 require(l.quickLaunch.x>=0 && l.quickLaunch.x+l.quickLaunch.w<=size.first);
                 require(std::abs(l.quickLaunch.x+l.quickLaunch.w/2-size.first/2)<=1);
-                const auto logo=TitleMenuLayout::logoBounds(l,720,124,82);
+                const auto logo=TitleMenuLayout::logoBounds(l,820,124,82);
                 require(logo.w>0 && logo.h>0 && logo.x>=0 && logo.y>=0);
                 require(logo.x+logo.w<=size.first && logo.y+logo.h<play.y);
-                require(logo.x>settings.x+settings.w);
                 require(std::abs(logo.x+logo.w/2-size.first/2)<=1);
-                const auto full=MenuScript::fitImage({logo.x,logo.y,logo.w,logo.h},862,87);
-                const auto lite=MenuScript::fitImage({logo.x,logo.y,logo.w,logo.h},862,148);
-                require(full.w<=logo.w && full.h<=logo.h && lite.w<=logo.w && lite.h<=logo.h);
-                require(full.h>0 && lite.h>full.h);
+                require(std::abs(play.x+play.w/2-size.first/2)<=1);
                 if(editor) {
-                    require(play.w==edit.w && play.y==edit.y && play.x+play.w<edit.x);
-                    require(std::abs((play.x+edit.x+edit.w)/2-size.first/2)<=2);
-                } else require(std::abs(play.x+play.w/2-size.first/2)<=1);
+                    require(edit.w<play.w && play.x+play.w<edit.x);
+                    require(std::abs((edit.y+edit.h/2)-(play.y+play.h/2))<=1);
+                    require(std::abs(edit.w-play.w*.85f)<=1.5f);
+                    require(std::abs((play.x-settings.x-settings.w)-(edit.x-play.x-play.w))<=2);
+                }
             }
+        }
+    }
+    for(auto window:{std::pair<int,int>{375,667},{667,375},{1920,1080},{3840,2160}}) {
+        for(float scale:{.5f,1.f,4.f}) {
+            const auto lite=TitleMenuLayout::build(window.first,window.second,scale,false,126,38,270,480,496,260,48,521,0,false);
+            require(lite.count==2 && lite.quickLaunch.w==0 && lite.quickLaunch.h==0);
+            const auto settings=lite.buttons[0],play=lite.buttons[1];
+            require(settings.x+settings.w<play.x && settings.x>=0 && play.x+play.w<=window.first);
+            require(std::abs(settings.x+play.x+play.w-window.first)<=2);
+            const auto logo=TitleMenuLayout::logoBounds(lite,820,124,82);
+            const auto rows=TitleMenuLayout::liteLogoRows(logo);
+            require(rows[0].h>0 && rows[1].h>0 && rows[0].y+rows[0].h==rows[1].y);
+            require(rows[1].y+rows[1].h<play.y);
         }
     }
     // Actual font sizes can exceed four renderer multiplier units, and every
@@ -56,17 +60,28 @@ int main() {
         require(font.multiplier>=.05f && font.multiplier<=4.f);
         return TextSize{int(std::ceil(chars*4.8f*units))+2,int(std::ceil(9.f*units))+2};
     };
+    // The title is live text: both edition labels fit the reserved header.
+    for(const auto& window : {std::pair<int,int>{375,667},{667,375},{1920,1080},{3840,2160}}) {
+        for(float ui : {.5f,1.f,4.f}) {
+            const auto layout=build(window.first,window.second,ui,true,126,38,270,480);
+            const auto header=inset(logoBounds(layout,820,124,82),gap(layout));
+            for(int chars : {25,30}) {
+                const auto title=fitText(9.f*layout.textScale,header.w,header.h,
+                    [&](FontSize font){return metrics(chars,font);});
+                require(title.units>0 && title.size.w<=header.w && title.size.h<=header.h);
+            }
+        }
+    }
     const auto oversized=fitText(8.f,1000,1000,[&](FontSize font){return metrics(4,font);});
     require(oversized.units==8.f && oversized.font.base*oversized.font.multiplier==8.f);
     const auto version=[&](FontSize font){return metrics(16,font);}; // nightly build ID
     const auto copyright=[&](FontSize font){return metrics(34,font);};
     for(auto screen:{std::pair<int,int>{667,375},{375,667},{1280,720},{1920,1080},{2400,1080}}) {
-        for(int requestedPad:{0,32,192}) for(bool classic:{false,true}) {
+        for(int requestedPad:{0,32,192}) {
             const int w=screen.first,h=screen.second,pad=std::min(requestedPad,std::min(w,h)/5);
             float last=0;
             for(float scale:{.5f,1.f,1.5f,2.f,3.f,4.f}) {
-                const auto l=classic?buildClassic(w,h,scale,true,112,44,266,480,pad):
-                    build(w,h,scale,true,126,38,270,480,64,20,496,260,48,521,pad);
+                const auto l=build(w,h,scale,true,126,38,270,480,496,260,48,521,pad);
                 require(std::abs(l.textScale-l.canvas*scale)<.001f);
                 const auto slot=footerBounds(l,w,h,pad);
                 require(slot.w>0 && slot.h>0 && slot.x>=pad && slot.y>=pad);
@@ -91,7 +106,7 @@ int main() {
                 for(int i=0;i<l.count;++i) {
                     const auto b=l.buttons[i];
                     const auto label=fitText(2.f*l.textScale,b.w*8/10,b.h*28/100,
-                        [&](FontSize font){return metrics(i==0?8:4,font);});
+                        [&](FontSize font){return metrics(i==0?8:i==2?6:4,font);});
                     if(b.w>=20 && b.h>=20)require(label.units>0);
                     if(label.units>0)require(label.size.w<=b.w*8/10 && label.size.h<=b.h*28/100);
                 }
@@ -102,7 +117,7 @@ int main() {
     // fixed 1080p target. Resizing or moving to a HiDPI monitor must update
     // the font size without applying the final presentation scale twice.
     const auto titleAt=[](Presentation output,float ui=1.f) {
-        return build(output.width,output.height,ui,true,126,38,270,480,64,20,496,
+        return build(output.width,output.height,ui,true,126,38,270,480,496,
             260,48,521,output.padding(48));
     };
     const auto small=presentation(1920,1080,960,540);
@@ -135,17 +150,17 @@ int main() {
     }
     const auto fallback=presentation(1920,1080,0,0);
     require(fallback.width==1920 && fallback.height==1080 && fallback.toCanvasX==1 && fallback.toCanvasY==1);
-    const auto script=MenuScript::view("image logo Main_logo 720 124 lite_logo\ncontrol play PLAY menu mainplay\n");
+    const auto script=MenuScript::view("image logo example_full 720 124 example_lite\ncontrol play PLAY menu mainplay\n");
     const auto& logo=script.image("logo");
-    require(logo.valid() && logo.sourceFor(false)=="Main_logo" && logo.sourceFor(true)=="lite_logo");
+    require(logo.valid() && logo.sourceFor(false)=="example_full" && logo.sourceFor(true)=="example_lite");
     require(script.controls.size()==1 && script.order.size()==1 && script.order.front()=="play");
     require(!MenuScript::interactive(MenuScript::ItemKind::Image));
     require(!MenuScript::interactive(MenuScript::ItemKind::Text));
     require(MenuScript::interactive(MenuScript::ItemKind::Button) && MenuScript::interactive(MenuScript::ItemKind::Slider));
     require(MenuScript::view("image local assets/UI/logo.png 100 30").image("local").valid());
-    for(const auto* line:{"image bad Main_logo 0 30","image bad Main_logo 10x 30",
-                         "image bad Main_logo 4097 30","image bad assets/../logo.png 1 1",
-                         "image bad https://example.com/logo.png 1 1","image bad Main_logo 1 1 quit extra"})
+    for(const auto* line:{"image bad example_full 0 30","image bad example_full 10x 30",
+                         "image bad example_full 4097 30","image bad assets/../logo.png 1 1",
+                         "image bad https://example.com/logo.png 1 1","image bad example_full 1 1 quit extra"})
         require(MenuScript::view(line).images.empty());
     const auto fitted=MenuScript::fitImage({10,20,100,100},200,100);
     require(fitted.x==10 && fitted.y==45 && fitted.w==100 && fitted.h==50);

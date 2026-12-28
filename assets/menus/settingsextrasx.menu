@@ -4,4 +4,4 @@ title "Experimental Features"
 include settingssidebar
 button "Experimental Features: ${show_experimental_features}" toggle show_experimental_features
 snap center bottom
-button "Back" menu settingsextras
+button "Back" back settingsextras

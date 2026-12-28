@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manually pin a published main build without republishing its packages."""
+"""Pin a published main or verified stable-branch build without republishing its packages."""
 import base64
 import datetime as dt
 import hashlib
@@ -157,13 +157,17 @@ def main():
         raise ValueError('Select prerelease or stable.')
     source = os.environ['SOURCE_RELEASE']
     match = re.fullmatch(r'draft-main-(\d+)', source)
+    if not match and channel == 'stable':
+        match = re.fullmatch(r'draft-release-stable-3\.0\.3-(\d+)', source)
     if not match:
-        raise ValueError('Select a draft-main-N build release.')
+        raise ValueError('Select a draft-main-N build or the stable 3.0.3 release build.')
     release = json.loads(gh('api', f'repos/{REPO}/releases/tags/{source}'))
     if release['draft']:
         raise ValueError('Publish the source release before selecting it.')
     commit = json.loads(gh('api', f'repos/{REPO}/commits/{source}'))['sha']
     config = json.loads(base64.b64decode(json.loads(gh('api', f'repos/{REPO}/contents/assets/config.json?ref={commit}'))['content']))
+    if source.startswith('draft-release-stable-3.0.3-') and config.get('version') != '3.0.3':
+        raise ValueError('Stable release source version does not match 3.0.3')
     sandbox = json.loads(gh('api', f'repos/{REPO}/contents/src/SandboxVersion.h?ref={commit}'))
     sandbox_version = re.search(r'version\[\] = "([^"]+)"', base64.b64decode(sandbox['content']).decode()).group(1)
     assets = {a['name']: a['browser_download_url'] for a in release['assets']}
