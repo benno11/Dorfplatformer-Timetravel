@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TileMap.h"
+#include "PartialFrameBudget.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -236,9 +237,12 @@ public:
             [](const Ripple& ripple) { return ripple.age >= 0.8f; }), ripples_.end());
     }
     void render(SDL_Renderer* ren, SDL_Texture* scene, const TileMap& map,
-                float camX, float camY, int width, int height, bool wrapX, bool wrapY, float time) {
+                float camX, float camY, int width, int height, bool wrapX, bool wrapY, float time,
+                PartialFrameBudget::Deadline* deadline = nullptr) {
+        const auto allowed = [&] { return !deadline || deadline->allow([] { return SDL_GetTicksNS(); }); };
+        if (!allowed()) return;
         const auto regions = WaterVisuals::visibleRegions(map, camX, camY, width, height, wrapX, wrapY);
-        if (regions.empty()) return;
+        if (regions.empty() || !allowed()) return;
         SDL_BlendMode blend;
         SDL_GetRenderDrawBlendMode(ren, &blend);
         Uint8 red, green, blue, alpha;
@@ -283,6 +287,7 @@ public:
         const float viewW = std::min((float)width, pixelW / scaleX);
         const float viewH = std::min((float)height, pixelH / scaleY);
         for (const auto& region : regions) {
+            if (!allowed()) break;
             const auto& r = region.rect;
             const float left = std::max(0.0f, r.x), right = std::min(viewW, r.x + r.w);
             const float top = std::max(0.0f, r.y), bottom = std::min(viewH, r.y + r.h);
@@ -293,7 +298,7 @@ public:
             SDL_SetRenderClipRect(ren, &waterClip);
             if (copied) {
                 // Sample a separate scene copy, never the active render target.
-                for (float y = top; y < bottom; y += 3.0f) {
+                for (float y = top; y < bottom && allowed(); y += 3.0f) {
                     const float offset = std::sin((y + camY) * 0.15f + time * 3.2f) * 1.2f +
                         std::sin((y + camY) * 0.07f - time * 1.8f) * 0.6f;
                     const SDL_FRect dst{left, y, right - left, std::min(3.0f, bottom - y)};
@@ -302,13 +307,14 @@ public:
                     SDL_RenderTexture(ren, snapshot_, &src, &dst);
                 }
             }
+            if (!allowed()) break;
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_ADD);
             SDL_SetRenderDrawColor(ren, 15, 70, 115, 90);
             const SDL_FRect fill{left, top, right - left, bottom - top};
             SDL_RenderFillRect(ren, &fill);
             if (region.surface && r.y >= 0.0f) {
                 SDL_SetRenderDrawColor(ren, 100, 205, 255, 155);
-                for (float x = left; x < right; x += 4.0f) {
+                for (float x = left; x < right && allowed(); x += 4.0f) {
                     auto wave = [&](float at) {
                         return r.y + 1.5f + std::sin((at + camX) * 0.12f + time * 3.0f);
                     };
@@ -320,6 +326,7 @@ public:
         SDL_SetRenderClipRect(ren, clipped ? &clip : nullptr);
         SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_ADD);
         for (const auto& ripple : ripples_) {
+            if (!allowed()) break;
             const float radius = (5.0f + ripple.age * 65.0f) * ripple.strength;
             const float wrapW = (float)(map.w * map.tileSize), wrapH = (float)(map.h * map.tileSize);
             float cx = ripple.x - camX, cy = ripple.y - camY;
@@ -329,7 +336,7 @@ public:
             for (int iy = wrapY ? -1 : 0; iy <= (wrapY ? 1 : 0); ++iy)
                 for (int ix = wrapX ? -1 : 0; ix <= (wrapX ? 1 : 0); ++ix) {
                     float prevX = cx + ix * wrapW + radius, prevY = cy + iy * wrapH;
-                    for (int step = 1; step <= 24; ++step) {
+                    for (int step = 1; step <= 24 && allowed(); ++step) {
                         const float angle = step * 6.2831853f / 24.0f;
                         const float x = cx + ix * wrapW + std::cos(angle) * radius;
                         const float y = cy + iy * wrapH + std::sin(angle) * radius * 0.15f;

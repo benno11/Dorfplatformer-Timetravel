@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include "GameSupport.h"
+#include "PartialFrameBudget.h"
 
 bool RenderWorld3PatternBackground(
     SDL_Renderer* ren,
@@ -13,6 +14,7 @@ bool RenderWorld3PatternBackground(
     int worldViewW,
     int worldViewH,
     float camX,
-    float camY
+    float camY,
+    PartialFrameBudget::Deadline* deadline = nullptr
 );
 

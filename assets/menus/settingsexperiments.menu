@@ -6,6 +6,7 @@ text "All A/B tests now: ${feature_experiments_current}" wrap
 button "A/B tests on restart: ${feature_experiments_next}" toggle_feature_experiments
 button "Reroll A/B Testing IDs" reroll_feature_experiments
 text "Changes apply on restart. Disabling all tests takes priority over every override." wrap
+text "Partial frames: uses the Render FPS budget (60 FPS when Unlimited). Scene or HUD details may be missing." wrap
 foreach feature_experiments
 text "ID ${row.id} - ${row.name}" wrap
 text "Current: ${row.current} (${row.current_percent}%)" wrap

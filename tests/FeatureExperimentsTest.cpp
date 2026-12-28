@@ -66,7 +66,7 @@ int main() {
     const auto root=std::filesystem::temp_directory_path()/("feature-experiments-test-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     const Configuration defaults{{mainMenu,100},{slimLoading,7},{slimStartup,7},{slimGameOver,7},
-        {unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
+        {unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5},{deadlinePartialFrames,0}};
     require(cachedConfig(root)==defaults);
     // Previous installations may have both pre-ID and ID-based bucket files.
     require(writeFile(root/"main-menu-ab-bucket.txt","451\n"));
@@ -145,7 +145,7 @@ int main() {
     require(!invalidGeneration.enabled(37) && invalidGeneration.enabled(mainMenu));
     require(reroll(root) && currentGeneration(root) && validGeneration(*currentGeneration(root)));
     require(!reroll({}));
-    require(!isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && isRegistered(unifiedMenus) && isRegistered(slimLevelIntro) && isRegistered(slimGameplayHud) && !isRegistered(17));
+    require(!isRegistered(mainMenu) && isRegistered(slimLoading) && isRegistered(slimStartup) && isRegistered(slimGameOver) && isRegistered(unifiedMenus) && isRegistered(slimLevelIntro) && isRegistered(slimGameplayHud) && isRegistered(deadlinePartialFrames) && !isRegistered(17));
     const auto hudRoot=root/"intro-and-hud";
     for(int introBucket:{499,500}) for(int hudBucket:{499,500}) {
         require(writeFile(bucketPath(hudRoot,slimLevelIntro),std::to_string(introBucket)));
@@ -167,6 +167,16 @@ int main() {
     require(savePreferences(hudRoot,hudOverrides));
     Session disabledHud(hudRoot);
     require(!disabledHud.enabled(slimLevelIntro) && !disabledHud.enabled(slimGameplayHud));
+    // Partial rendering is opt-in by default and respects the session/global override.
+    const auto partialRoot=root/"partial-frames";
+    Session partialOff(partialRoot);
+    require(partialOff.percentage(deadlinePartialFrames)==0 && !partialOff.enabled(deadlinePartialFrames));
+    Preferences partialPrefs;
+    partialPrefs.overrides={{deadlinePartialFrames,Override::ForceOn}};
+    require(savePreferences(partialRoot,partialPrefs));
+    require(!partialOff.enabled(deadlinePartialFrames) && Session(partialRoot).enabled(deadlinePartialFrames));
+    partialPrefs.disabled=true;
+    require(savePreferences(partialRoot,partialPrefs) && !Session(partialRoot).enabled(deadlinePartialFrames));
     // The preview reserves the next launch's actual random bucket; listing
     // it repeatedly does not reroll. Unknown server IDs are only informational.
     const auto listRoot=root/"list-preview";
@@ -174,12 +184,13 @@ int main() {
     require(writeFile(bucketPath(listRoot,slimLoading),"499\n"));
     Session listCurrent(listRoot);
     auto rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==7 && rows[0].id==slimLoading && rows[0].available &&
+    require(rows.size()==8 && rows[0].id==slimLoading && rows[0].available &&
         rows[0].name=="Slim loading screen" && rows[0].currentEnabled && rows[0].nextEnabled);
     require(rows[3].id==unifiedMenus && rows[3].available && !rows[3].currentEnabled);
     require(rows[4].id==slimLevelIntro && rows[4].available && rows[5].id==slimGameplayHud && rows[5].available);
-    require(rows[6].id==17 && !rows[6].available && !rows[6].currentEnabled &&
-        !rows[6].nextEnabled && rows[6].nextPercentage==100);
+    require(rows[6].id==deadlinePartialFrames && rows[6].available && !rows[6].currentEnabled && !rows[6].nextEnabled);
+    require(rows[7].id==17 && !rows[7].available && !rows[7].currentEnabled &&
+        !rows[7].nextEnabled && rows[7].nextPercentage==100);
     for(const auto& row:rows) require(row.id!=mainMenu);
     require(!std::filesystem::exists(bucketPath(listRoot,17)));
     require(reroll(listRoot));
@@ -187,10 +198,10 @@ int main() {
     require(listGeneration && validGeneration(*listGeneration));
     require(cacheConfig(listRoot,serializeConfig({{mainMenu,5},{slimLoading,5},{18,20}})));
     rows=collectStatus(listCurrent,listRoot);
-    require(rows.size()==8 && rows[0].currentEnabled && rows[0].nextPercentage==5);
-    require(rows[6].id==17 && rows[6].currentPercentage==100 && rows[6].nextPercentage==0 &&
-        !rows[6].available);
-    require(rows[7].id==18 && !rows[7].available && rows[7].nextPercentage==20);
+    require(rows.size()==9 && rows[0].currentEnabled && rows[0].nextPercentage==5);
+    require(rows[7].id==17 && rows[7].currentPercentage==100 && rows[7].nextPercentage==0 &&
+        !rows[7].available);
+    require(rows[8].id==18 && !rows[8].available && rows[8].nextPercentage==20);
     const auto previewBucket=readNumber(bucketPath(listRoot,slimLoading,*listGeneration),9999);
     require(previewBucket && rows[0].nextEnabled==selected(*previewBucket,5));
     const auto repeat=collectStatus(listCurrent,listRoot);
@@ -253,8 +264,10 @@ int main() {
     MenuScript::Tables data;
     data["feature_experiments"].push_back({{"id","2"},{"name","Slim loading screen"},
         {"current","ENABLED"},{"next","DISABLED"},{"current_percent","5"},{"next_percent","0"},{"available","true"},{"override","AUTOMATIC"}});
+    data["feature_experiments"].push_back({{"id","8"},{"name","Deadline-based partial frames"},
+        {"current","DISABLED"},{"next","ENABLED"},{"current_percent","0"},{"next_percent","0"},{"available","true"},{"override","FORCE ON"}});
     const auto expanded=MenuScript::expand(MenuScript::parse(menuSource),data,[](const std::string&){return false;});
-    bool foundCurrent=false,foundNext=false,foundReroll=false,foundOverride=false,foundToggle=false;
+    bool foundCurrent=false,foundNext=false,foundReroll=false,foundOverride=false,foundToggle=false,foundDeadlineOverride=false;
     for(const auto& line:expanded) {
         if(line.parts.size()>=2 && line.parts[0]=="text") {
             foundCurrent|=line.parts[1]=="Current: ENABLED (5%)";
@@ -264,9 +277,10 @@ int main() {
             foundReroll|=line.parts[2]=="reroll_feature_experiments";
             foundToggle|=line.parts[2]=="toggle_feature_experiments";
             foundOverride|=line.parts.size()==4 && line.parts[2]=="override_feature_experiment" && line.parts[3]=="2";
+            foundDeadlineOverride|=line.parts.size()==4 && line.parts[2]=="override_feature_experiment" && line.parts[3]=="8";
         }
     }
-    require(foundCurrent && foundNext && foundReroll && foundOverride && foundToggle);
+    require(foundCurrent && foundNext && foundReroll && foundOverride && foundToggle && foundDeadlineOverride);
     require(Edition::menuAllowed("settingsexperiments") &&
         Edition::commandAllowed("reroll_feature_experiments",""));
     require(ExperimentPolicy::menuAllowed("3.0.1","settingsexperiments") &&

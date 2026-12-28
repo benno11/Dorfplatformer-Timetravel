@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include "GameSupport.h"
+#include "PartialFrameBudget.h"
 
 struct ParallaxWorldAssets {
     SDL_Texture* texture = nullptr;
@@ -30,7 +31,8 @@ void RenderParallaxBackground(
     const ParallaxWorldAssets& world1,
     const ParallaxWorldAssets& world2,
     const ParallaxWorldAssets& world4,
-    const ParallaxWorldAssets& world5
+    const ParallaxWorldAssets& world5,
+    PartialFrameBudget::Deadline* deadline = nullptr
 );
 
 

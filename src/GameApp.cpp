@@ -1,4 +1,5 @@
 #include "FrameRateCaps.h"
+#include "PartialFrameBudget.h"
 #include "SilentLoadingScreen.h"
 #include "FeatureExperiments.h"
 #include "UnifiedMenuStyle.h"
@@ -713,6 +714,7 @@ int RunGameApp(int argc, char** argv) {
     const bool slimLoading=FeatureExperiments::enabledCached(FeatureExperiments::slimLoading);
     const bool slimLevelIntro=FeatureExperiments::enabledCached(FeatureExperiments::slimLevelIntro);
     const bool slimGameplayHud=FeatureExperiments::enabledCached(FeatureExperiments::slimGameplayHud);
+    const bool deadlinePartialFrames=FeatureExperiments::enabledCached(FeatureExperiments::deadlinePartialFrames);
     float startupProgress01 = 0.05f;
     bool startupLoadingVisible = true;
     auto renderStartupLoading = [&]() {
@@ -2673,16 +2675,19 @@ int RunGameApp(int argc, char** argv) {
         }
     };
     Uint64 lastAchievementDraw = SDL_GetTicksNS();
-    auto drawAchievementToast = [&](int canvasW, int canvasH) {
+    auto processAchievementToast = [&](int canvasW, int canvasH, bool paint) {
         flushPendingAchievements(false);
         // Draw last in game coordinates so the toast scales with the screen.
         const Uint64 now = SDL_GetTicksNS();
         achievements.tick(static_cast<float>(now - lastAchievementDraw) / 1000000000.0f);
         lastAchievementDraw = now;
-        if (const auto* title = achievements.toast()) {
-            AchievementToast::draw(ren, canvasW, canvasH, *title);
+        if (paint) {
+            if (const auto* title = achievements.toast())
+                AchievementToast::draw(ren, canvasW, canvasH, *title);
         }
-
+    };
+    auto drawAchievementToast = [&](int canvasW, int canvasH) {
+        processAchievementToast(canvasW, canvasH, true);
     };
     uint64_t modLevelGeneration = 0;
     FrontendMenuContext frontendCtx{};
@@ -7870,6 +7875,16 @@ int RunGameApp(int argc, char** argv) {
         }
 
         const Uint64 renderFrameStartedNs=SDL_GetTicksNS();
+        // Presentation deadlines only affect ordinary gameplay, never menus,
+        // transitions, recording/playback or diagnostic rendering.
+        const bool canTruncateFrame = deadlinePartialFrames && mainWindowFocused && !mainWindowMinimized &&
+            !paused && pauseMenuAnim <= 0.001f && !deathSequenceActive && !levelCompleteActive &&
+            levelCompleteUiLerp <= 0.001f && !lowPowerSuspendActive && fastTravelActiveDir < 0 &&
+            !replayRecorder.enabled && !replayPlayback.active && !demoState.enabled && !showDemoPath &&
+            !showDetailedDebugger && !showDebugView && !showHitboxes && !showPlayerHitbox && !debugFreeCamera.active;
+        PartialFrameBudget::Deadline frameDeadline(canTruncateFrame, renderFrameStartedNs,
+            FrameRateCaps::period(renderFpsCap));
+        const auto renderBudgetOpen = [&] { return frameDeadline.allow([] { return SDL_GetTicksNS(); }); };
         // Award only on displayed frames, never on simulation-only ticks.
         const double scoreFrameSeconds = static_cast<double>(renderFrameStartedNs - lastScoreFrameTicksNs) / 1000000000.0;
         lastScoreFrameTicksNs = renderFrameStartedNs;
@@ -8046,7 +8061,7 @@ int RunGameApp(int argc, char** argv) {
             (float)(map.h * map.tileSize), renderWrapX, renderWrapY);
 
         // World 3 uses a full-screen block pattern from DF_Blocks (3.1..3.10).
-        const bool renderedWorld3PatternBg = (currentWorldId == 3) &&
+        const bool renderedWorld3PatternBg = renderBudgetOpen() && (currentWorldId == 3) &&
             RenderWorld3PatternBackground(
                 ren,
                 blocksTex,
@@ -8056,19 +8071,20 @@ int RunGameApp(int argc, char** argv) {
                 worldViewW,
                 worldViewH,
                 backgroundCamera.x,
-                backgroundCamera.y
+                backgroundCamera.y,
+                &frameDeadline
             );
 
         // World 6 uses an animated full-screen background instead of parallax.
         bool renderedWorld6AnimatedBg = false;
-        if (currentWorldId == 6 && bgTexWorld6 && !bgAnimFramesWorld6.empty()) {
+        if (renderBudgetOpen() && currentWorldId == 6 && bgTexWorld6 && !bgAnimFramesWorld6.empty()) {
             const int animIndex = (int)((SDL_GetTicks() / 120) % (Uint32)bgAnimFramesWorld6.size());
             const Frame& animFrame = bgAnimFramesWorld6[animIndex];
             const SDL_Rect fullDst{0, 0, worldViewW, worldViewH};
             renderFrame(ren, bgTexWorld6, animFrame, fullDst);
             renderedWorld6AnimatedBg = true;
         }
-        if (!renderedWorld3PatternBg && !renderedWorld6AnimatedBg) {
+        if (renderBudgetOpen() && !renderedWorld3PatternBg && !renderedWorld6AnimatedBg) {
             RenderParallaxBackground(
                 ren,
                 currentWorldId,
@@ -8084,10 +8100,11 @@ int RunGameApp(int argc, char** argv) {
                 ParallaxWorldAssets{bgTexWorld1, &bgFrameByNameWorld1, &bgFrameListWorld1},
                 ParallaxWorldAssets{bgTexWorld2, &bgFrameByNameWorld2, &bgFrameListWorld2},
                 ParallaxWorldAssets{bgTexWorld4, &bgFrameByNameWorld4, &bgFrameListWorld4},
-                ParallaxWorldAssets{bgTexWorld5, &bgFrameByNameWorld5, &bgFrameListWorld5}
+                ParallaxWorldAssets{bgTexWorld5, &bgFrameByNameWorld5, &bgFrameListWorld5},
+                &frameDeadline
             );
         }
-        map.renderBgDebug(ren, camX, camY);
+        if (renderBudgetOpen()) map.renderBgDebug(ren, camX, camY);
 
         const int tileMinX = renderWrapX
             ? ((int)std::floor(camX / map.tileSize) - 1)
@@ -8103,7 +8120,7 @@ int RunGameApp(int argc, char** argv) {
             : std::min(map.h - 1, (int)std::floor((camY + worldViewH) / map.tileSize) + 1);
 
         // Tile textures (DF_Blocks)
-        if (blocksTex && !blocksFrameList.empty()) {
+        if (renderBudgetOpen() && blocksTex && !blocksFrameList.empty()) {
             auto frameByName = [&](const std::string& key) -> const Frame* {
                 auto it = blocksFrameByName.find(key);
                 if (it != blocksFrameByName.end()) return &it->second;
@@ -8118,14 +8135,14 @@ int RunGameApp(int argc, char** argv) {
                 generatedTerrain.regenerate(ren,levelManager.levelPath());
             TileRenderPass tilePass(ren);
             const int tileStartY = renderWrapY ? tileMinY : std::max(1, tileMinY);
-            for (int y = tileStartY; y <= tileMaxY; y++) {
+            for (int y = tileStartY; y <= tileMaxY && renderBudgetOpen(); y++) {
                 int mapY = y;
                 if (renderWrapY) {
                     mapY %= map.h;
                     if (mapY < 0) mapY += map.h;
                 }
                 const int row = mapY * map.w;
-                for (int x = tileMinX; x <= tileMaxX; x++) {
+                for (int x = tileMinX; x <= tileMaxX && renderBudgetOpen(); x++) {
                     int mapX = x;
                     if (renderWrapX) {
                         mapX %= map.w;
@@ -8166,10 +8183,10 @@ int RunGameApp(int argc, char** argv) {
                     tilePass.draw(blocksTex, *frame, dst);
                 }
             }
-        } else {
+        } else if (renderBudgetOpen()) {
             if (!waterEffectsEnabled) map.renderWater(ren, camX, camY);
-            map.renderSemiSolid(ren, camX, camY);
-            map.renderSolid(ren, camX, camY);
+            if (renderBudgetOpen()) map.renderSemiSolid(ren, camX, camY);
+            if (renderBudgetOpen()) map.renderSolid(ren, camX, camY);
         }
 
         std::string debugAnimName = "IDLE";
@@ -8265,6 +8282,7 @@ int RunGameApp(int argc, char** argv) {
 
 
         for (int objIdx : objectIndex.renderOrder) {
+            if (!renderBudgetOpen()) break;
             const auto& obj = objects[objIdx];
             const int objId = (objIdx < (int)objectIds.size()) ? objectIds[objIdx] : -1;
             if (objId == ObjectIds::Shield) {
@@ -8488,7 +8506,7 @@ int RunGameApp(int argc, char** argv) {
             }
         }
 
-        if (bossState.active && bossesTex && bossNormalFrame) {
+        if (renderBudgetOpen() && bossState.active && bossesTex && bossNormalFrame) {
             const Frame* bf = (bossState.hurtFlash > 0.0f && bossHurtFrame) ? bossHurtFrame : bossNormalFrame;
             if (bossState.sourceWorld == 7 && bossFinalNormalFrame) {
                 bf = bossFinalNormalFrame;
@@ -8532,11 +8550,12 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
         }
-        if (!secretFireballs.empty() || !secretExplosions.empty()) {
+        if (renderBudgetOpen() && (!secretFireballs.empty() || !secretExplosions.empty())) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             const float bossWrapW = renderWrapX ? static_cast<float>(map.w * map.tileSize) : 0.0f;
             const float bossWrapH = renderWrapY ? static_cast<float>(map.h * map.tileSize) : 0.0f;
             for (const auto& fb : secretFireballs) {
+                if (!renderBudgetOpen()) break;
                 SDL_SetRenderDrawColor(ren, 255, 110, 20, 255);
                 for (const auto& copy : WrappedView::copies(fb.x - 5, fb.y - 5, 10, 10,
                     camX, camY, worldViewW, worldViewH, bossWrapW, bossWrapH)) {
@@ -8545,6 +8564,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             }
             for (const auto& ex : secretExplosions) {
+                if (!renderBudgetOpen()) break;
                 const float d = ex.radius * 2.0f;
                 const float t = std::clamp(ex.life / 0.24f, 0.0f, 1.0f);
                 const Uint8 a = (Uint8)std::lround(200.0f * t);
@@ -8560,12 +8580,13 @@ int RunGameApp(int argc, char** argv) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
         }
 
-        if (!droppedCoins.empty()) {
+        if (renderBudgetOpen() && !droppedCoins.empty()) {
             const int cycleIndex = (int)((SDL_GetTicks() / 300) % 8);
             const Frame* coinFrame = cycleFrames[cycleIndex];
             const float coinWrapW = renderWrapX ? static_cast<float>(map.w * map.tileSize) : 0.0f;
             const float coinWrapH = renderWrapY ? static_cast<float>(map.h * map.tileSize) : 0.0f;
             for (const auto& c : droppedCoins) {
+                if (!renderBudgetOpen()) break;
                 for (const auto& copy : WrappedView::copies(c.x - 8, c.y - 8, 16, 16,
                     camX, camY, worldViewW, worldViewH, coinWrapW, coinWrapH)) {
                     SDL_Rect dst{static_cast<int>(std::lround(copy.x)), static_cast<int>(std::lround(copy.y)), 16, 16};
@@ -8706,7 +8727,7 @@ int RunGameApp(int argc, char** argv) {
                 bool flashCaptureAttempted = false, flashCaptureOk = false;
                 const float blurStrength = playerFlashing ? (255.0f - playerAlpha) / 160.0f * .9f : 0.0f;
                 auto blurBehindPlayer = [&](const SDL_FRect& bounds) {
-                    if (blurStrength <= 0.0f) return;
+                    if (blurStrength <= 0.0f || !renderBudgetOpen()) return;
                     // Snapshot once before drawing any visible copy of the
                     // player. Wrap copies reuse it; the sprite itself stays sharp.
                     if (!flashCaptureAttempted) {
@@ -8746,15 +8767,19 @@ int RunGameApp(int argc, char** argv) {
                                 {(x - out.x) * 16 / out.w, (y - out.y) * 28 / out.h},
                                 (mouseButtons & SDL_BUTTON_LMASK) != 0, mouseActive);
                         }
+                        // Hair input above is still processed on a truncated frame.
+                        if (!renderBudgetOpen()) return;
                         const auto bounds = CharacterCreator::visualBounds(characterAppearance, destination, pose, player.animTime, &characterParts);
                         if (bounds.x + bounds.w <= 0 || bounds.y + bounds.h <= 0 || bounds.x >= worldViewW || bounds.y >= worldViewH) return;
                         // Uncapped procedural hair can extend far offscreen; keep the blur local to the body.
                         blurBehindPlayer(destination);
+                        if (!renderBudgetOpen()) return;
                         CharacterCreator::render(ren, characterAppearance, destination,
                             pose, player.animTime, player.facing, playerAlpha, &characterParts);
                     } else {
-                        if (out.x + out.w <= 0 || out.y + out.h <= 0 || out.x >= worldViewW || out.y >= worldViewH) return;
+                        if (!renderBudgetOpen() || out.x + out.w <= 0 || out.y + out.h <= 0 || out.x >= worldViewW || out.y >= worldViewH) return;
                         blurBehindPlayer({float(out.x), float(out.y), float(out.w), float(out.h)});
+                        if (!renderBudgetOpen()) return;
                         renderFrameEx(ren, playerTex, *renderFramePtr, out,
                             player.facing < 0 ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
                     }
@@ -8806,7 +8831,7 @@ int RunGameApp(int argc, char** argv) {
                     drawPlayerFrame(dstBR);
                 }
                 if (playerTex) SDL_SetTextureAlphaMod(playerTex, 255);
-            } else {
+            } else if (renderBudgetOpen()) {
                 SDL_SetRenderDrawColor(ren, 200, 200, 230, 255);
                 SDL_RenderFillRectF(ren, &pr);
                 SDL_SetRenderDrawColor(ren, 255, 80, 80, 255);
@@ -8851,7 +8876,7 @@ int RunGameApp(int argc, char** argv) {
             }
         }
 
-        if (player.hasShield && fastTravelActiveDir < 0) {
+        if (renderBudgetOpen() && player.hasShield && fastTravelActiveDir < 0) {
             const float wrapW = (float)(map.w * map.tileSize), wrapH = (float)(map.h * map.tileSize);
             for (int iy = renderWrapY ? -1 : 0; iy <= (renderWrapY ? 1 : 0); ++iy)
                 for (int ix = renderWrapX ? -1 : 0; ix <= (renderWrapX ? 1 : 0); ++ix) {
@@ -8862,10 +8887,10 @@ int RunGameApp(int argc, char** argv) {
                 }
         }
         // Water refracts the completed world, including the player, before the HUD.
-        if (waterEffectsEnabled) {
+        if (renderBudgetOpen() && waterEffectsEnabled) {
             waterEffects.render(ren, worldTarget, map, camX, camY, worldViewW, worldViewH,
-                renderWrapX, renderWrapY, (float)((double)SDL_GetTicksNS() / 1000000000.0));
-            if (blocksTex && !blocksFrameList.empty()) {
+                renderWrapX, renderWrapY, (float)((double)SDL_GetTicksNS() / 1000000000.0), &frameDeadline);
+            if (renderBudgetOpen() && blocksTex && !blocksFrameList.empty()) {
                 SDL_BlendMode previousBlend;
                 Uint8 previousAlpha, previousRed, previousGreen, previousBlue;
                 SDL_GetTextureBlendMode(blocksTex, &previousBlend);
@@ -8876,8 +8901,8 @@ int RunGameApp(int argc, char** argv) {
                 SDL_SetTextureColorMod(blocksTex, 75, 150, 205);
                 waterEffects.compositeOverlay(ren, [&]() {
                     TileRenderPass tilePass(ren);
-                    for (int y = tileMinY; y <= tileMaxY; ++y) {
-                        for (int x = tileMinX; x <= tileMaxX; ++x) {
+                    for (int y = tileMinY; y <= tileMaxY && renderBudgetOpen(); ++y) {
+                        for (int x = tileMinX; x <= tileMaxX && renderBudgetOpen(); ++x) {
                             if (!WaterVisuals::wet(map, x, y, renderWrapX, renderWrapY)) continue;
                             const int mx = (x % map.w + map.w) % map.w;
                             const int my = (y % map.h + map.h) % map.h;
@@ -8907,13 +8932,14 @@ int RunGameApp(int argc, char** argv) {
             }
         }
 
-        if (!bumperSparks.empty()) {
+        if (renderBudgetOpen() && !bumperSparks.empty()) {
             SDL_BlendMode previousBlend;
             SDL_GetRenderDrawBlendMode(ren, &previousBlend);
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_ADD);
             const float wrapW = (float)(map.w * map.tileSize);
             const float wrapH = (float)(map.h * map.tileSize);
             for (const auto& spark : bumperSparks) {
+                if (!renderBudgetOpen()) break;
                 float px = spark.x - camX;
                 float py = spark.y - camY;
                 if (renderWrapX) px -= std::floor((px + wrapW * 0.5f) / wrapW) * wrapW;
@@ -8935,7 +8961,7 @@ int RunGameApp(int argc, char** argv) {
             SDL_SetRenderDrawBlendMode(ren, previousBlend);
         }
 
-        if (!waterParticles.empty()) {
+        if (renderBudgetOpen() && !waterParticles.empty()) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             const float wrapW = renderWrapX ? (float)(map.w * map.tileSize) : 0.0f;
             const float wrapH = renderWrapY ? (float)(map.h * map.tileSize) : 0.0f;
@@ -8958,6 +8984,7 @@ int RunGameApp(int argc, char** argv) {
                 }
             };
             for (const WaterParticle& p : waterParticles) {
+                if (!renderBudgetOpen()) break;
                 float px = p.x - camX;
                 float py = p.y - camY;
                 if (renderWrapX) {
@@ -8975,7 +9002,7 @@ int RunGameApp(int argc, char** argv) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
         }
 
-        if (spikeImpact.remaining > 0) {
+        if (renderBudgetOpen() && spikeImpact.remaining > 0) {
             const float fade = spikeImpact.remaining / spikeImpact.duration;
             const float age = 1.0f - fade;
             const float radius = 3.0f + age * (spikeImpact.fatal ? 30.0f : 22.0f);
@@ -9010,17 +9037,22 @@ int RunGameApp(int argc, char** argv) {
         if (paused || pauseMenuAnim > 0.001f) CancelNativeTextOverlay(ren);
         else BeginNativeTextOverlay(ren, kBaseScreenW, kBaseScreenH, nativeTextPresentDst);
         SDL_Rect worldDst{0, 0, screenW, screenH};
-        // Tint the completed scene in time period 3; HUD and menus stay neutral.
+        // Always composite the cleared world, even if a deadline stopped a pass.
+        // Tint the scene in time period 3; HUD and menus stay neutral.
         if (levelManager.timeId() == 3) SDL_SetTextureColorMod(worldTarget, 255, 50, 50);
         SDL_RenderTexture(ren, worldTarget, nullptr, &worldDst);
         SDL_SetTextureColorMod(worldTarget, 255, 255, 255);
 
         // Only glass touch buttons need a scene blur; text HUD/FPS never
         // allocate or refresh one. Sample before any HUD is painted.
-        if (!paused && (hasTouchScreenDevice || showTouchPauseButton))
+        const bool wantsTouchBackdrop = !paused && (hasTouchScreenDevice || showTouchPauseButton);
+        if (wantsTouchBackdrop && renderBudgetOpen())
             touchControlBackdrop.capture(ren,gameTarget,ModalBackdrop::Profile::TouchControls);
-        else touchControlBackdrop.reset();
+        else if (!wantsTouchBackdrop) touchControlBackdrop.reset();
 
+        // Optional HUD: stop at a safe stage boundary when the deadline expires.
+        do {
+        if (!renderBudgetOpen()) break;
         // HUD: coin/timer/score
         int hudSeconds = levelCompleteActive ? levelCompleteSnapshotSeconds : (int)levelTimerSeconds;
         int mins = hudSeconds / 60;
@@ -9053,6 +9085,7 @@ int RunGameApp(int argc, char** argv) {
 
         } // Original counters
 
+        if (!renderBudgetOpen()) break;
         if ((player.inWater || player.drownTimer > 0.0f) && !player.freeMove &&
             fastTravelActiveDir < 0 && !deathSequenceActive && !levelCompleteActive) {
             const float airSeconds = std::clamp(Player::kUnderwaterAirSeconds - player.drownTimer,
@@ -9081,11 +9114,13 @@ int RunGameApp(int argc, char** argv) {
             } // Original air gauge
         }
 
+        if (!renderBudgetOpen()) break;
         if (!slimGameplayHud && livesSystemEnabled) {
             // HUD: lives counter (bottom-left).
             DrawGameText(ren, hudLeftX + hudSlideOutX, screenH - hudBottomMargin, hudScale, "LIVES");
             DrawGameText(ren, hudValueX + hudSlideOutX, screenH - hudBottomMargin, hudScale, std::to_string(livesCount));
         }
+        if (!renderBudgetOpen()) break;
         if (paused || pauseMenuAnim > 0.001f) {
             const float pauseEase = pauseMenuAnim * pauseMenuAnim * (3.0f - 2.0f * pauseMenuAnim);
             const float pauseButtonT = std::clamp((pauseEase - kPauseButtonFadeDelay) / (1.0f - kPauseButtonFadeDelay), 0.0f, 1.0f);
@@ -9263,6 +9298,7 @@ int RunGameApp(int argc, char** argv) {
             pauseAudioSliders.draw(ren,pauseButtonAnimations,win,screenW,screenH,musicVolume,sfxVolume,
                                    UiHoverInput::allowsKeyboardSelection()?pauseSelection:-1,pauseButtonAlpha);
         } else pauseBackdrop.reset();
+        if (!renderBudgetOpen()) break;
         if (levelCompleteUiLerp > 0.001f) {
             const int centerY = screenH / 2;
             auto completeSlideInXForY = [&](int y) -> int {
@@ -9292,6 +9328,7 @@ int RunGameApp(int argc, char** argv) {
                 DrawGameText(ren, screenW / 2 - MeasureTextWidth(bonusScale, bonusLine3) / 2 + completeSlideInXForY(bonusStartY + bonusLineGap * 2), bonusStartY + bonusLineGap * 2, bonusScale, bonusLine3);
             }
         }
+        if (!renderBudgetOpen()) break;
         if (showFpsCounter) {
             const int edge=UiScale::safePadding(screenW,screenH,20+uiEdgeOffset);
             const int top=showTouchPauseButton&&!paused ?
@@ -9304,6 +9341,7 @@ int RunGameApp(int argc, char** argv) {
                 uiMenuPadding,FpsCounter::rows(fpsCounterMode,true));
             FpsCounter::draw(ren,card,fpsCounterMode,updateFpsDisplayValue,renderFpsDisplayValue,true);
         }
+        if (!renderBudgetOpen()) break;
         if (demoState.enabled) {
             DrawGameText(ren, 12, 10, 2, "DEMO");
         }
@@ -9313,6 +9351,7 @@ int RunGameApp(int argc, char** argv) {
         if (replayPlayback.active) {
             DrawGameText(ren, 12, 58, 2, "PBK");
         }
+        if (!renderBudgetOpen()) break;
         if (replayRecorder.enabled && replayRecorder.out.is_open()) {
             try {
                 const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -9379,6 +9418,7 @@ int RunGameApp(int argc, char** argv) {
             }
         }
 
+        if (!renderBudgetOpen()) break;
         if (showDebugView) {
             // Debug UI (highest render priority)
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -9456,14 +9496,20 @@ int RunGameApp(int argc, char** argv) {
             }
         }
 
+        } while (false);
+
+        // The small touch overlay and final target copy are mandatory. Never
+        // sample or blur a partially drawn scene after the cutoff.
+        ModalBackdrop* touchFrameBackdrop = renderBudgetOpen() ? &touchControlBackdrop : nullptr;
+        if (frameDeadline.truncated()) pauseBackdrop.reset();
         if (!paused) {
             const bool showMobileUi = hasTouchScreenDevice;
             if (showMobileUi) {
                 auto drawTouchBtn = [&](const SDL_FRect& r, bool active) {
                     if(slimGameplayHud) {
-                        UnifiedMenu::ScopedSkin skin(ren,&touchControlBackdrop);
+                        UnifiedMenu::ScopedSkin skin(ren,touchFrameBackdrop);
                         UnifiedMenu::button(ren,r,active);
-                    } else TouchControlStyle::draw(ren, r, &touchControlBackdrop, active);
+                    } else TouchControlStyle::draw(ren, r, touchFrameBackdrop, active);
                 };
                 drawTouchBtn(touchLeftBtn, touchLeft);
                 drawTouchBtn(touchRightBtn, touchRight);
@@ -9615,10 +9661,10 @@ int RunGameApp(int argc, char** argv) {
 
         if (showTouchPauseButton && !paused && !deathSequenceActive && !levelCompleteActive)
             TouchPauseButton::draw(ren, touchPauseButton, pauseMenuScript.control("pause").label,
-                pauseAudioSliders.pauseIcon(), &touchControlBackdrop, slimGameplayHud);
+                pauseAudioSliders.pauseIcon(), touchFrameBackdrop, slimGameplayHud);
 
         if (hasTouchScreenDevice && !paused && debugToolsEnabled()) {
-            TouchControlStyle::draw(ren, touchCameraBtn, &touchControlBackdrop, debugFreeCamera.active);
+            TouchControlStyle::draw(ren, touchCameraBtn, touchFrameBackdrop, debugFreeCamera.active);
             const std::string label=debugFreeCamera.active ? "CAMERA: ON" : "FREE CAMERA";
             const int scale=MeasureTextWidth(2,label)<touchCameraBtn.w-12 ? 2 : 1;
             DrawTextColored(ren,static_cast<int>(touchCameraBtn.x+(touchCameraBtn.w-MeasureTextWidth(scale,label))/2),
@@ -9628,7 +9674,7 @@ int RunGameApp(int argc, char** argv) {
         if (debugFreeCamera.active)
             DrawTextColored(ren,16,16,1,hasTouchScreenDevice ? "FREECAM | Touch L/R/DN/UP to pan | Tap CAMERA to exit" :
                 "FREECAM | Ctrl+F10 exit | WASD/arrows pan | Shift fast | Home recenter",{255,230,130,255});
-        drawAchievementToast(kBaseScreenW, kBaseScreenH);
+        processAchievementToast(kBaseScreenW, kBaseScreenH, renderBudgetOpen());
 
         SDL_SetRenderTarget(ren, nullptr);
         SDL_SetRenderDrawColor(ren, 118, 225, 255, 255); // #76e1ff

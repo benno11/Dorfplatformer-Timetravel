@@ -22,13 +22,15 @@ inline constexpr FeatureId slimGameOver=4;
 inline constexpr FeatureId unifiedMenus=5;
 inline constexpr FeatureId slimLevelIntro=6;
 inline constexpr FeatureId slimGameplayHud=7;
+inline constexpr FeatureId deadlinePartialFrames=8;
 struct FeatureDefinition { FeatureId id; const char* name; };
 // Only features implemented in this binary are named/available in the UI.
 inline constexpr FeatureDefinition registeredFeatures[]={
     {slimLoading,"Slim loading screen"},
     {slimStartup,"Slim startup screen"}, {slimGameOver,"Slim game over popup"},
     {unifiedMenus,"Unified menu design and icons"}, {slimLevelIntro,"Slim level intro cards"},
-    {slimGameplayHud,"Slim gameplay interface"}
+    {slimGameplayHud,"Slim gameplay interface"},
+    {deadlinePartialFrames,"Deadline-based partial frames"}
 };
 inline bool isRegistered(FeatureId id) {
     for(const auto& feature:registeredFeatures) if(feature.id==id) return true;
@@ -199,7 +201,7 @@ inline Configuration cachedConfig(const std::filesystem::path& root) {
         }
     }
     return {{mainMenu,100},{slimLoading,7},{slimStartup,7},{slimGameOver,7},
-        {unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5}};
+        {unifiedMenus,3},{slimLevelIntro,5},{slimGameplayHud,5},{deadlinePartialFrames,0}};
 }
 inline bool cacheConfig(const std::filesystem::path& root,const std::string& response) {
     if(root.empty()) return false;

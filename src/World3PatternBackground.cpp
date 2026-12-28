@@ -12,8 +12,10 @@ bool RenderWorld3PatternBackground(
     int worldViewW,
     int worldViewH,
     float camX,
-    float camY
+    float camY,
+    PartialFrameBudget::Deadline* deadline
 ) {
+    const auto allowed = [&] { return !deadline || deadline->allow([] { return SDL_GetTicksNS(); }); };
     if (!ren || !blocksTex || !world3PatternFrames) return false;
 
     const Frame* fallbackFrame = nullptr;
@@ -38,8 +40,8 @@ bool RenderWorld3PatternBackground(
     const int worldBaseGY = (int)std::floor(bgCamY / (float)blockH);
 
     SDL_SetTextureColorMod(blocksTex, 80, 80, 80);
-    for (int y = -bgOffsetY - blockH, gy = worldBaseGY - 1; y < worldViewH + blockH; y += blockH, ++gy) {
-        for (int x = -bgOffsetX - blockW, gx = worldBaseGX - 1; x < worldViewW + blockW; x += blockW, ++gx) {
+    for (int y = -bgOffsetY - blockH, gy = worldBaseGY - 1; y < worldViewH + blockH && allowed(); y += blockH, ++gy) {
+        for (int x = -bgOffsetX - blockW, gx = worldBaseGX - 1; x < worldViewW + blockW && allowed(); x += blockW, ++gx) {
             unsigned int hash = (unsigned int)(gx * 73856093u) ^ (unsigned int)(gy * 19349663u) ^ 0x9e3779b9u;
             hash ^= (unsigned int)(currentLevelId * 83492791u);
             const int frameIndex = (int)(hash % 10u);

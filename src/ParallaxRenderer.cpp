@@ -35,8 +35,10 @@ void RenderParallaxBackground(
     const ParallaxWorldAssets& world1,
     const ParallaxWorldAssets& world2,
     const ParallaxWorldAssets& world4,
-    const ParallaxWorldAssets& world5
+    const ParallaxWorldAssets& world5,
+    PartialFrameBudget::Deadline* deadline
 ) {
+    const auto allowed = [&] { return !deadline || deadline->allow([] { return SDL_GetTicksNS(); }); };
     const ParallaxWorldAssets* active = &world1;
     const char* layerBackName = "far.png";
     const char* layerMidName = "middle.png";
@@ -101,6 +103,7 @@ void RenderParallaxBackground(
                                     worldViewH * kParallaxBaseHeightFactor / canvasH);
     SDL_SetTextureBlendMode(active->texture, SDL_BLENDMODE_BLEND);
     for (const auto& layer : layers) {
+        if (!allowed()) break;
         const Frame* f = layer.frame;
         if (!f) continue;
         const float parallaxScale = std::max(0.01f, fitScale * layer.scale);
@@ -127,9 +130,9 @@ void RenderParallaxBackground(
         SDL_SetTextureAlphaMod(active->texture, layer.alpha);
         const int startTileY = repeatVertically ? -1 : 0;
         const int endTileY = repeatVertically ? (worldViewH / fh + 1) : 0;
-        for (int tileY = startTileY; tileY <= endTileY; ++tileY) {
+        for (int tileY = startTileY; tileY <= endTileY && allowed(); ++tileY) {
             const int dstY = repeatVertically ? (int)(tileY * fh - oy) : y;
-            for (int x = -1; x <= worldViewW / fw + 1; ++x) {
+            for (int x = -1; x <= worldViewW / fw + 1 && allowed(); ++x) {
                 SDL_Rect dst{
                     (int)(x * fw - ox),
                     dstY,
