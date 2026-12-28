@@ -110,6 +110,8 @@ jobs:
           /tmp/controller_detection_test
           g++ -std=c++17 -Isrc tests/LinuxControllerAccessTest.cpp -o /tmp/linux_controller_access_test
           /tmp/linux_controller_access_test
+          g++ -std=c++17 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc -Ideps/android/include tests/LinuxControllerBridgeTest.cpp -o /tmp/linux_controller_bridge_test
+          /tmp/linux_controller_bridge_test
           for lite in 0 1; do
             g++ -std=c++17 -Isrc -DPLATFORMER_LITE_EDITION="$lite" tests/ControllerMenuTest.cpp -o /tmp/controller_menu_test
             /tmp/controller_menu_test

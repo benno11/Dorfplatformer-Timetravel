@@ -20,6 +20,13 @@ static Uint64 now=0;
 static int opens=0, closes=0, mappings=0;
 #if defined(__linux__) && !defined(__ANDROID__)
 static std::map<std::string,std::string> hints;
+namespace LinuxControllerBridge {
+static bool connected=false, changed=false;
+bool active(){return connected;}
+bool ready(){return connected;}
+bool poll(){const bool result=changed;changed=false;return result;}
+void shutdown(){connected=false;}
+}
 #endif
 struct SDL_Joystick { SDL_JoystickID id; };
 static SDL_JoystickID* enumerate(int* count,bool mappedOnly) {
@@ -180,6 +187,23 @@ int main(){
     devices[19]={};input.scanConnected();
     assert(InputSystem::diagnostics().scan=="SDL ready");
     assert(InputSystem::diagnostics().detected==1);
+    input.shutdown();assert(opens==closes);
+    devices.clear();
+    LinuxControllerBridge::connected=true;
+    input.scanConnected();
+    assert(InputSystem::diagnostics().scan=="Linux hot-plug ready");
+    devices[20]={};
+    LinuxControllerBridge::changed=true;
+    InputSystem::service();
+    assert(input.connectedCount()==1);
+    devices[20].attached=false;
+    LinuxControllerBridge::changed=true;
+    InputSystem::service();
+    assert(input.connectedCount()==0);
+    devices[21]={};
+    LinuxControllerBridge::changed=true;
+    InputSystem::service();
+    assert(input.connectedCount()==1);
     input.shutdown();assert(opens==closes);
 #endif
     std::puts("Controller detection, enablement, input capture, mapping and diagnostics tests passed");

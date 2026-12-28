@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "ControllerNavigation.h"
 #include "LinuxControllerAccess.h"
+#include "LinuxControllerBridge.h"
 #include <cmath>
 #include <cctype>
 #include <unordered_set>
@@ -31,8 +32,12 @@ public:
     // One device owner survives title, settings, popups, editors and gameplay.
     InputSystem() { instance_=this; }
     ~InputSystem() { closeAll();if(instance_==this)instance_=nullptr; }
-    void shutdown(){closeAll(); pendingDetection_.clear();}
-    static void service() { if(instance_)instance_->refreshIfDue(); }
+    void shutdown(){closeAll(); LinuxControllerBridge::shutdown(); pendingDetection_.clear();}
+    static void service() {
+        if(!instance_)return;
+        if(LinuxControllerBridge::poll())instance_->nextScan_=0;
+        instance_->refreshIfDue();
+    }
     static int connectedNow(){return instance_?instance_->connectedCount():0;}
     struct Diagnostics {
         std::string scan = "Not initialized", active = "None", selection = "No controller detected";
@@ -120,11 +125,16 @@ public:
     void scanConnected() {
         nextScan_ = SDL_GetTicks() + 1000;
         snapshotAt_ = 0;
+#if defined(__linux__) && !defined(__ANDROID__)
+        // Without Landlock the native SDL backend can hot-plug directly.
+        if(LinuxControllerBridge::active()&&!LinuxControllerAccess::sandboxActive)LinuxControllerBridge::shutdown();
+#endif
         if (!(SDL_WasInit(SDL_INIT_GAMEPAD) & SDL_INIT_GAMEPAD)) {
 #if defined(__linux__) && !defined(__ANDROID__)
-            // Prefer the exact evdev nodes allowed by Landlock. HIDRAW is
-            // deliberately not exposed by the sandbox. User hints win.
-            if(LinuxControllerAccess::sandboxActive && !LinuxControllerAccess::permittedPaths.empty()) {
+            // Prefer the bridge, or the exact evdev nodes allowed by
+            // Landlock if a channel could not be created. User hints win.
+            if(LinuxControllerBridge::active())SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI,"0",SDL_HINT_DEFAULT);
+            else if(LinuxControllerAccess::sandboxActive && !LinuxControllerAccess::permittedPaths.empty()) {
                 SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_DEVICE,LinuxControllerAccess::permittedPaths.c_str(),SDL_HINT_DEFAULT);
                 SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI,"0",SDL_HINT_DEFAULT);
             }
@@ -139,6 +149,7 @@ public:
         initFailureLogged_ = false;
         SDL_SetGamepadEventsEnabled(true);
         SDL_SetJoystickEventsEnabled(true);
+        LinuxControllerBridge::poll();
         SDL_UpdateGamepads();
 
         int count = 0;
@@ -149,7 +160,9 @@ public:
         }
         scanStatus_ = "SDL ready";
 #if defined(__linux__) && !defined(__ANDROID__)
-        if(count==0 && LinuxControllerAccess::sandboxActive) {
+        if(LinuxControllerBridge::active())scanStatus_=LinuxControllerBridge::ready()?
+            "Linux hot-plug ready":"Waiting for Linux controller service";
+        else if(count==0 && LinuxControllerAccess::sandboxActive) {
             scanStatus_ = LinuxControllerAccess::permittedPaths.empty() ?
                 "No controller permitted at startup. Connect and restart the game." :
                 "SDL sees no controller. Reconnect and restart the game.";

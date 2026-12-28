@@ -228,6 +228,7 @@ set(PLATFORMER_GAME_SOURCES
   src/NativeMods.cpp
   src/SandboxPointers.cpp
   src/GameSandbox.cpp
+  src/LinuxControllerBridge.cpp
   src/SecretSave.cpp
   src/LocalSaveBackup.cpp
   src/DeviceSecretKey.cpp

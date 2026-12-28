@@ -1,6 +1,7 @@
 #include "GameSandbox.h"
 #include "LinuxAudioRuntime.h"
 #include "LinuxControllerAccess.h"
+#include "LinuxControllerBridge.h"
 #include "SandboxUpdates.h"
 #include "ProcessEnvironment.h"
 #include "EditionPolicy.h"
@@ -199,7 +200,10 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     // SDL is initialized after confinement. Grant only verified evdev
     // gamepads, and the matching udev device records.
     allow("/run/udev/data",1ULL<<3);
-    const auto controllerPaths=LinuxControllerAccess::collect("/dev/input",
+    // A one-way controller bridge handles live devices. Direct, verified
+    // startup grants are only a fallback if the supervisor could not make it.
+    const auto controllerPaths=LinuxControllerBridge::active()?std::string{}:
+        LinuxControllerAccess::collect("/dev/input",
         [&](int device,const std::filesystem::path&) {
             struct stat st{};
             if(fstat(device,&st)!=0)return false;
@@ -243,7 +247,8 @@ bool linuxInstall(const std::filesystem::path& game, const std::filesystem::path
     close(fd); if(!ok)return false;
     LinuxControllerAccess::sandboxActive=true;
     LinuxControllerAccess::permittedPaths=controllerPaths;
-    SDL_Log("Linux sandbox controller devices: %s",controllerPaths.empty()?"none":controllerPaths.c_str());
+    SDL_Log("Linux sandbox controller devices: %s",LinuxControllerBridge::active()?"live controller bridge":
+        controllerPaths.empty()?"none":controllerPaths.c_str());
     return true;
 #else
     return false;
@@ -466,17 +471,33 @@ int supervise(int argc,char** argv,int (*entry)(int,char**)) {
 #elif (defined(__linux__) && !defined(__ANDROID__)) || (defined(__APPLE__) && !TARGET_OS_IPHONE)
     for(;;) {
     const auto parent=getpid();
+#if defined(__linux__)
+    int controllerSockets[2];
+    LinuxControllerBridge::createChannel(controllerSockets);
+#endif
     pid_t child=fork();
-    if(child<0) { std::fputs("Could not start protected game process\n",stderr);return 1; }
+    if(child<0) {
+#if defined(__linux__)
+        for(int fd:controllerSockets)if(fd>=0)close(fd);
+#endif
+        std::fputs("Could not start protected game process\n",stderr);return 1;
+    }
     if(child==0) {
 #if defined(__linux__)
+        if(controllerSockets[0]>=0)close(controllerSockets[0]);
+        LinuxControllerBridge::beginChild(controllerSockets[1]);
         prctl(PR_SET_PDEATHSIG,SIGKILL);
         if(getppid()!=parent)_exit(1);
 #endif
         return entry(argc,argv);
     }
     int status=0;pid_t waited;
+#if defined(__linux__)
+    if(controllerSockets[1]>=0)close(controllerSockets[1]);
+    waited=LinuxControllerBridge::waitForChild(child,status,controllerSockets[0]);
+#else
     do {waited=waitpid(child,&status,0);}while(waited<0&&errno==EINTR);
+#endif
     if(waited<0)return 1;
     int result=WIFEXITED(status)?WEXITSTATUS(status):128+WTERMSIG(status);
     if(result==updateExitCode){if(SandboxUpdates::handoff())return 0;continue;}
