@@ -1,0 +1,46 @@
+name: Publish final stable 3.0.3 build 636
+on:
+  push:
+    branches: [release/publish-3.0.3-636]
+    paths:
+      - '.github/workflows/publish-final-3.0.3-636.yml'
+      - 'comp/verify-final-3.0.3-636.py'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: manual-stable
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'benno11/Dorfplatformer-Timetravel' && github.ref == 'refs/heads/release/publish-3.0.3-636'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RELEASE: draft-main-636
+      EXPECTED_BUILD_ID: '1798469313'
+      EXPECTED_SOURCE_COMMIT: 6f0677f3409ba9aed3425da5313aab1970e33392
+      UPDATE_CHANNEL: stable
+      STABLE_ROLLOUT_PERCENT: '100'
+      DEFER_STABLE_API: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the exact complete build and publish as Latest
+        run: python3 comp/verify-final-3.0.3-636.py
+      - name: Pin and verify all stable platform manifests
+        run: python3 comp/pin-prerelease.py
+      - name: Wait for the public updater manifest and refresh SideStore
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 36); do
+            if curl -fsSL --max-time 15 "https://benno111.github.io/Dorfplatformer-API/update-manifest.json?final=1798469313-$attempt" | jq -e '.version == "3.0.3" and .version_id == 1798469313 and .channels.stable.version_id == 1798469313' >/dev/null; then
+              gh workflow run sidestore-pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+              echo 'Final 3.0.3 build 636 is published and all stable manifests are verified.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo '::error::Stable release and platform pins published, but API Pages has not been verified yet.'
+          exit 1
