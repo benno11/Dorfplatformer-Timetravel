@@ -45,6 +45,7 @@
 #include "LevelLoader.h"
 #include "LevelParameterObjects.h"
 #include "EditorObjectTools.h"
+#include "EditorSidebar.h"
 #include "EditorBrush.h"
 #include "ButtonAnimation.h"
 #include "LocalLevelEdits.h"
@@ -851,7 +852,10 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     int selectedObjectPalette = 0;
     int tilePaletteScroll = 0;
     int objectPaletteScroll = 0;
-    bool objectMode = false;
+    using EditorSidebar::Tab;
+    Tab tab = Tab::Tiles;
+    auto objectMode = [&]() { return EditorSidebar::objectTools(tab); };
+    auto viewMode = [&]() { return tab == Tab::View; };
     bool running = true;
     const Uint64 inputBlockUntilTicks = SDL_GetTicks() + 1000;
     bool paused = false;
@@ -875,8 +879,6 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     float fingerPaletteScrollAccum = 0.0f;
     int activeLayer = 0;
     int brushSize = 1;
-    bool configureObjects = false;
-    bool touchPanMode = false;
     bool touchEraseMode = false;
     enum class ObjectTool { Paint, Select, Move };
     ObjectTool objectTool = ObjectTool::Paint;
@@ -891,8 +893,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         selection.clear(); objectGesture = false; objectTool = ObjectTool::Paint;
     };
     auto setObjectTool = [&](ObjectTool tool) {
-        objectMode = true;
-        configureObjects = touchPanMode = touchEraseMode = false;
+        if (!objectMode()) return;
+        touchEraseMode = false;
         editorFingerActive = fingerPainting = fingerPaletteScroll = false;
         objectGesture = false;
         objectTool = tool;
@@ -907,15 +909,30 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         if (!EditorObjects::transform(placedObjects, selection, dx, dy, gridW, gridH))
             status("MOVE BLOCKED: BOUNDS OR OCCUPIED CELL");
     };
-    auto toggleTouchPanMode = [&]() {
-        touchPanMode = !touchPanMode;
-        if (touchPanMode) { resetObjectTool(); touchEraseMode = false; configureObjects = false; }
-    };
     auto toggleTouchEraseMode = [&]() {
-        if (!selection.empty()) { deleteSelection(); return; }
+        if (!EditorSidebar::canEdit(tab)) return;
+        if (objectMode() && !selection.empty()) { deleteSelection(); return; }
         resetObjectTool();
         touchEraseMode = !touchEraseMode;
-        if (touchEraseMode) { touchPanMode = false; configureObjects = false; }
+    };
+    auto changeSelectedLayer = [&](int delta) {
+        if (!EditorSidebar::layerTools(tab, !selection.empty())) return;
+        const int next = std::clamp(activeLayer + delta, 0, EditorObjects::maxLayer);
+        if (next == activeLayer) return;
+        if (!EditorObjects::transform(placedObjects, selection, 0, 0, gridW, gridH, next)) {
+            status("LAYER OCCUPIED - OBJECTS UNCHANGED");
+            return;
+        }
+        activeLayer = next;
+    };
+    // With no selection, a visible object on another layer may be picked
+    // directly. Once selected, the existing layer-only bulk behavior applies.
+    auto findSelectable = [&](int x, int y) {
+        int index = EditorObjects::find(placedObjects, x, y, activeLayer);
+        if (index >= 0 || !selection.empty()) return index;
+        index = EditorObjects::findNextLayer(placedObjects, x, y, activeLayer);
+        if (index >= 0) activeLayer = placedObjects[index].layer;
+        return index;
     };
     bool fingerGridPanning = false;
     float fingerGridLastX = 0.0f;
@@ -928,6 +945,28 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
     bool middlePanning = false;
     int lastPanMouseX = 0;
     int lastPanMouseY = 0;
+    bool scrollbarDragging = false, mousePainting = false;
+    int scrollbarGrabOffset = 0;
+    auto cancelPointer = [&]() {
+        objectGesture = editorFingerActive = fingerPainting = fingerPaletteScroll = fingerGridPanning = middlePanning = scrollbarDragging = mousePainting = false;
+    };
+    auto switchTab = [&](Tab next) {
+        if (tab == next) return;
+        cancelPointer();
+        resetObjectTool();
+        touchEraseMode = false;
+        tab = next;
+    };
+    auto paletteCount = [&]() { return viewMode() ? 0 : objectMode() ? int(objectPalette.size()) : int(palette.size()); };
+    auto paletteScroll = [&]() -> int& { return objectMode() ? objectPaletteScroll : tilePaletteScroll; };
+    auto choosePalette = [&](int index) {
+        if (!EditorSidebar::canEdit(tab) || index < 0 || index >= paletteCount()) return;
+        if (objectMode()) {
+            selectedObjectPalette = index;
+            resetObjectTool();
+        } else selectedPalette = index;
+        touchEraseMode = false;
+    };
     EditorSkin skin(ren);
     ButtonAnimations editorAnimations;
     auto snapshot = [&]() {
@@ -957,7 +996,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         nextAutosave = SDL_GetTicks() + 15000;
         statusText = upgrading ? "UPGRADED - BACKUP SAVED" : (automatic ? "AUTO SAVED" : "SAVED");
         statusUntil = SDL_GetTicks() + 2500;
-        editorFingerActive = fingerPainting = fingerPaletteScroll = fingerGridPanning = middlePanning = false;
+        cancelPointer();
         if (exitAfter) running = false;
         return true;
     };
@@ -965,8 +1004,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         if (asleep) {
             if (snapshot() != savedSnapshot) saveEditor(false, true);
             paused = true;
-            editorFingerActive = fingerPainting = fingerPaletteScroll = fingerGridPanning = middlePanning = false;
-            objectGesture = false;
+            cancelPointer();
         } else nextAutosave = SDL_GetTicks() + 15000;
     });
     auto pauseAction = [&](int action) {
@@ -984,7 +1022,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         else if (command == "exit" && (snapshot() == savedSnapshot || saveEditor(false, true))) running = false;
     };
     auto openLevelConfig = [&]() {
-        editorFingerActive = fingerPainting = fingerPaletteScroll = fingerGridPanning = middlePanning = false;
+        cancelPointer();
         RunLevelConfigMenu(win, ren, editorConfig);
     };
     InputSystem editorInput;
@@ -1150,15 +1188,9 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         activeLayer = layer;
         status("OBJECT EDIT APPLIED");
     };
-    auto configureObjectAt = [&](int cx, int cy) {
-        const int index = EditorObjects::find(placedObjects, cx, cy, activeLayer);
-        if (index < 0) { status("SELECT AN OBJECT ON THIS LAYER"); return; }
-        configureSelection(EditorObjects::Selection{index});
-    };
     auto placeObjectAt = [&](int cx, int cy, bool erase) {
         if (cx < 0 || cy < 0 || cx >= gridW || cy >= gridH) return;
         if (erase) { EditorObjects::erase(placedObjects, cx, cy, activeLayer, touchEraseMode); return; }
-        if (configureObjects) { configureObjectAt(cx, cy); return; }
         if (selectedObjectPalette < 0 || selectedObjectPalette >= (int)objectPalette.size()) return;
         ObjectInstance obj;
         if (objectPalette[selectedObjectPalette] == ObjectIds::BossCameraOverride &&
@@ -1177,10 +1209,9 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         EditorObjects::replace(placedObjects, obj);
     };
     auto applyAt = [&](int cx, int cy, bool erase) {
-        if (objectTool != ObjectTool::Paint) return;
-        if (configureObjects) { configureObjectAt(cx, cy); return; }
+        if (!EditorSidebar::canEdit(tab) || objectTool != ObjectTool::Paint) return;
         for (const auto& cell : EditorBrush::cells(gridW, gridH, cx, cy, brushSize)) {
-            if (objectMode) placeObjectAt(cell.first, cell.second, erase);
+            if (objectMode()) placeObjectAt(cell.first, cell.second, erase);
             else paintAt(cell.first, cell.second, erase);
         }
     };
@@ -1192,7 +1223,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         const auto touchPauseButton = TouchPauseButton::layout(win, winW, winH, true);
         const int margin = std::clamp(std::min(winW, winH) / 80, 6, 12)+UiScale::safePadding(winW,winH,UiScale::preferences.edge);
         const int panelPad=UiScale::safePadding(winW,winH,UiScale::preferences.menu);
-        const float toolbarScale=UiScale::fitScale(winW,winH,UiScale::multiplier(UiScale::preferences.percent),420+2*panelPad,550+2*panelPad,margin);
+        const float toolbarScale=UiScale::fitScale(winW,winH,UiScale::multiplier(UiScale::preferences.percent),420+2*panelPad,420+2*panelPad,margin);
         auto u=[&](int size){return std::max(1,int(std::lround(size*toolbarScale)));};
         ScopedTextScale editorText(toolbarScale);
         // Keep the canvas useful on phone-sized windows while allowing larger,
@@ -1207,8 +1238,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         int cell = std::max(8, (baseCell * editorZoomPercent) / 100);
         const int gridPxW = gridW * cell;
         const int gridPxH = gridH * cell;
-        const int maxViewX = std::max(0, gridPxW - gridViewW);
-        const int maxViewY = std::max(0, gridPxH - gridViewH);
+        int maxViewX = std::max(0, gridPxW - gridViewW);
+        int maxViewY = std::max(0, gridPxH - gridViewH);
         viewX = std::clamp(viewX, 0, maxViewX);
         viewY = std::clamp(viewY, 0, maxViewY);
         auto setEditorZoom = [&](int nextZoomPercent, int anchorX, int anchorY) {
@@ -1222,35 +1253,32 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             const int nextMaxViewY = std::max(0, gridH * nextCell - gridViewH);
             viewX = std::clamp((int)std::lround(worldX * (float)nextCell - (float)(anchorX - gridX)), 0, nextMaxViewX);
             viewY = std::clamp((int)std::lround(worldY * (float)nextCell - (float)(anchorY - gridY)), 0, nextMaxViewY);
+            cell = nextCell; maxViewX = nextMaxViewX; maxViewY = nextMaxViewY;
         };
         SDL_Rect gridViewport{gridX, gridY, gridViewW, gridViewH};
-        const int controlGap = u(8);
-        const int controlW = (sideW - controlGap) / 2;
-        const int controlH = u(44);
-        SDL_Rect tileModeBtn{panelX, margin, controlW, controlH};
-        SDL_Rect objectModeBtn{panelX + controlW + controlGap, margin, controlW, controlH};
-        SDL_Rect panModeBtn{panelX, margin + controlH + controlGap, controlW, controlH};
-        SDL_Rect eraseModeBtn{panelX + controlW + controlGap, margin + controlH + controlGap, controlW, controlH};
-        SDL_Rect zoomOutBtn{panelX, margin + (controlH + controlGap) * 2, controlW, controlH};
-        SDL_Rect zoomInBtn{panelX + controlW + controlGap, margin + (controlH + controlGap) * 2, controlW, controlH};
-        SDL_Rect layerDownBtn{panelX, margin + (controlH + controlGap) * 3, controlW, controlH};
-        SDL_Rect layerUpBtn{panelX + controlW + controlGap, layerDownBtn.y, controlW, controlH};
-        SDL_Rect brushDownBtn{panelX, margin + (controlH + controlGap) * 4, controlW, controlH};
-        SDL_Rect brushUpBtn{panelX + controlW + controlGap, brushDownBtn.y, controlW, controlH};
-        SDL_Rect selectBtn{panelX, margin + (controlH + controlGap) * 5, controlW, controlH};
-        SDL_Rect moveBtn{panelX + controlW + controlGap, selectBtn.y, controlW, controlH};
-        const int paletteStartY = margin + (controlH + controlGap) * 6 + 4;
-        const int actionY = winH - margin - panelPad - u(48);
-        SDL_Rect configBtn{panelX, actionY, sideW, u(44)};
-        SDL_Rect objectConfigBtn{panelX, actionY - u(52), sideW, u(44)};
-        const int paletteRowH = u(48);
-        const int paletteBottomY = objectConfigBtn.y - u(66);
-        const int paletteViewRows = std::max(1, (paletteBottomY - paletteStartY) / paletteRowH);
-        const int paletteCountNow = objectMode ? (int)objectPalette.size() : (int)palette.size();
-        int& activePaletteScroll = objectMode ? objectPaletteScroll : tilePaletteScroll;
-        const int maxPaletteScroll = std::max(0, paletteCountNow - paletteViewRows);
-        activePaletteScroll = std::clamp(activePaletteScroll, 0, maxPaletteScroll);
-        SDL_Rect paletteViewport{panelX, paletteStartY, sideW, paletteViewRows * paletteRowH};
+        EditorSidebar::Layout sidebar;
+        auto updateSidebar = [&]() {
+            sidebar = EditorSidebar::make(tab, !selection.empty(), panelX, margin, sideW,
+                winH - 2 * margin - panelPad, toolbarScale);
+            if (!viewMode()) paletteScroll() = std::clamp(paletteScroll(), 0, EditorSidebar::maxScroll(paletteCount(), sidebar.rows));
+        };
+        auto scrollbarTrack = [&]() {
+            return SDL_Rect{sidebar.palette.x + sidebar.palette.w - sidebar.scrollbarWidth,
+                sidebar.palette.y, sidebar.scrollbarWidth, sidebar.palette.h};
+        };
+        auto scrollFromPointer = [&](int y) {
+            if (viewMode() || sidebar.palette.h <= 0) return;
+            const auto track = scrollbarTrack();
+            const auto thumb = EditorSidebar::scrollThumb(track, paletteCount(), sidebar.rows, paletteScroll(), u(16));
+            paletteScroll() = EditorSidebar::scrollAt(track, thumb.h, paletteCount(), sidebar.rows, y - scrollbarGrabOffset);
+        };
+        auto selectPaletteAt = [&](const SDL_Point& pt) {
+            for (int row = 0; row < sidebar.rows; ++row) {
+                const auto rect = sidebar.row(row);
+                if (SDL_PointInRect(&pt, &rect)) { choosePalette(paletteScroll() + row); return; }
+            }
+        };
+        updateSidebar();
         const auto fixedPause=UiScale::fixedWindow(winW,winH,380,310,1.f,toolbarScale,margin,panelPad);
         const auto pauseU=[&](int size){return std::max(1,int(std::lround(size*fixedPause.contentScale)));};
         const int pauseW=fixedPause.content.w;
@@ -1273,31 +1301,87 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             if (e.type == SDL_QUIT) { running = false; break; }
             if (SDL_GetTicks() < inputBlockUntilTicks) continue;
             if (showTouchPauseButton && !paused && TouchPauseButton::pressed(e, win, touchPauseButton, winW, winH)) {
-                objectGesture = false;
-                editorFingerActive = fingerPainting = false;
+                cancelPointer();
                 paused = true;
                 pauseSel = 0;
                 UiClickRelease::request();
                 continue;
             }
             canvas.mouseEvent(e);
-            if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || paused) objectGesture = false;
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || paused) cancelPointer();
+            updateSidebar();
             if (!paused) {
                 SDL_Point toolPoint{};
                 const bool mouseTool = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID;
-                const bool touchTool = e.type == SDL_EVENT_FINGER_DOWN;
+                const bool touchTool = e.type == SDL_EVENT_FINGER_DOWN && !editorFingerActive;
                 if (mouseTool) toolPoint = {(int)e.button.x, (int)e.button.y};
                 if (touchTool) toolPoint = {(int)(e.tfinger.x * winW), (int)(e.tfinger.y * winH)};
-                const bool selectTool = ((mouseTool || touchTool) && SDL_PointInRect(&toolPoint, &selectBtn)) ||
-                    (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F4);
-                const bool moveTool = ((mouseTool || touchTool) && SDL_PointInRect(&toolPoint, &moveBtn)) ||
-                    (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F5);
-                if (selectTool || moveTool) {
-                    setObjectTool(selectTool ? ObjectTool::Select : ObjectTool::Move);
+                auto hit = [&](const SDL_Rect& rect) {
+                    return (mouseTool || touchTool) && rect.w > 0 && rect.h > 0 && SDL_PointInRect(&toolPoint, &rect);
+                };
+                auto shortcut = [&](SDL_Keycode key) { return e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == key; };
+                if (hit(sidebar.tileTab)) { switchTab(Tab::Tiles); continue; }
+                if (hit(sidebar.objectTab) || shortcut(SDLK_o)) { switchTab(Tab::Objects); continue; }
+                if (hit(sidebar.viewTab) || shortcut(SDLK_v)) { switchTab(Tab::View); continue; }
+                if (shortcut(SDLK_t)) { switchTab(Tab::Tiles); continue; }
+                if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) {
+                    switchTab(EditorSidebar::next(tab)); continue;
+                }
+                if (objectMode() && (hit(sidebar.select) || shortcut(SDLK_F4))) {
+                    setObjectTool(objectTool == ObjectTool::Select ? ObjectTool::Paint : ObjectTool::Select);
+                    if (objectTool == ObjectTool::Paint) resetObjectTool();
                     continue;
                 }
+                if (objectMode() && (hit(sidebar.move) || shortcut(SDLK_F5))) {
+                    setObjectTool(objectTool == ObjectTool::Move ? ObjectTool::Paint : ObjectTool::Move);
+                    if (objectTool == ObjectTool::Paint) resetObjectTool();
+                    continue;
+                }
+                if (EditorSidebar::canEdit(tab) && (hit(sidebar.erase) || shortcut(SDLK_DELETE))) {
+                    toggleTouchEraseMode(); continue;
+                }
+                if (EditorSidebar::layerTools(tab, !selection.empty())) {
+                    if (hit(sidebar.layerDown) || shortcut(SDLK_LEFTBRACKET)) { objectGesture = false; changeSelectedLayer(-1); continue; }
+                    if (hit(sidebar.layerUp) || shortcut(SDLK_RIGHTBRACKET)) { objectGesture = false; changeSelectedLayer(1); continue; }
+                    if (hit(sidebar.configObject) || shortcut(SDLK_F3)) {
+                        cancelPointer();
+                        configureSelection(selection);
+                        continue;
+                    }
+                }
+                if (viewMode()) {
+                    if (hit(sidebar.zoomOut) || hit(sidebar.zoomIn)) {
+                        setEditorZoom(editorZoomPercent + (hit(sidebar.zoomIn) ? 25 : -25), gridX + gridViewW / 2, gridY + gridViewH / 2);
+                        continue;
+                    }
+                    if (hit(sidebar.brushDown) || hit(sidebar.brushUp)) {
+                        brushSize = std::clamp(brushSize + (hit(sidebar.brushUp) ? 1 : -1), 1, EditorBrush::maxSize);
+                        continue;
+                    }
+                }
+                if (shortcut(SDLK_COMMA) || shortcut(SDLK_PERIOD)) {
+                    brushSize = std::clamp(brushSize + (shortcut(SDLK_PERIOD) ? 1 : -1), 1, EditorBrush::maxSize); continue;
+                }
+                if ((viewMode() && hit(sidebar.levelConfig)) || shortcut(SDLK_F2) ||
+                    (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST)) {
+                    cancelPointer(); openLevelConfig(); continue;
+                }
+                if (mouseTool && !viewMode() && sidebar.rows > 0 && paletteCount() > sidebar.rows && hit(scrollbarTrack())) {
+                    const auto thumb = EditorSidebar::scrollThumb(scrollbarTrack(), paletteCount(), sidebar.rows, paletteScroll(), u(16));
+                    scrollbarGrabOffset = SDL_PointInRect(&toolPoint, &thumb) ? toolPoint.y - thumb.y : thumb.h / 2;
+                    scrollbarDragging = true; scrollFromPointer(toolPoint.y); continue;
+                }
+                if (scrollbarDragging) {
+                    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) { scrollbarDragging = false; continue; }
+                    if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which != SDL_TOUCH_MOUSEID) {
+                        if (e.motion.state & SDL_BUTTON_LMASK) scrollFromPointer(int(e.motion.y));
+                        else scrollbarDragging = false;
+                        continue;
+                    }
+                }
+                if (mouseTool && hit(sidebar.palette)) { mousePainting = false; selectPaletteAt(toolPoint); continue; }
                 // Handle a selection gesture before normal brush/pan events.
-                if (objectTool != ObjectTool::Paint) {
+                if (objectMode() && objectTool != ObjectTool::Paint) {
                     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (SDL_GetModState() & SDL_KMOD_CTRL)) {
                         if (e.key.key == SDLK_a) {
                             objectGesture = false;
@@ -1314,7 +1398,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     if (!objectGesture && (mouseTool || touchTool) && SDL_PointInRect(&toolPoint, &gridViewport)) {
                         gestureStart = gestureEnd = gridPoint(toolPoint);
                         if (gestureStart.x < 0 || gestureStart.y < 0 || gestureStart.x >= gridW || gestureStart.y >= gridH) continue;
-                        const int index = EditorObjects::find(placedObjects, gestureStart.x, gestureStart.y, activeLayer);
+                        const int index = findSelectable(gestureStart.x, gestureStart.y);
                         if (objectTool == ObjectTool::Move && !EditorObjects::selected(selection, index)) {
                             selection.clear();
                             if (index >= 0) selection.push_back(index);
@@ -1348,9 +1432,13 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                                     if (SDL_PointInRect(&pt, &gridViewport))
                                         moveSelection(gestureEnd.x - gestureStart.x, gestureEnd.y - gestureStart.y);
                                 } else if (gestureStart.x == gestureEnd.x && gestureStart.y == gestureEnd.y) {
-                                    const int index = EditorObjects::find(placedObjects, gestureEnd.x, gestureEnd.y, activeLayer);
+                                    const int index = findSelectable(gestureEnd.x, gestureEnd.y);
                                     if (index < 0) selection.clear();
-                                    else EditorObjects::toggle(selection, index);
+                                    else if (selection.size() == 1 && selection.front() == index) {
+                                        const int other = EditorObjects::findNextLayer(placedObjects, gestureEnd.x, gestureEnd.y, activeLayer);
+                                        if (other >= 0) { selection.assign(1, other); activeLayer = placedObjects[other].layer; }
+                                        else selection.clear();
+                                    } else EditorObjects::toggle(selection, index);
                                 } else {
                                     EditorObjects::selectRect(placedObjects, selection, gestureStart.x, gestureStart.y,
                                         gestureEnd.x, gestureEnd.y, activeLayer, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
@@ -1372,55 +1460,15 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                         if (dx || dy) { objectGesture = false; moveSelection(dx, dy); continue; }
                     }
                 }
-                if ((mouseTool || touchTool) && (SDL_PointInRect(&toolPoint, &layerDownBtn) || SDL_PointInRect(&toolPoint, &layerUpBtn))) {
-                    selection.clear(); objectGesture = false;
-                    activeLayer = std::clamp(activeLayer + (SDL_PointInRect(&toolPoint, &layerUpBtn) ? 1 : -1), 0, EditorObjects::maxLayer);
-                    editorFingerActive = fingerPainting = false;
-                    continue;
-                }
-                if ((mouseTool || touchTool) && (SDL_PointInRect(&toolPoint, &brushDownBtn) || SDL_PointInRect(&toolPoint, &brushUpBtn))) {
-                    brushSize = std::clamp(brushSize + (SDL_PointInRect(&toolPoint, &brushUpBtn) ? 1 : -1), 1, EditorBrush::maxSize);
-                    editorFingerActive = fingerPainting = false; continue;
-                }
-                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_COMMA || e.key.key == SDLK_PERIOD)) {
-                    brushSize = std::clamp(brushSize + (e.key.key == SDLK_PERIOD ? 1 : -1), 1, EditorBrush::maxSize); continue;
-                }
-                const bool configObject = ((mouseTool || touchTool) && SDL_PointInRect(&toolPoint, &objectConfigBtn)) ||
-                    (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F3);
-                if (configObject) {
-                    objectGesture = false;
-                    if (!selection.empty()) { configureSelection(selection); continue; }
-                    resetObjectTool();
-                    configureObjects = !configureObjects; objectMode = true;
-                    touchPanMode = touchEraseMode = false; editorFingerActive = fingerPainting = false;
-                    continue;
-                }
-                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_DELETE) { toggleTouchEraseMode(); continue; }
-                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_LEFTBRACKET || e.key.key == SDLK_RIGHTBRACKET)) {
-                    selection.clear(); objectGesture = false;
-                    activeLayer = std::clamp(activeLayer + (e.key.key == SDLK_RIGHTBRACKET ? 1 : -1), 0, EditorObjects::maxLayer); continue;
-                }
-                bool configure = e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F2;
-                configure = configure || (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST);
-                SDL_Point point{};
-                if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
-                    point = {(int)e.button.x, (int)e.button.y};
-                    configure = configure || SDL_PointInRect(&point, &configBtn);
-                }
-                if (e.type == SDL_EVENT_FINGER_DOWN) {
-                    point = {(int)(e.tfinger.x * winW), (int)(e.tfinger.y * winH)};
-                    configure = configure || SDL_PointInRect(&point, &configBtn);
-                }
-                if (configure) { objectGesture = false; openLevelConfig(); continue; }
             }
             if (e.type == SDL_MOUSEWHEEL && !paused) {
                 float mx = 0.0f, my = 0.0f;
                 SDL_GetMouseState(&mx, &my);
                 canvas.mousePoint(mx, my);
                 SDL_Point pt{(int)std::lround(mx), (int)std::lround(my)};
-                if (SDL_PointInRect(&pt, &paletteViewport)) {
+                if (!viewMode() && SDL_PointInRect(&pt, &sidebar.palette)) {
                     const int wheelY = (int)std::lround(e.wheel.y);
-                    activePaletteScroll = std::clamp(activePaletteScroll - wheelY, 0, maxPaletteScroll);
+                    paletteScroll() = std::clamp(paletteScroll() - wheelY, 0, EditorSidebar::maxScroll(paletteCount(), sidebar.rows));
                     continue;
                 }
                 const bool ctrlHeld = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
@@ -1453,41 +1501,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     continue;
                 }
 
-                if (SDL_PointInRect(&pt, &tileModeBtn)) {
-                    resetObjectTool(); configureObjects = false;
-                    objectMode = false;
-                    touchPanMode = false;
-                    fingerPainting = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &objectModeBtn)) {
-                    resetObjectTool(); configureObjects = false;
-                    objectMode = true;
-                    touchPanMode = false;
-                    fingerPainting = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &panModeBtn)) {
-                    toggleTouchPanMode();
-                    fingerPainting = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &eraseModeBtn)) {
-                    toggleTouchEraseMode();
-                    fingerPainting = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &zoomOutBtn)) {
-                    setEditorZoom(editorZoomPercent - 25, gridX + gridViewW / 2, gridY + gridViewH / 2);
-                    fingerPainting = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &zoomInBtn)) {
-                    setEditorZoom(editorZoomPercent + 25, gridX + gridViewW / 2, gridY + gridViewH / 2);
-                    fingerPainting = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &paletteViewport)) {
+                if (!viewMode() && SDL_PointInRect(&pt, &sidebar.palette)) {
                     fingerPainting = false;
                     fingerPaletteScroll = true;
                     fingerPaletteMoved = false;
@@ -1495,23 +1509,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     fingerPaletteScrollAccum = 0.0f;
                     continue;
                 }
-                const int paletteCount = objectMode ? (int)objectPalette.size() : (int)palette.size();
-                int& paletteScroll = objectMode ? objectPaletteScroll : tilePaletteScroll;
-                const int maxScroll = std::max(0, paletteCount - paletteViewRows);
-                paletteScroll = std::clamp(paletteScroll, 0, maxScroll);
-                for (int row = 0; row < paletteViewRows; ++row) {
-                    const int i = paletteScroll + row;
-                    if (i >= paletteCount) break;
-                    SDL_Rect r{panelX, paletteStartY + row * paletteRowH, sideW - 12, paletteRowH - u(6)};
-                    if (SDL_PointInRect(&pt, &r)) {
-                        if (objectMode) selectedObjectPalette = i;
-                        else selectedPalette = i;
-                        fingerPainting = false;
-                        break;
-                    }
-                }
                 if (SDL_PointInRect(&pt, &gridViewport)) {
-                    if (touchPanMode) {
+                    if (viewMode()) {
                         fingerGridPanning = true;
                         fingerGridLastX = e.tfinger.x * winW;
                         fingerGridLastY = e.tfinger.y * winH;
@@ -1523,7 +1522,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     const int cx = ((tx - gridX) + viewX) / cell;
                     const int cy = ((ty - gridY) + viewY) / cell;
                     applyAt(cx, cy, touchEraseMode);
-                    fingerPainting = !configureObjects;
+                    fingerPainting = EditorSidebar::canEdit(tab) && objectTool == ObjectTool::Paint;
                 } else {
                     fingerPainting = false;
                 }
@@ -1550,13 +1549,10 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     const int dy = fingerPaletteLastY - ty;
                     fingerPaletteLastY = ty;
                     if (std::abs(dy) >= 2) fingerPaletteMoved = true;
-                    fingerPaletteScrollAccum += (float)dy / (float)paletteRowH;
+                    fingerPaletteScrollAccum += (float)dy / (float)sidebar.rowHeight;
                     int steps = (int)std::trunc(fingerPaletteScrollAccum);
                     if (steps != 0) {
-                        const int paletteCount = objectMode ? (int)objectPalette.size() : (int)palette.size();
-                        int& paletteScroll = objectMode ? objectPaletteScroll : tilePaletteScroll;
-                        const int maxScroll = std::max(0, paletteCount - paletteViewRows);
-                        paletteScroll = std::clamp(paletteScroll + steps, 0, maxScroll);
+                        paletteScroll() = std::clamp(paletteScroll() + steps, 0, EditorSidebar::maxScroll(paletteCount(), sidebar.rows));
                         fingerPaletteScrollAccum -= (float)steps;
                     }
                     continue;
@@ -1575,22 +1571,8 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     const int tx = (int)std::lround(e.tfinger.x * winW);
                     const int ty = (int)std::lround(e.tfinger.y * winH);
                     SDL_Point pt{tx, ty};
-                    if (!fingerPaletteMoved && SDL_PointInRect(&pt, &paletteViewport)) {
-                        const int paletteCount = objectMode ? (int)objectPalette.size() : (int)palette.size();
-                        int& paletteScroll = objectMode ? objectPaletteScroll : tilePaletteScroll;
-                        const int maxScroll = std::max(0, paletteCount - paletteViewRows);
-                        paletteScroll = std::clamp(paletteScroll, 0, maxScroll);
-                        for (int row = 0; row < paletteViewRows; ++row) {
-                            const int i = paletteScroll + row;
-                            if (i >= paletteCount) break;
-                            SDL_Rect r{panelX, paletteStartY + row * paletteRowH, sideW - 12, paletteRowH - u(6)};
-                            if (SDL_PointInRect(&pt, &r)) {
-                                if (objectMode) selectedObjectPalette = i;
-                                else selectedPalette = i;
-                                break;
-                            }
-                        }
-                    }
+                    if (!fingerPaletteMoved && !viewMode() && SDL_PointInRect(&pt, &sidebar.palette))
+                        selectPaletteAt(pt);
                 }
                 fingerPaletteScroll = false;
                 fingerPaletteMoved = false;
@@ -1603,7 +1585,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             }
             // Some platforms still emit compatibility mouse events for a touch
             // even when SDL_HINT_TOUCH_MOUSE_EVENTS is disabled.  Do not let the
-            // synthesized click toggle PAN or ERASE a second time.
+            // synthesized click activate a tab or tool a second time.
             const bool touchGeneratedMouseEvent =
                 ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) &&
                  e.button.which == SDL_TOUCH_MOUSEID) ||
@@ -1619,7 +1601,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     continue;
                 }
                 if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
-                    objectGesture = false;
+                    cancelPointer();
                     paused = !paused;
                     continue;
                 }
@@ -1628,17 +1610,10 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) pauseAction(pauseSel);
                     continue;
                 }
-                if (e.key.key >= SDLK_1 && e.key.key <= SDLK_9) {
-                    int idx = (int)(e.key.key - SDLK_1);
-                    if (objectMode) {
-                        if (idx >= 0 && idx < (int)objectPalette.size()) selectedObjectPalette = idx;
-                    } else {
-                        if (idx >= 0 && idx < (int)palette.size()) selectedPalette = idx;
-                    }
-                }
-                if (e.key.key == SDLK_o || e.key.key == SDLK_O) {
-                    resetObjectTool(); configureObjects = false;
-                    objectMode = !objectMode;
+                if (!viewMode() && e.key.key >= SDLK_1 && e.key.key <= SDLK_9) {
+                    const int index = int(e.key.key - SDLK_1);
+                    choosePalette(index);
+                    paletteScroll() = EditorSidebar::scrollToItem(paletteScroll(), index, paletteCount(), sidebar.rows);
                 }
                 if (e.key.key == SDLK_MINUS || e.key.key == SDLK_KP_MINUS) {
                     setEditorZoom(editorZoomPercent - 25, gridX + gridViewW / 2, gridY + gridViewH / 2);
@@ -1646,7 +1621,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                 if (e.key.key == SDLK_EQUALS || e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS) {
                     setEditorZoom(editorZoomPercent + 25, gridX + gridViewW / 2, gridY + gridViewH / 2);
                 }
-                if ((e.key.key == SDLK_c || e.key.key == SDLK_C) && touchEraseMode) {
+                if (!viewMode() && (e.key.key == SDLK_c || e.key.key == SDLK_C) && touchEraseMode) {
                     std::fill(grid.begin(), grid.end(), (unsigned short)2);
                     for (int x = 0; x < gridW; ++x) grid[(gridH - 1) * gridW + x] = 1;
                     const int spawnX = std::min(3, std::max(0, gridW - 1));
@@ -1669,7 +1644,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     e.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH ||
                     e.gbutton.button == SDL_GAMEPAD_BUTTON_START;
                 if (isBackBtn) {
-                    objectGesture = false;
+                    cancelPointer();
                     paused = !paused;
                     continue;
                 }
@@ -1678,27 +1653,20 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     if (isAcceptBtn) pauseAction(pauseSel);
                     continue;
                 }
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) {
-                    if (objectMode) {
-                        selectedObjectPalette = (selectedObjectPalette + (int)objectPalette.size() - 1) % (int)objectPalette.size();
-                    } else {
-                        selectedPalette = (selectedPalette + (int)palette.size() - 1) % (int)palette.size();
-                    }
-                    continue;
+                if (viewMode()) {
+                    const int step = std::max(8, cell * 2);
+                    const int dx = int(e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) - int(e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+                    const int dy = int(e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) - int(e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP);
+                    viewX = std::clamp(viewX + dx * step, 0, maxViewX);
+                    viewY = std::clamp(viewY + dy * step, 0, maxViewY);
+                } else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
+                    const int count = paletteCount();
+                    const int delta = e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP ? -1 : 1;
+                    const int index = ((objectMode() ? selectedObjectPalette : selectedPalette) + delta + count) % count;
+                    choosePalette(index);
+                    paletteScroll() = EditorSidebar::scrollToItem(paletteScroll(), index, count, sidebar.rows);
                 }
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
-                    if (objectMode) {
-                        selectedObjectPalette = (selectedObjectPalette + 1) % (int)objectPalette.size();
-                    } else {
-                        selectedPalette = (selectedPalette + 1) % (int)palette.size();
-                    }
-                    continue;
-                }
-                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) {
-                    resetObjectTool(); configureObjects = false;
-                    objectMode = !objectMode;
-                    continue;
-                }
+                continue;
             }
             if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && paused) {
                 SDL_Point pt{(int)e.button.x, (int)e.button.y};
@@ -1707,7 +1675,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             }
             if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION) {
                 if (paused) continue;
-                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && touchPanMode) {
+                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && viewMode()) {
                     SDL_Point pt{(int)e.button.x, (int)e.button.y};
                     if (SDL_PointInRect(&pt, &gridViewport)) {
                         middlePanning = true;
@@ -1734,12 +1702,15 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     viewY = std::clamp(viewY - dy, 0, maxViewY);
                     continue;
                 }
-                bool dragPaint = (e.type == SDL_MOUSEMOTION) && ((e.motion.state & SDL_BUTTON_LMASK) || (e.motion.state & SDL_BUTTON_RMASK));
-                bool clickPaint = (e.type == SDL_MOUSEBUTTONDOWN) && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT);
-                if (!dragPaint && !clickPaint) continue;
-                if (configureObjects && dragPaint) continue;
+                if (viewMode()) continue;
+                const bool clickPaint = e.type == SDL_MOUSEBUTTONDOWN &&
+                    (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT);
+                const bool dragPaint = e.type == SDL_MOUSEMOTION && (e.motion.state & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK));
                 int mx = (e.type == SDL_MOUSEMOTION) ? e.motion.x : e.button.x;
                 int my = (e.type == SDL_MOUSEMOTION) ? e.motion.y : e.button.y;
+                SDL_Point paintPoint{mx, my};
+                if (clickPaint) mousePainting = SDL_PointInRect(&paintPoint, &gridViewport) && objectTool == ObjectTool::Paint;
+                if ((!clickPaint && !dragPaint) || !mousePainting) continue;
                 bool erase = false;
                 if (e.type == SDL_MOUSEBUTTONDOWN) {
                     erase = (e.button.button == SDL_BUTTON_RIGHT) ||
@@ -1756,59 +1727,13 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
                     applyAt(cx, cy, erase);
                 }
             }
-            if (e.type == SDL_MOUSEBUTTONUP &&
-                (e.button.button == SDL_BUTTON_MIDDLE || e.button.button == SDL_BUTTON_LEFT)) {
-                middlePanning = false;
+            if (e.type == SDL_MOUSEBUTTONUP) {
+                if (e.button.button == SDL_BUTTON_MIDDLE || e.button.button == SDL_BUTTON_LEFT) middlePanning = false;
+                if (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT) mousePainting = false;
                 continue;
             }
-            if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-                if (paused) continue;
-                int mx = e.button.x;
-                int my = e.button.y;
-                SDL_Point pt{mx, my};
-                if (SDL_PointInRect(&pt, &tileModeBtn)) {
-                    resetObjectTool(); configureObjects = false;
-                    objectMode = false;
-                    touchPanMode = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &objectModeBtn)) {
-                    resetObjectTool(); configureObjects = false;
-                    objectMode = true;
-                    touchPanMode = false;
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &panModeBtn)) {
-                    toggleTouchPanMode();
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &eraseModeBtn)) {
-                    toggleTouchEraseMode();
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &zoomOutBtn)) {
-                    setEditorZoom(editorZoomPercent - 25, gridX + gridViewW / 2, gridY + gridViewH / 2);
-                    continue;
-                }
-                if (SDL_PointInRect(&pt, &zoomInBtn)) {
-                    setEditorZoom(editorZoomPercent + 25, gridX + gridViewW / 2, gridY + gridViewH / 2);
-                    continue;
-                }
-                const int paletteCount = objectMode ? (int)objectPalette.size() : (int)palette.size();
-                int& paletteScroll = objectMode ? objectPaletteScroll : tilePaletteScroll;
-                const int maxScroll = std::max(0, paletteCount - paletteViewRows);
-                paletteScroll = std::clamp(paletteScroll, 0, maxScroll);
-                for (int row = 0; row < paletteViewRows; ++row) {
-                    const int i = paletteScroll + row;
-                    if (i >= paletteCount) break;
-                    SDL_Rect r{panelX, paletteStartY + row * paletteRowH, sideW - 12, paletteRowH - u(6)};
-                    if (mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h) {
-                        if (objectMode) selectedObjectPalette = i;
-                        else selectedPalette = i;
-                    }
-                }
-            }
         }
+        updateSidebar();
 
         // Render into a temporary texture when the pause panel or touch pause
         // control needs a backdrop. Other editor sessions draw to the window.
@@ -1968,7 +1893,7 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
             SDL_RenderLine(ren, (float)gridX, (float)gy, (float)(gridX + gridViewW), (float)gy);
         }
         SDL_SetRenderDrawColor(ren, 90, 110, 140, 255);
-        if (!paused && objectTool == ObjectTool::Paint && !configureObjects && !touchPanMode && SDL_GetMouseFocus() == win) {
+        if (!paused && EditorSidebar::canEdit(tab) && objectTool == ObjectTool::Paint && SDL_GetMouseFocus() == win) {
             float mx = 0, my = 0;
             SDL_GetMouseState(&mx, &my);
                 canvas.mousePoint(mx, my);
@@ -1999,147 +1924,111 @@ std::string RunLocalLevelEditor(SDL_Window* win, SDL_Renderer* ren, const std::s
         }
         UnifiedMenu::ScopedSkin editorSkin(ren,&editorControlBlur);
         skin.draw(ren,SDL_Rect{panelX-6,margin-6,sideW+12,winH-margin*2+12},false,true);
-        const int helpScale = 1;
-        DrawGameText(ren, panelX + 4, objectConfigBtn.y - 40, helpScale,
-            objectTool == ObjectTool::Select ? "TAP / DRAG TO SELECT" :
-            objectTool == ObjectTool::Move ? "DRAG OBJECTS / ARROW KEYS" :
-            configureObjects ? menuScript.text("configure_hint") : (touchPanMode ? menuScript.text("pan_hint") : (touchEraseMode ? menuScript.text("delete_hint") : menuScript.text("place_hint"))));
-        DrawGameText(ren, panelX + 4, objectConfigBtn.y - 24, helpScale,
-            objectTool != ObjectTool::Paint ? std::to_string(selection.size()) + " SELECTED" : menuScript.text("keys_hint"));
-        if (!statusText.empty() && SDL_GetTicks() < statusUntil)
-            DrawGameText(ren, panelX + 4, objectConfigBtn.y - 56, 1, statusText);
-        skin.draw(ren, configBtn);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,configBtn,UnifiedMenu::Icon::Settings,menuScript.control("config").label);
-        else DrawGameText(ren, configBtn.x + (configBtn.w - MeasureTextWidth(2, menuScript.control("config").label)) / 2, configBtn.y + 12, 2, menuScript.control("config").label);
-        skin.draw(ren, objectConfigBtn, configureObjects || !selection.empty());
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,objectConfigBtn,UnifiedMenu::Icon::Settings,menuScript.control("object_config").label);
-        else DrawGameText(ren, objectConfigBtn.x + (objectConfigBtn.w - MeasureTextWidth(2, menuScript.control("object_config").label)) / 2, objectConfigBtn.y + 12, 2, menuScript.control("object_config").label);
-        skin.draw(ren, brushDownBtn);
-        skin.draw(ren, brushUpBtn);
-        const std::string brushLabel = "BRUSH " + std::to_string(brushSize) + "x" + std::to_string(brushSize);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,brushDownBtn,UnifiedMenu::Icon::Minus,"-");
-        else DrawGameText(ren, brushDownBtn.x + 8, brushDownBtn.y + 14, 2, "-");
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,brushUpBtn,UnifiedMenu::Icon::Plus,"+");
-        else DrawGameText(ren, brushUpBtn.x + brushUpBtn.w - 20, brushUpBtn.y + 14, 2, "+");
-        DrawGameText(ren, panelX + (sideW - MeasureTextWidth(2, brushLabel)) / 2, brushDownBtn.y + 14, 2, brushLabel);
-        skin.draw(ren, selectBtn, objectTool == ObjectTool::Select);
-        skin.draw(ren, moveBtn, objectTool == ObjectTool::Move);
-        if (UnifiedMenu::enabled()) {
-            UnifiedMenu::label(ren, selectBtn, UnifiedMenu::Icon::Grid, "SELECT");
-            UnifiedMenu::label(ren, moveBtn, UnifiedMenu::Icon::Move, "MOVE");
+        auto drawCentered = [&](const SDL_Rect& rect, const std::string& value, int scale = 2) {
+            if (rect.w <= 0 || rect.h <= 0 || value.empty()) return;
+            ScopedTextScale fitted(FitTextMultiplier(scale, value, std::max(1, rect.w - u(4)), std::max(1, rect.h - u(2))));
+            DrawGameText(ren, rect.x + std::max(0, (rect.w - MeasureTextWidth(scale, value)) / 2),
+                rect.y + std::max(0, (rect.h - MeasureTextHeight(scale)) / 2), scale, value);
+        };
+        auto drawControl = [&](const SDL_Rect& rect, const std::string& label, bool active = false) {
+            if (rect.w <= 0 || rect.h <= 0) return;
+            SDL_SetRenderDrawColor(ren, active ? 90 : 50, active ? 110 : 70, active ? 170 : 90, 255);
+            skin.draw(ren, rect, active);
+            drawCentered(rect, label);
+        };
+        drawControl(sidebar.tileTab, menuScript.text("tiles"), tab == Tab::Tiles);
+        drawControl(sidebar.objectTab, menuScript.text("objects"), objectMode());
+        drawControl(sidebar.viewTab, menuScript.text("view"), viewMode());
+        if (viewMode()) {
+            drawControl(sidebar.zoomOut, "-");
+            drawControl(sidebar.zoomIn, "+");
+            drawCentered(sidebar.zoomValue, "ZOOM " + std::to_string(editorZoomPercent) + "%");
+            drawControl(sidebar.brushDown, "-");
+            drawControl(sidebar.brushUp, "+");
+            drawCentered(sidebar.brushValue, "BRUSH " + std::to_string(brushSize) + "x" + std::to_string(brushSize));
+            drawControl(sidebar.levelConfig, menuScript.control("config").label);
         } else {
-            DrawGameText(ren, selectBtn.x + 5, selectBtn.y + u(12), 1, "SELECT");
-            DrawGameText(ren, moveBtn.x + 5, moveBtn.y + u(12), 1, "MOVE");
-        }
-        skin.draw(ren, layerDownBtn);
-        skin.draw(ren, layerUpBtn);
-        const std::string layerLabel = "LAYER " + std::to_string(activeLayer);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,layerDownBtn,UnifiedMenu::Icon::Minus,"-");
-        else DrawGameText(ren, layerDownBtn.x + 8, layerDownBtn.y + 14, 2, "-");
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,layerUpBtn,UnifiedMenu::Icon::Plus,"+");
-        else DrawGameText(ren, layerUpBtn.x + layerUpBtn.w - 20, layerUpBtn.y + 14, 2, "+");
-        DrawGameText(ren, panelX + (sideW - MeasureTextWidth(2, layerLabel)) / 2, layerDownBtn.y + 14, 2, layerLabel);
+            drawControl(sidebar.erase, menuScript.control("delete").label, touchEraseMode);
+            if (objectMode()) {
+                drawControl(sidebar.select, menuScript.text("select"), objectTool == ObjectTool::Select);
+                drawControl(sidebar.move, menuScript.text("move"), objectTool == ObjectTool::Move);
+                if (EditorSidebar::layerTools(tab, !selection.empty())) {
+                    drawControl(sidebar.configObject, menuScript.control("object_config").label);
+                    drawControl(sidebar.layerDown, "-");
+                    drawControl(sidebar.layerUp, "+");
+                    drawCentered(sidebar.layerValue, "L" + std::to_string(activeLayer));
+                }
+            }
 
-        SDL_SetRenderDrawColor(ren, objectMode ? 50 : 90, objectMode ? 70 : 110, objectMode ? 90 : 170, 255);
-        skin.draw(ren, tileModeBtn, !objectMode);
-        SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &tileModeBtn);
-        const char* tileModeLabel = controlW < 105 ? menuScript.text("tile_short").c_str() : menuScript.text("tiles").c_str();
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,tileModeBtn,UnifiedMenu::Icon::Grid,tileModeLabel);
-        else DrawGameText(ren, tileModeBtn.x + std::max(4, (tileModeBtn.w - MeasureTextWidth(2, tileModeLabel)) / 2), tileModeBtn.y + 13, 2, tileModeLabel);
-        SDL_SetRenderDrawColor(ren, objectMode ? 90 : 50, objectMode ? 110 : 70, objectMode ? 170 : 90, 255);
-        skin.draw(ren, objectModeBtn, objectMode);
-        SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &objectModeBtn);
-        const char* objectModeLabel = controlW < 120 ? menuScript.text("object_short").c_str() : menuScript.text("objects").c_str();
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,objectModeBtn,UnifiedMenu::Icon::Layers,objectModeLabel);
-        else DrawGameText(ren, objectModeBtn.x + std::max(4, (objectModeBtn.w - MeasureTextWidth(2, objectModeLabel)) / 2), objectModeBtn.y + 13, 2, objectModeLabel);
-
-        SDL_SetRenderDrawColor(ren, touchPanMode ? 90 : 50, touchPanMode ? 120 : 70, touchPanMode ? 170 : 90, 255);
-        skin.draw(ren, panModeBtn, touchPanMode);
-        SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &panModeBtn);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,panModeBtn,UnifiedMenu::Icon::Move,menuScript.control("pan").label);
-        else DrawGameText(ren, panModeBtn.x + std::max(4, (panModeBtn.w - MeasureTextWidth(2, menuScript.control("pan").label)) / 2), panModeBtn.y + 13, 2, menuScript.control("pan").label);
-        SDL_SetRenderDrawColor(ren, touchEraseMode ? 150 : 50, touchEraseMode ? 75 : 70, touchEraseMode ? 75 : 90, 255);
-        skin.draw(ren, eraseModeBtn, touchEraseMode);
-        SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &eraseModeBtn);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,eraseModeBtn,UnifiedMenu::Icon::Trash,menuScript.control("delete").label);
-        else DrawGameText(ren, eraseModeBtn.x + std::max(4, (eraseModeBtn.w - MeasureTextWidth(2, menuScript.control("delete").label)) / 2), eraseModeBtn.y + 13, 2, menuScript.control("delete").label);
-
-        SDL_SetRenderDrawColor(ren, 55, 65, 90, 255);
-        skin.draw(ren, zoomOutBtn, false);
-        SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &zoomOutBtn);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,zoomOutBtn,UnifiedMenu::Icon::Minus,"-");
-        else DrawGameText(ren, zoomOutBtn.x + std::max(4, (zoomOutBtn.w - MeasureTextWidth(2, "-")) / 2), zoomOutBtn.y + 13, 2, "-");
-        SDL_SetRenderDrawColor(ren, 55, 65, 90, 255);
-        skin.draw(ren, zoomInBtn, false);
-        SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-        if (!UnifiedMenu::enabled()) SDL_RenderDrawRect(ren, &zoomInBtn);
-        if (UnifiedMenu::enabled()) UnifiedMenu::label(ren,zoomInBtn,UnifiedMenu::Icon::Plus,"+");
-        else DrawGameText(ren, zoomInBtn.x + std::max(4, (zoomInBtn.w - MeasureTextWidth(2, "+")) / 2), zoomInBtn.y + 13, 2, "+");
-        const std::string zoomLabel = std::to_string(editorZoomPercent) + "%";
-        DrawGameText(ren, panelX + std::max(4, (sideW - MeasureTextWidth(1, zoomLabel)) / 2), zoomOutBtn.y + zoomOutBtn.h - 13, 1, zoomLabel);
-
-        const int paletteCount = objectMode ? (int)objectPalette.size() : (int)palette.size();
-        int& paletteScroll = objectMode ? objectPaletteScroll : tilePaletteScroll;
-        const int paletteMaxScroll = std::max(0, paletteCount - paletteViewRows);
-        paletteScroll = std::clamp(paletteScroll, 0, paletteMaxScroll);
-        for (int row = 0; row < paletteViewRows; ++row) {
-            const int i = paletteScroll + row;
-            if (i >= paletteCount) break;
-            const bool selected = objectMode ? (i == selectedObjectPalette) : (i == selectedPalette);
-            SDL_Rect r{panelX, paletteStartY + row * paletteRowH, sideW - 12, paletteRowH - u(6)};
-            SDL_SetRenderDrawColor(ren, selected ? 70 : 45, selected ? 100 : 65, selected ? 160 : 95, 255);
-            skin.draw(ren, r, selected);
-            SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
-            SDL_RenderDrawRect(ren, &r);
-            if (!objectMode) {
-                const unsigned short pid = palette[i];
-                const Frame* pf = editorTileFrame(pid, 0, 0);
-                SDL_Rect sw{r.x + 6, r.y + 6, 24, 24};
-                if (blocksTex && pf) {
-                    renderFrame(ren, blocksTex, *pf, sw);
+            const int count = paletteCount();
+            int& scroll = paletteScroll();
+            for (int row = 0; row < sidebar.rows; ++row) {
+                const int i = scroll + row;
+                if (i >= count) break;
+                const bool selected = objectMode() ? i == selectedObjectPalette : i == selectedPalette;
+                const SDL_Rect r = sidebar.row(row);
+                SDL_SetRenderDrawColor(ren, selected ? 70 : 45, selected ? 100 : 65, selected ? 160 : 95, 255);
+                skin.draw(ren, r, selected);
+                if (!UnifiedMenu::enabled()) {
+                    SDL_SetRenderDrawColor(ren, 220, 220, 230, 255);
+                    SDL_RenderDrawRect(ren, &r);
+                }
+                const int swSize = std::max(1, std::min(u(24), r.h - u(8)));
+                SDL_Rect sw{r.x + u(6), r.y + (r.h - swSize) / 2, swSize, swSize};
+                std::string label;
+                if (!objectMode()) {
+                    const unsigned short pid = palette[i];
+                    const Frame* pf = editorTileFrame(pid, 0, 0);
+                    if (blocksTex && pf) renderFrame(ren, blocksTex, *pf, sw);
+                    else {
+                        Uint8 tr, tg, tb;
+                        tileColor(pid, tr, tg, tb);
+                        SDL_SetRenderDrawColor(ren, tr, tg, tb, 255);
+                        SDL_RenderFillRect(ren, &sw);
+                    }
+                    if (pid == 7) label = menuScript.text("ground");
+                    else if (pid == TileIds::CyclingBlock) label = "CYCLING BLOCK (48)";
+                    else if (pid == 68) label = "BOSS START (68)";
+                    else if (pid == TileIds::BossBarrier) label = menuScript.text("boss_barrier");
+                    else label = "Tile " + std::to_string(int(pid));
                 } else {
-                    Uint8 tr, tg, tb;
-                    tileColor(pid, tr, tg, tb);
+                    const int oid = objectPalette[i];
+                    Uint8 tr = 220, tg = 220, tb = 240;
+                    objectColor(oid, tr, tg, tb);
                     SDL_SetRenderDrawColor(ren, tr, tg, tb, 255);
-                    SDL_RenderFillRect(ren, &sw);
+                    if (!drawObjectTexture(oid, sw, false)) SDL_RenderFillRect(ren, &sw);
+                    label = objectLabel(oid);
                 }
-                if (pid == 7) {
-                    DrawGameText(ren, r.x + 38, r.y + 8, 2, menuScript.text("ground"));
-                } else if (pid == TileIds::CyclingBlock || pid == 68) {
-                    DrawGameText(ren, r.x + 38, r.y + 8, 1, pid == 68 ? "BOSS START (68)" : "CYCLING BLOCK (48)");
-                } else if (pid == TileIds::BossBarrier) {
-                    DrawGameText(ren, r.x + 38, r.y + 8, 2, menuScript.text("boss_barrier"));
-                } else {
-                    DrawGameText(ren, r.x + 38, r.y + 8, 2, std::string("Tile ") + std::to_string((int)pid));
-                }
-            } else {
-                const int oid = objectPalette[i];
-                Uint8 tr = 220, tg = 220, tb = 240;
-                objectColor(oid, tr, tg, tb);
-                SDL_SetRenderDrawColor(ren, tr, tg, tb, 255);
-                SDL_Rect sw{r.x + 6, r.y + 6, 24, 24};
-                if (!drawObjectTexture(oid, sw, false)) SDL_RenderFillRect(ren, &sw);
-                const std::string label = objectLabel(oid);
-                const int textScale = MeasureTextWidth(2, label) <= r.w - 42 ? 2 : 1;
-                DrawGameText(ren, r.x + 38, r.y + (r.h - textScale * 10) / 2, textScale, label);
+                const int labelX = sw.x + sw.w + u(6);
+                const int labelWidth = std::max(1, r.x + r.w - labelX - u(4));
+                const int textScale = MeasureTextWidth(2, label) <= labelWidth ? 2 : 1;
+                ScopedTextScale fitted(FitTextMultiplier(textScale, label, labelWidth, std::max(1, r.h - u(2))));
+                DrawGameText(ren, labelX, r.y + std::max(0, (r.h - MeasureTextHeight(textScale)) / 2), textScale, label);
+            }
+            if (sidebar.rows > 0 && count > sidebar.rows) {
+                const auto track = scrollbarTrack();
+                SDL_SetRenderDrawColor(ren, 40, 46, 62, 255);
+                SDL_RenderFillRect(ren, &track);
+                const auto thumb = EditorSidebar::scrollThumb(track, count, sidebar.rows, scroll, u(16));
+                if (UnifiedMenu::enabled()) UnifiedMenu::scrollbar(ren, track, thumb);
+                else { SDL_SetRenderDrawColor(ren, 120, 150, 210, 255); SDL_RenderFillRect(ren, &thumb); }
             }
         }
-        if (paletteCount > paletteViewRows) {
-            SDL_Rect track{panelX + sideW - 8, paletteStartY, 8, paletteViewRows * paletteRowH - 8};
-            SDL_SetRenderDrawColor(ren, 40, 46, 62, 255);
-            SDL_RenderFillRect(ren, &track);
-            const int thumbH = std::max(16, (track.h * paletteViewRows) / std::max(1, paletteCount));
-            const int thumbY = track.y + ((track.h - thumbH) * paletteScroll) / std::max(1, paletteCount - paletteViewRows);
-            SDL_Rect thumb{track.x, thumbY, track.w, thumbH};
-            if(UnifiedMenu::enabled())UnifiedMenu::scrollbar(ren,track,thumb);
-            else {SDL_SetRenderDrawColor(ren,120,150,210,255);SDL_RenderFillRect(ren,&thumb);}
-        }
 
+        // Keep the guidance away from the palette and pinned to the bottom.
+        const auto& footer = sidebar.footer;
+        const int lineHeight = std::max(1, footer.h / 3);
+        auto footerLine = [&](int line, const std::string& label) {
+            drawCentered({footer.x, footer.y + line * lineHeight, footer.w, lineHeight}, label, 1);
+        };
+        if (!statusText.empty() && SDL_GetTicks() < statusUntil) footerLine(0, statusText);
+        if (objectMode() && !selection.empty()) footerLine(1, std::to_string(selection.size()) + " SELECTED");
+        else if (objectMode() && objectTool == ObjectTool::Paint) footerLine(1, "PLACEMENT LAYER " + std::to_string(activeLayer));
+        else footerLine(1, menuScript.text("keys_hint"));
+        footerLine(2, viewMode() ? menuScript.text("pan_hint") :
+            objectTool == ObjectTool::Select ? menuScript.text("select_hint") :
+            objectTool == ObjectTool::Move ? menuScript.text("move_hint") :
+            touchEraseMode ? menuScript.text("delete_hint") : menuScript.text("place_hint"));
 
         if (showTouchPauseButton && !paused) {
             editorPauseBlur.reset();

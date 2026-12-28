@@ -16,6 +16,18 @@ inline int find(const std::vector<ObjectInstance>& objects, int x, int y, int la
     for (int i = (int)objects.size() - 1; i >= 0; --i) if (at(objects[i], x, y, layer)) return i;
     return -1;
 }
+// Find the next occupied layer below the current one, wrapping to the top.
+// Used to pick stacked objects without exposing a permanent layer selector.
+inline int findNextLayer(const std::vector<ObjectInstance>& objects, int x, int y, int currentLayer) {
+    int below = -1, highest = -1;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        const auto& obj = objects[i];
+        if (obj.layer == currentLayer || obj.layer < 0 || obj.layer > maxLayer || !at(obj, x, y, obj.layer)) continue;
+        if (highest < 0 || obj.layer >= objects[highest].layer) highest = static_cast<int>(i);
+        if (obj.layer < currentLayer && (below < 0 || obj.layer >= objects[below].layer)) below = static_cast<int>(i);
+    }
+    return below >= 0 ? below : highest;
+}
 inline bool erase(std::vector<ObjectInstance>& objects, int x, int y, int layer, bool deleteActive) {
     if (!deleteActive) return false;
     const size_t before = objects.size();

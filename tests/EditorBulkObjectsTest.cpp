@@ -13,6 +13,10 @@ int main() {
         {"95", 81, 18, {}, 0}, {"96", 49, 18, {}, 1},
         {"1003", 17, 114, {}, 0}
     };
+    // Stacked objects remain reachable without a permanently visible layer picker.
+    assert(findNextLayer(objects, 1, 0, 0) == 3);
+    assert(findNextLayer(objects, 1, 0, 1) == 1);
+    assert(findNextLayer(objects, 0, 0, 0) == -1);
     Selection selection;
     selectRect(objects, selection, 1, 0, 0, 0, 0, false);
     assert((selection == Selection{0, 1}));
